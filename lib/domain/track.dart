@@ -98,7 +98,9 @@ class Track {
 
   static Track? station(Map<String, dynamic> j) {
     final url = j['url_resolved'];
-    if (url is! String || !url.startsWith('https://') || j['lastcheckok'] == 0) {
+    if (url is! String ||
+        !url.startsWith('https://') ||
+        j['lastcheckok'] == 0) {
       return null;
     }
     return Track(
