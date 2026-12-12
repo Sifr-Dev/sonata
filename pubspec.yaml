@@ -1,0 +1,55 @@
+name: sonata
+description: "Sonata • An Android listening room for personal music, Audius and radio."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  flutter_localizations:
+    sdk: flutter
+  flutter_riverpod: ^3.5.0
+  go_router: ^18.2.0
+  dio: ^5.11.1
+  shared_preferences: ^2.5.6
+  just_audio: ^0.10.6
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
+  flutter_secure_storage: ^11.2.0
+  sqflite: ^2.4.7
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
+  path: ^1.9.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.8
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/plates/
+    - assets/fonts/OFL.txt
+  fonts:
+    - family: Folio
+      fonts:
+        - asset: assets/fonts/NotoSerifDisplay-Medium.ttf
+        - asset: assets/fonts/NotoSerifDisplay-Italic.ttf
+          style: italic
+    - family: Text
+      fonts:
+        - asset: assets/fonts/NotoSans-Regular.ttf
+        - asset: assets/fonts/NotoSans-Bold.ttf
+          weight: 700
+    - family: Naskh
+      fonts:
+        - asset: assets/fonts/NotoNaskhArabic-Regular.ttf
+        - asset: assets/fonts/NotoNaskhArabic-Bold.ttf
+          weight: 700

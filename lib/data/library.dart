@@ -1,0 +1,174 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import '../domain/track.dart';
+
+class DeviceMusic {
+  static const channel = MethodChannel('sonata/library');
+  Future<List<Track>?> scan({required bool prompt}) async {
+    if (await channel.invokeMethod<bool>('access', prompt) != true) return null;
+    final rows = await channel.invokeListMethod<Map>('scan');
+    return rows!
+        .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+  }
+
+  Future<Uint8List?> artwork(String id) =>
+      channel.invokeMethod<Uint8List>('cover', id);
+}
+
+typedef Playlists = Map<String, List<Track>>;
+typedef Listen = ({Track track, int count, int seconds, int last});
+
+class Library {
+  Library(this.db);
+  final Database db;
+  static Future<Library> open() async => Library(
+    await openDatabase(
+      p.join(await getDatabasesPath(), 'sonata.db'),
+      version: 1,
+      onCreate: initialize,
+    ),
+  );
+  static Future<void> initialize(Database db, int version) async {
+    await db.execute(
+      'CREATE TABLE songs(id TEXT PRIMARY KEY, json TEXT NOT NULL, modified INTEGER NOT NULL, ordinal INTEGER NOT NULL, available INTEGER NOT NULL)',
+    );
+    await db.execute('CREATE INDEX shelf ON songs(available, ordinal)');
+    await db.execute(
+      'CREATE TABLE lists(name TEXT PRIMARY KEY COLLATE NOCASE)',
+    );
+    await db.execute(
+      'CREATE TABLE entries(name TEXT NOT NULL COLLATE NOCASE, id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(name,id))',
+    );
+    await db.execute('CREATE INDEX sequence ON entries(name,position)');
+    await db.execute(
+      'CREATE TABLE listens(id TEXT NOT NULL, stamp INTEGER NOT NULL, seconds INTEGER NOT NULL)',
+    );
+    await db.execute('CREATE INDEX byDate ON listens(stamp,id)');
+    await db.execute(
+      'CREATE TABLE lyric(id TEXT PRIMARY KEY, body TEXT NOT NULL)',
+    );
+    await db.insert('lists', {'name': likes});
+  }
+
+  static const likes = '♥', session = '@queue';
+  static Track _read(Map row) => Track.fromJson(jsonDecode(row['json']));
+  Future<void> index(List<Track> tracks) => db.transaction((tx) async {
+    final known = {
+      for (final row in await tx.query(
+        'songs',
+        columns: ['id', 'modified'],
+        where: 'available=1',
+      ))
+        row['id']: row['modified'],
+    };
+    final batch = tx.batch();
+    for (final t in tracks) {
+      if (known.remove(t.id) == t.modified) continue;
+      batch.insert('songs', {
+        'id': t.id,
+        'json': jsonEncode(t.toJson()),
+        'modified': t.modified,
+        'ordinal': -t.modified,
+        'available': 1,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    for (final id in known.keys) {
+      batch.update('songs', {'available': 0}, where: 'id=?', whereArgs: [id]);
+    }
+    await batch.commit(noResult: true);
+  });
+  Future<List<Track>> device() async => (await db.query(
+    'songs',
+    columns: ['json'],
+    where: 'available=1',
+    orderBy: 'ordinal,id',
+  )).map(_read).toList();
+  static void _cache(Batch b, Track t) {
+    b.insert('songs', {
+      'id': t.id,
+      'json': jsonEncode(t.toJson()),
+      'modified': t.modified,
+      'ordinal': 0,
+      'available': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<void> save(String name, List<Track> tracks) =>
+      db.transaction((tx) async {
+        final b = tx.batch();
+        b.insert('lists', {
+          'name': name,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        b.delete('entries', where: 'name=?', whereArgs: [name]);
+        for (final (i, t) in unique(tracks).indexed) {
+          _cache(b, t);
+          b.insert('entries', {'name': name, 'id': t.id, 'position': i});
+        }
+        await b.commit(noResult: true);
+      });
+  Future<void> delete(String name) => db.transaction((tx) async {
+    if (name == likes || name == session) return;
+    await tx.delete('entries', where: 'name=?', whereArgs: [name]);
+    await tx.delete('lists', where: 'name=?', whereArgs: [name]);
+  });
+  Future<Playlists> lists({bool queue = false}) async {
+    final rows = await db.rawQuery(
+      '''SELECT l.name,s.json FROM lists l LEFT JOIN entries e ON e.name=l.name LEFT JOIN songs s ON s.id=e.id WHERE l.name ${queue ? '=' : '<>'} ? ORDER BY l.name,e.position''',
+      [session],
+    );
+    final result = <String, List<Track>>{};
+    for (final row in rows) {
+      final list = result.putIfAbsent(row['name'] as String, () => []);
+      if (row['json'] != null) list.add(_read(row));
+    }
+    return result;
+  }
+
+  Future<void> record(Track t, int seconds) async {
+    if (seconds <= 0) return;
+    final b = db.batch();
+    _cache(b, t);
+    b.insert('listens', {
+      'id': t.id,
+      'stamp': DateTime.now().millisecondsSinceEpoch,
+      'seconds': seconds,
+    });
+    await b.commit(noResult: true);
+  }
+
+  Future<List<Listen>> history([int days = 0]) async {
+    final start = days == 0
+        ? 0
+        : DateTime.now().subtract(Duration(days: days)).millisecondsSinceEpoch;
+    final rows = await db.rawQuery(
+      '''SELECT s.json, count(*) AS n, sum(l.seconds) AS total, max(l.stamp) AS recent FROM listens l JOIN songs s ON l.id=s.id WHERE l.stamp>=? GROUP BY l.id ORDER BY recent DESC''',
+      [start],
+    );
+    return [
+      for (final r in rows)
+        (
+          track: _read(r),
+          count: r['n'] as int,
+          seconds: r['total'] as int,
+          last: r['recent'] as int,
+        ),
+    ];
+  }
+
+  Future<String?> lyrics(String id) async =>
+      (await db.query(
+            'lyric',
+            where: 'id=?',
+            whereArgs: [id],
+          )).firstOrNull?['body']
+          as String?;
+  Future<void> cacheLyrics(String id, String text) => db.insert('lyric', {
+    'id': id,
+    'body': text,
+  }, conflictAlgorithm: ConflictAlgorithm.replace);
+}
