@@ -130,7 +130,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     title: t.title,
     artist: t.artist,
     album: t.album,
-    duration: t.live ? null : duration ?? Duration(milliseconds: t.ms),
+    duration: (t.live || t.isPreview)
+        ? null
+        : duration ?? Duration(milliseconds: t.ms),
     artUri: t.art.startsWith('https://') ? Uri.tryParse(t.art) : null,
   );
   AudioSource _source(Track t) => AudioSource.uri(t.uri, tag: t);

@@ -113,7 +113,7 @@ final arrangement = FutureProvider.autoDispose
       final matches = local.where((t) => plan.terms.any(t.matches)).toList();
       if (request.online) {
         final pages = await Future.wait(
-          plan.terms.map((q) => api.browse((query: q, radio: false), 0)),
+          plan.terms.map((q) => api.browse((query: q, provider: 'deezer'), 0)),
         );
         for (int i = 0; i < Catalog.size; i++) {
           for (final page in pages) {

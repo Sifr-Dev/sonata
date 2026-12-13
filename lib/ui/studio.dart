@@ -94,7 +94,7 @@ class _StudioState extends ConsumerState<Studio> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(
-                    c.tr('Include Audius results', 'تضمين نتائج أوديوس'),
+                    c.tr('Include Deezer results', 'تضمين نتائج ديزر'),
                   ),
                   value: online,
                   onChanged: (v) => setState(() {
@@ -119,8 +119,8 @@ class _StudioState extends ConsumerState<Studio> {
                   data: (items) => items.isEmpty
                       ? Message(
                           c.tr(
-                            'No matches. Try another artist or include Audius.',
-                            'لا نتائج. جرّب فناناً آخر أو فعّل أوديوس.',
+                            'No matches. Try another artist or include Deezer.',
+                            'لا نتائج. جرّب فناناً آخر أو فعّل ديزر.',
                           ),
                         )
                       : Column(

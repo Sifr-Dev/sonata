@@ -32,53 +32,236 @@ Failure problem(Object error) {
   };
 }
 
-typedef Feed = ({String query, bool radio});
+/// A browse request: [provider] is `deezer`, `itunes`, `archive` or `radio`.
+typedef Feed = ({String query, String provider});
 typedef Page = ({List<Track> tracks, int next, bool more});
 
+/// Crowd-sourced and open music catalogs, behind one paginated interface.
+///
+/// - **Deezer** — charts and search (30s previews, rich artwork).
+/// - **iTunes Search** — mainstream catalog (30s previews).
+/// - **Internet Archive** — full-length public-domain recordings
+///   (MusOpen classical collection and friends) served as direct files.
+/// - **Radio Browser** — live stations.
 class Catalog {
   Catalog(this.http);
   final Dio http;
   static const size = 20;
+
   Future<Page> browse(Feed feed, int offset) async {
-    final q = feed.query.trim();
-    final path = feed.radio
-        ? 'https://de1.api.radio-browser.info/json/stations/search'
-        : 'https://api.audius.co/v1/tracks/${q.isEmpty ? 'trending' : 'search'}';
     try {
-      final response = await http.get(
-        path,
-        queryParameters: {
-          'limit': size,
-          'offset': offset,
-          if (feed.radio) ...{
-            'hidebroken': true,
-            'order': 'votes',
-            'reverse': true,
-            'name': q,
-          } else if (q.isNotEmpty)
-            'query': q,
-        },
-      );
-      final List raw = feed.radio ? response.data : response.data['data'];
-      final result = <Track>[];
-      for (final row in raw.whereType<Map<String, dynamic>>()) {
-        try {
-          final t = feed.radio ? Track.station(row) : Track.audius(row);
-          if (t != null) result.add(t);
-        } on TypeError {
-          continue;
-        }
-      }
-      return (
-        tracks: unique(result),
-        next: offset + raw.length,
-        more: raw.length == size,
-      );
+      return await switch (feed.provider) {
+        'itunes' => _itunes(feed.query, offset),
+        'archive' => _archive(feed.query, offset),
+        'radio' => _radio(feed.query, offset),
+        _ => _deezer(feed.query, offset),
+      };
     } on DioException catch (e) {
       throw problem(e);
     } on TypeError {
       throw Failure.format;
     }
+  }
+
+  Future<Page> _deezer(String query, int offset) async {
+    final q = query.trim();
+    final response = await http.get(
+      q.isEmpty
+          ? 'https://api.deezer.com/chart/0/tracks'
+          : 'https://api.deezer.com/search',
+      queryParameters: {
+        'index': offset,
+        'limit': size,
+        if (q.isNotEmpty) 'q': q,
+      },
+    );
+    final data = response.data;
+    if (data is! Map<String, dynamic> || data['data'] is! List) {
+      throw Failure.format;
+    }
+    final raw = data['data'] as List;
+    final tracks = raw
+        .whereType<Map<String, dynamic>>()
+        .map(Track.deezer)
+        .whereType<Track>()
+        .toList();
+    final total = (data['total'] as num?)?.toInt() ?? raw.length;
+    return (
+      tracks: unique(tracks),
+      next: offset + raw.length,
+      // Chart totals report page size; search totals are global.
+      more: q.isEmpty ? raw.length == size : offset + raw.length < total,
+    );
+  }
+
+  Future<Page> _itunes(String query, int offset) async {
+    final q = query.trim();
+    final response = await http.get(
+      'https://itunes.apple.com/search',
+      queryParameters: {
+        'term': q.isEmpty ? 'classical music' : q,
+        'media': 'music',
+        'entity': 'song',
+        'limit': size,
+        'offset': offset,
+        'country': 'US',
+      },
+    );
+    final data = response.data;
+    if (data is! Map<String, dynamic> || data['results'] is! List) {
+      throw Failure.format;
+    }
+    final raw = data['results'] as List;
+    final tracks = raw
+        .whereType<Map<String, dynamic>>()
+        .map(Track.itunes)
+        .whereType<Track>()
+        .toList();
+    return (
+      tracks: unique(tracks),
+      next: offset + raw.length,
+      more: raw.length == size,
+    );
+  }
+
+  Future<Page> _archive(String query, int offset) async {
+    final q = query.trim();
+    final terms = q.isEmpty
+        ? 'collection:musopen AND mediatype:audio AND format:mp3'
+        : '${q.split(RegExp(r'\s+')).map((w) => '($w)').join(' AND ')} AND mediatype:audio';
+    final page = offset ~/ size + 1;
+    final response = await http.get(
+      'https://archive.org/advancedsearch.php',
+      queryParameters: {
+        'q': terms,
+        'fl[0]': 'identifier',
+        'fl[1]': 'title',
+        'fl[2]': 'creator',
+        'fl[3]': 'date',
+        'rows': size,
+        'page': page,
+        'output': 'json',
+      },
+    );
+    final body = response.data;
+    if (body is! Map<String, dynamic>) throw Failure.format;
+    final resp = body['response'];
+    if (resp is! Map<String, dynamic>) throw Failure.format;
+    final found = resp['docs'];
+    if (found is! List) throw Failure.format;
+    final numFound = (resp['numFound'] as num?)?.toInt() ?? found.length;
+
+    final perItem = await Future.wait(
+      found.whereType<Map<String, dynamic>>().map(_archiveItemTracks),
+    );
+    final tracks = unique(perItem.expand((tracks) => tracks));
+    return (
+      tracks: tracks,
+      next: offset + found.length,
+      more: offset + found.length < numFound,
+    );
+  }
+
+  Future<List<Track>> _archiveItemTracks(Map<String, dynamic> doc) async {
+    final identifier = doc['identifier'] as String? ?? '';
+    if (identifier.isEmpty) return const [];
+    try {
+      final response = await http.get(
+        'https://archive.org/metadata/$identifier',
+      );
+      final body = response.data;
+      if (body is! Map<String, dynamic>) return const [];
+      final files = (body['files'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .where((f) {
+            final name = (f['name'] as String? ?? '').toLowerCase();
+            return name.endsWith('.mp3') ||
+                name.endsWith('.flac') ||
+                name.endsWith('.ogg');
+          })
+          .toList();
+      if (files.isEmpty) return const [];
+      // Prefer MP3, and drop per-channel (L/R) duplicates when a
+      // combined file exists.
+      files.sort((a, b) {
+        int rank(Map<String, dynamic> f) =>
+            (f['name'] as String).toLowerCase().endsWith('.mp3') ? 0 : 1;
+        return rank(a).compareTo(rank(b));
+      });
+      final channelFree = files
+          .where(
+            (f) => !RegExp(
+              r'[._-][LR]\.(mp3|flac|ogg)$',
+              caseSensitive: false,
+            ).hasMatch(f['name'] as String),
+          )
+          .toList();
+      final chosen = (channelFree.isNotEmpty ? channelFree : files).take(4);
+
+      final meta = body['metadata'] as Map<String, dynamic>? ?? const {};
+      final rawCreator = meta['creator'];
+      final creator = rawCreator is List
+          ? rawCreator.join(', ')
+          : rawCreator as String? ?? '';
+      final docTitle =
+          doc['title'] as String? ?? meta['title'] as String? ?? '';
+      final album = docTitle
+          .replaceFirst('MUSOPEN: ', '')
+          .replaceFirst(RegExp(r'\s*\(compressed\)$', caseSensitive: false), '')
+          .trim();
+      final artist = creator.isNotEmpty
+          ? creator
+          : (docTitle.contains(':')
+                ? docTitle.split(':')[1].trim().split(':').first.trim()
+                : '');
+      final year = int.tryParse(
+        ((doc['date'] as String?) ?? '').padRight(4).substring(0, 4),
+      );
+      final server = body['server'] as String? ?? '';
+      final dir = body['dir'] as String? ?? '';
+
+      return [
+        for (final f in chosen)
+          Track.archiveTrack(
+            identifier: identifier,
+            file: f['name'] as String,
+            title: '',
+            artist: artist,
+            album: album,
+            url: server.isNotEmpty
+                ? 'https://$server$dir/${Uri.encodeComponent(f['name'] as String)}'
+                : 'https://archive.org/download/$identifier/${Uri.encodeComponent(f['name'] as String)}',
+            year: year ?? 0,
+          ),
+      ];
+    } on DioException {
+      return const [];
+    }
+  }
+
+  Future<Page> _radio(String query, int offset) async {
+    final response = await http.get(
+      'https://de1.api.radio-browser.info/json/stations/search',
+      queryParameters: {
+        'limit': size,
+        'offset': offset,
+        'hidebroken': true,
+        'order': 'votes',
+        'reverse': true,
+        'name': query.trim(),
+      },
+    );
+    final raw = response.data as List;
+    final tracks = raw
+        .whereType<Map<String, dynamic>>()
+        .map(Track.station)
+        .whereType<Track>()
+        .toList();
+    return (
+      tracks: unique(tracks),
+      next: offset + raw.length,
+      more: raw.length == size,
+    );
   }
 
   Future<String?> lyrics(Track track) async {

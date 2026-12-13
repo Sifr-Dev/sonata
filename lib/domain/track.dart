@@ -1,4 +1,4 @@
-enum Source { device, audius, radio }
+enum Source { device, audius, radio, deezer, itunes, archive }
 
 class Track {
   const Track(
@@ -23,11 +23,24 @@ class Track {
       ? Source.device
       : id.startsWith('radio:')
       ? Source.radio
+      : id.startsWith('deezer:')
+      ? Source.deezer
+      : id.startsWith('itunes:')
+      ? Source.itunes
+      : id.startsWith('archive:')
+      ? Source.archive
       : Source.audius;
   bool get live => source == Source.radio;
+
+  /// Deezer and iTunes expose 30-second previews, not full recordings.
+  bool get isPreview => source == Source.deezer || source == Source.itunes;
+  bool get isFullLength => !live && !isPreview;
   Uri get uri => switch (source) {
     Source.device => Uri.parse(id),
-    Source.radio => Uri.parse(url),
+    Source.radio ||
+    Source.deezer ||
+    Source.itunes ||
+    Source.archive => Uri.parse(url),
     Source.audius => Uri.https(
       'api.audius.co',
       '/v1/tracks/${id.substring(6)}/stream',
@@ -93,6 +106,75 @@ class Track {
       art: j['artwork']?['480x480'] ?? '',
       ms: ((j['duration'] ?? 0) * 1000).round(),
       format: 'Audius',
+    );
+  }
+
+  static Track? deezer(Map<String, dynamic> j) {
+    final id = (j['id'] as num?)?.toInt() ?? 0;
+    final preview = j['preview'] as String? ?? '';
+    if (id <= 0 || !preview.startsWith('https://')) return null;
+    final artist = j['artist'] as Map<String, dynamic>? ?? const {};
+    final album = j['album'] as Map<String, dynamic>? ?? const {};
+    return Track(
+      'deezer:$id',
+      j['title_short'] as String? ?? j['title'] as String? ?? 'Unknown title',
+      artist['name'] as String? ?? 'Unknown artist',
+      album: album['title'] as String? ?? '',
+      ms: ((j['duration'] as num?)?.toInt() ?? 0) * 1000,
+      art:
+          album['cover_big'] as String? ??
+          album['cover_medium'] as String? ??
+          '',
+      url: preview,
+      genre: '',
+    );
+  }
+
+  static Track? itunes(Map<String, dynamic> j) {
+    final id = (j['trackId'] as num?)?.toInt() ?? 0;
+    final preview = j['previewUrl'] as String? ?? '';
+    if (id <= 0 || !preview.startsWith('https://')) return null;
+    var art = j['artworkUrl100'] as String? ?? '';
+    art = art.replaceAll(RegExp(r'\d+x\d+bb\.jpg$'), '600x600bb.jpg');
+    return Track(
+      'itunes:$id',
+      j['trackName'] as String? ?? 'Unknown title',
+      j['artistName'] as String? ?? 'Unknown artist',
+      album: j['collectionName'] as String? ?? '',
+      ms: (j['trackTimeMillis'] as num?)?.toInt() ?? 0,
+      art: art,
+      url: preview,
+      genre: j['primaryGenreName'] as String? ?? '',
+      year:
+          int.tryParse(
+            ((j['releaseDate'] as String?) ?? '').padRight(4).substring(0, 4),
+          ) ??
+          0,
+    );
+  }
+
+  static Track archiveTrack({
+    required String identifier,
+    required String file,
+    required String title,
+    required String artist,
+    required String album,
+    required String url,
+    int year = 0,
+  }) {
+    final clean = file
+        .replaceFirst(RegExp(r'\.(mp3|flac|ogg)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[_-]+'), ' ')
+        .trim();
+    return Track(
+      'archive:$identifier/${Uri.encodeComponent(file)}',
+      title.isNotEmpty ? title : clean,
+      artist.isNotEmpty ? artist : 'Unknown artist',
+      album: album,
+      art: '',
+      url: url,
+      year: year,
+      format: file.split('.').last.toUpperCase(),
     );
   }
 

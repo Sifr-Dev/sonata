@@ -168,7 +168,10 @@ class _Controls extends StatelessWidget {
     final source = switch (t.source) {
       Source.device => t.format.toUpperCase().replaceFirst('AUDIO/', ''),
       Source.radio => c.tr('LIVE RADIO', 'راديو مباشر'),
-      _ => 'AUDIUS',
+      Source.deezer => c.tr('DEEZER PREVIEW', 'معاينة ديزر'),
+      Source.itunes => c.tr('ITUNES PREVIEW', 'معاينة آيتيونز'),
+      Source.archive => c.tr('INTERNET ARCHIVE', 'الأرشيف الإنترنت'),
+      Source.audius => 'AUDIUS',
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

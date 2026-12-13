@@ -125,8 +125,8 @@ class Home extends ConsumerWidget {
                                       ),
                                       Text(
                                         c.tr(
-                                          'Chopin on Audius',
-                                          'شوبان على أوديوس',
+                                          'Chopin on Deezer',
+                                          'شوبان على ديزر',
                                         ),
                                         style: c.type.bodyMedium?.copyWith(
                                           color: paper,
@@ -274,7 +274,7 @@ class Discover extends ConsumerStatefulWidget {
 
 class _DiscoverState extends ConsumerState<Discover> {
   late final _search = TextEditingController(text: widget.initial ?? '');
-  late Feed _feed = (query: widget.initial ?? '', radio: false);
+  late Feed _feed = (query: widget.initial ?? '', provider: 'deezer');
   @override
   void dispose() {
     _search.dispose();
@@ -282,7 +282,7 @@ class _DiscoverState extends ConsumerState<Discover> {
   }
 
   void _run(String query) {
-    setState(() => _feed = (query: query.trim(), radio: _feed.radio));
+    setState(() => _feed = (query: query.trim(), provider: _feed.provider));
   }
 
   @override
@@ -332,9 +332,18 @@ class _DiscoverState extends ConsumerState<Discover> {
                         onSubmitted: _run,
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
-                          hintText: _feed.radio
-                              ? c.tr('Station name', 'اسم المحطة')
-                              : c.tr('Search Audius', 'البحث في أوديوس'),
+                          hintText: switch (_feed.provider) {
+                            'radio' => c.tr('Station name', 'اسم المحطة'),
+                            'itunes' => c.tr(
+                              'Search iTunes',
+                              'البحث في آيتيونز',
+                            ),
+                            'archive' => c.tr(
+                              'Search the Archive',
+                              'البحث في الأرشيف',
+                            ),
+                            _ => c.tr('Search Deezer', 'البحث في ديزر'),
+                          },
                           prefixIcon: IconButton(
                             icon: const Icon(Icons.search),
                             onPressed: () => _run(_search.text),
@@ -352,28 +361,34 @@ class _DiscoverState extends ConsumerState<Discover> {
                       Wrap(
                         spacing: 8,
                         children: [
-                          for (final radio in [false, true])
+                          for (final p in [
+                            ('deezer', 'Deezer'),
+                            ('itunes', 'iTunes'),
+                            ('archive', c.tr('Archive', 'الأرشيف')),
+                            ('radio', c.tr('Radio', 'الراديو')),
+                          ])
                             ChoiceChip(
-                              label: Text(
-                                radio ? c.tr('Radio', 'الراديو') : 'Audius',
-                              ),
-                              selected: _feed.radio == radio,
+                              label: Text(p.$2),
+                              selected: _feed.provider == p.$1,
                               onSelected: (_) => setState(
                                 () => _feed = (
                                   query: _search.text.trim(),
-                                  radio: radio,
+                                  provider: p.$1,
                                 ),
                               ),
                             ),
                         ],
                       ),
                       if (_feed.query.isEmpty)
-                        Text(
-                          _feed.radio
-                              ? c.tr('Live stations', 'محطات مباشرة')
-                              : c.tr('Trending now', 'الأكثر رواجاً'),
-                          style: c.type.titleLarge,
-                        ),
+                        Text(switch (_feed.provider) {
+                          'radio' => c.tr('Live stations', 'محطات مباشرة'),
+                          'archive' => c.tr('From the Archive', 'من الأرشيف'),
+                          'itunes' => c.tr(
+                            'Classical music',
+                            'الموسيقى الكلاسيكية',
+                          ),
+                          _ => c.tr('Top tracks', 'أفضل المقطوعات'),
+                        }, style: c.type.titleLarge),
                     ],
                   ),
                 );
