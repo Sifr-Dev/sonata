@@ -53,8 +53,22 @@ class Cloud {
 
   Future<void> leave() => FirebaseAuth.instance.signOut();
 
+  /// Web OAuth client id from android/app/google-services.json
+  /// (oauth_client type 3). Required on Android for an ID token.
+  static const _googleServerClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+    defaultValue: '1065396181291-157oq2vgjkr30eg3lhidq2ukp55seoi7.apps.googleusercontent.com',
+  );
+  static bool _googleInitialized = false;
+
   Future<void> enterGoogle() async {
     try {
+      if (!_googleInitialized) {
+        await GoogleSignIn.instance.initialize(
+          serverClientId: _googleServerClientId,
+        );
+        _googleInitialized = true;
+      }
       final account = await GoogleSignIn.instance.authenticate();
       final credential = GoogleAuthProvider.credential(
         idToken: account.authentication.idToken,
