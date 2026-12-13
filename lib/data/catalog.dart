@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../domain/track.dart';
+import 'server.dart';
 
 enum Failure {
   offline,
@@ -44,8 +45,11 @@ typedef Page = ({List<Track> tracks, int next, bool more});
 ///   (MusOpen classical collection and friends) served as direct files.
 /// - **Radio Browser** — live stations.
 class Catalog {
-  Catalog(this.http);
+  Catalog(this.http, {this.loadServer});
   final Dio http;
+
+  /// Supplies the personal-server config (secure storage) on demand.
+  final Future<ServerConfig> Function()? loadServer;
   static const size = 20;
 
   Future<Page> browse(Feed feed, int offset) async {
@@ -55,6 +59,7 @@ class Catalog {
         'archive' => _archive(feed.query, offset),
         'radio' => _radio(feed.query, offset),
         'youtube' => _youtube(feed.query, offset),
+        'server' => _server(feed.query, offset),
         _ => _deezer(feed.query, offset),
       };
     } on DioException catch (e) {
@@ -281,6 +286,62 @@ class Catalog {
       }
     }
     throw lastError is DioException ? problem(lastError) : Failure.server;
+  }
+
+  /// Personal OpenSubsonic server (Navidrome, Gonic, …) via `search3`.
+  Future<Page> _server(String query, int offset) async {
+    final config = await loadServer?.call();
+    if (config == null || config.url.isEmpty || config.user.isEmpty) {
+      throw Failure.access;
+    }
+    final auth = serverAuth(config);
+    final q = query.trim();
+    final response = await http.get(
+      serverEndpoint(config.url, 'search3.view', {
+        ...auth,
+        'query': q.isEmpty ? '*' : q,
+        'artistCount': '0',
+        'albumCount': '0',
+        'songCount': '$size',
+        'songOffset': '$offset',
+      }),
+    );
+    final body = response.data;
+    if (body is! Map<String, dynamic>) throw Failure.format;
+    final result = body['subsonic-response'];
+    if (result is! Map<String, dynamic>) throw Failure.format;
+    final songs = (result['searchResult3'] as Map?)?['song'];
+    if (songs is! List) throw Failure.format;
+    final tracks = <Track>[];
+    for (final row in songs.whereType<Map<String, dynamic>>()) {
+      final id = row['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      final coverArt = row['coverArt']?.toString() ?? '';
+      tracks.add(
+        Track(
+          'server:$id',
+          row['title']?.toString() ?? 'Unknown title',
+          row['artist']?.toString() ?? 'Unknown artist',
+          album: row['album']?.toString() ?? '',
+          ms: ((row['duration'] as num?)?.toInt() ?? 0) * 1000,
+          art: coverArt.isEmpty
+              ? ''
+              : serverEndpoint(config.url, 'getCoverArt.view', {
+                  ...auth,
+                  'id': coverArt,
+                }),
+          url: serverEndpoint(config.url, 'stream.view', {...auth, 'id': id}),
+          format: (row['suffix']?.toString() ?? '').toUpperCase(),
+          year: (row['year'] as num?)?.toInt() ?? 0,
+          genre: row['genre']?.toString() ?? '',
+        ),
+      );
+    }
+    return (
+      tracks: unique(tracks),
+      next: offset + songs.length,
+      more: songs.length == size,
+    );
   }
 
   Future<Page> _radio(String query, int offset) async {

@@ -32,6 +32,7 @@ class _MyMusicState extends ConsumerState<MyMusic> {
       c.tr('Artists', 'فنانون'),
       c.tr('Folders', 'مجلدات'),
       c.tr('Years', 'سنوات'),
+      c.tr('Videos', 'فيديو'),
     ];
     final tracks = (data.value ?? []).where((t) => t.matches(query)).toList();
     return Scaffold(
@@ -78,7 +79,9 @@ class _MyMusicState extends ConsumerState<MyMusic> {
             ),
           ),
           Expanded(
-            child: tab == 1
+            child: tab == 6
+                ? _VideosView(query)
+                : tab == 1
                 ? _Playlists(query)
                 : data.isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -106,6 +109,34 @@ class _MyMusicState extends ConsumerState<MyMusic> {
       ),
     );
   }
+}
+
+class _VideosView extends ConsumerWidget {
+  const _VideosView(this.query);
+  final String query;
+  @override
+  Widget build(BuildContext c, WidgetRef ref) => ref
+      .watch(videos)
+      .when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) =>
+            Message(c.error(e), retry: () => ref.invalidate(videos)),
+        data: (all) {
+          final items = all.where((t) => t.matches(query)).toList();
+          if (items.isEmpty) {
+            return Message(c.tr('No videos found', 'لا توجد مقاطع فيديو'));
+          }
+          return ListView.builder(
+            itemCount: items.length,
+            itemBuilder: (c, i) => Song(
+              items,
+              i,
+              trailing: const Icon(Icons.play_circle_outline),
+              onTap: () => c.push('/watch', extra: items[i]),
+            ),
+          );
+        },
+      );
 }
 
 class _Playlists extends ConsumerWidget {

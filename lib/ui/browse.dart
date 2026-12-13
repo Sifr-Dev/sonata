@@ -451,6 +451,10 @@ class _DiscoverState extends ConsumerState<Discover> {
                               'Search YouTube Music',
                               'البحث في يوتيوب ميوزيك',
                             ),
+                            'server' => c.tr(
+                              'Search your server',
+                              'ابحث في خادمك',
+                            ),
                             'itunes' => c.tr(
                               'Search iTunes',
                               'البحث في آيتيونز',
@@ -483,6 +487,7 @@ class _DiscoverState extends ConsumerState<Discover> {
                             ('itunes', 'iTunes'),
                             ('archive', c.tr('Archive', 'الأرشيف')),
                             ('youtube', c.tr('YouTube Music', 'يوتيوب ميوزيك')),
+                            ('server', c.tr('My server', 'خادمي')),
                             ('radio', c.tr('Radio', 'الراديو')),
                           ])
                             ChoiceChip(
@@ -504,6 +509,7 @@ class _DiscoverState extends ConsumerState<Discover> {
                             'On YouTube Music',
                             'على يوتيوب ميوزيك',
                           ),
+                          'server' => c.tr('On your server', 'على خادمك'),
                           'archive' => c.tr('From the Archive', 'من الأرشيف'),
                           'itunes' => c.tr(
                             'Classical music',

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'audio/conductor.dart';
 import 'data/catalog.dart';
 import 'data/library.dart';
+import 'data/server.dart';
 import 'domain/track.dart';
 
 final preferences = Provider<SharedPreferences>(
@@ -29,8 +30,15 @@ final http = Provider((ref) {
   ref.onDispose(() => client.close(force: true));
   return client;
 });
-final catalog = Provider((ref) => Catalog(ref.watch(http)));
+final catalog = Provider(
+  (ref) =>
+      Catalog(ref.watch(http), loadServer: () => ref.read(serverStore).read()),
+);
 final device = Provider((_) => DeviceMusic());
+final serverStore = Provider((_) => ServerStore());
+final videos = FutureProvider.autoDispose<List<Track>>(
+  (ref) => ref.watch(device).scanVideos(),
+);
 final artwork = FutureProvider.autoDispose.family<Uint8List?, String>(
   (ref, id) => ref.watch(device).artwork(id),
 );

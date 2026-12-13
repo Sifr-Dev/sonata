@@ -1,4 +1,4 @@
-enum Source { device, audius, radio, deezer, itunes, archive, youtube }
+enum Source { device, audius, radio, deezer, itunes, archive, youtube, server }
 
 class Track {
   const Track(
@@ -31,22 +31,41 @@ class Track {
       ? Source.archive
       : id.startsWith('youtube:')
       ? Source.youtube
+      : id.startsWith('server:')
+      ? Source.server
       : Source.audius;
   bool get live => source == Source.radio;
 
   /// Deezer and iTunes expose 30-second previews, not full recordings.
   bool get isPreview => source == Source.deezer || source == Source.itunes;
 
-  /// YouTube results open in YouTube Music; Sonata never extracts streams.
-  bool get isExternal => source == Source.youtube;
-  bool get isFullLength => !live && !isPreview && !isExternal;
+  bool get isFullLength => !live && !isPreview;
+
+  Track copyWith({String? url, String? title, String? artist, String? album}) =>
+      Track(
+        id,
+        title ?? this.title,
+        artist ?? this.artist,
+        album: album ?? this.album,
+        ms: ms,
+        art: art,
+        folder: folder,
+        format: format,
+        year: year,
+        number: number,
+        modified: modified,
+        size: size,
+        url: url ?? this.url,
+        genre: genre,
+      );
   Uri get uri => switch (source) {
     Source.device => Uri.parse(id),
     Source.radio ||
     Source.deezer ||
     Source.itunes ||
     Source.archive ||
-    Source.youtube => Uri.parse(url),
+    Source.youtube ||
+    Source.server => Uri.parse(url),
     Source.audius => Uri.https(
       'api.audius.co',
       '/v1/tracks/${id.substring(6)}/stream',

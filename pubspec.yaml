@@ -1,7 +1,7 @@
 name: sonata
 description: "Sonata • An Android listening room for personal music, Audius and radio."
 publish_to: 'none'
-version: 0.3.0+3
+version: 0.4.0+4
 
 environment:
   sdk: ^3.14.3
@@ -26,6 +26,9 @@ dependencies:
   cloud_firestore: ^7.2.0
   path: ^1.9.1
   url_launcher: ^6.3.3
+  crypto: ^3.0.8
+  video_player: ^2.14.1
+  chewie: ^1.18.1
 
 dev_dependencies:
   flutter_test:

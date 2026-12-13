@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/library.dart';
+import '../data/youtube.dart';
 import '../domain/track.dart';
 
 /// One player shared by Android's media session and all the Flutter routes.
@@ -26,6 +28,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   final SharedPreferences prefs;
   final equalizer = AndroidEqualizer();
   final loudness = AndroidLoudnessEnhancer();
+  late final YoutubeStreams streams = YoutubeStreams(
+    Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 25),
+      ),
+    ),
+  );
 
   /// Manual-skip crossfade length in seconds (0 = instant gapless skip).
   int get crossfadeSeconds => prefs.getInt('crossfade') ?? 0;
@@ -172,16 +182,40 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     int resumeMs = 0,
     bool paused = false,
   }) async {
-    final playable = items.where((t) => !t.isExternal).toList();
-    if (_changing || playable.isEmpty) return;
+    if (_changing || items.isEmpty) return;
     final tapped = items[initial.clamp(0, items.length - 1).toInt()];
-    final selected = playable.any((t) => t.id == tapped.id)
-        ? tapped
-        : playable.first;
-    items = playable;
     _changing = true;
     failed = false;
     try {
+      // Resolve YouTube tracks to direct audio streams up front; a track
+      // whose stream cannot be resolved is skipped (or fails the tap).
+      final resolved = <Track>[];
+      for (final t in items) {
+        if (t.source == Source.youtube) {
+          final url = await streams.resolve(t.id.substring('youtube:'.length));
+          if (url == null) {
+            if (t.id == tapped.id) {
+              // Keep the tapped track queued so the player shows a
+              // visible retry instead of silently doing nothing.
+              tracks = [t];
+              _failed();
+              return;
+            }
+            continue;
+          }
+          resolved.add(t.copyWith(url: url));
+        } else {
+          resolved.add(t);
+        }
+      }
+      if (resolved.isEmpty) {
+        _failed();
+        return;
+      }
+      final selected = resolved.any((t) => t.id == tapped.id)
+          ? tapped
+          : resolved.first;
+      items = resolved;
       await engine.pause();
       _flush();
       _last = null;
@@ -297,7 +331,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   }
 
   Future<void> enqueue(Track t, {bool next = false}) async {
-    if (t.isExternal) return;
+    if (t.source == Source.youtube) {
+      final url = await streams.resolve(t.id.substring('youtube:'.length));
+      if (url == null) {
+        _failed();
+        return;
+      }
+      t = t.copyWith(url: url);
+    }
     if (tracks.isEmpty) return start([t], 0, paused: true);
     final existing = tracks.indexWhere((item) => item.id == t.id);
     if (existing == index) return;

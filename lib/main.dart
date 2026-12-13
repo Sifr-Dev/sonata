@@ -158,6 +158,13 @@ final routerProvider = Provider((ref) {
         pageBuilder: (_, s) => _fade(s, const QueueView()),
       ),
       GoRoute(
+        path: '/watch',
+        pageBuilder: (_, s) => _fade(
+          s,
+          s.extra is Track ? Watch(s.extra as Track) : const Player(),
+        ),
+      ),
+      GoRoute(
         path: '/stats',
         pageBuilder: (_, s) => _fade(s, const Statistics()),
       ),

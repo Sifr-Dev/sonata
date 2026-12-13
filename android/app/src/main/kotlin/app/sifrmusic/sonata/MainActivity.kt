@@ -48,9 +48,9 @@ class MainActivity : AudioServiceActivity() {
                         result.success(false)
                     } else result.success(true)
                 }
-                "scan", "cover" -> worker.execute {
+                "scan", "scanVideos", "cover" -> worker.execute {
                     try {
-                        val data: Any? = if (call.method == "scan") scan() else cover(call.arguments as String)
+                        val data: Any? = when (call.method) { "scan" -> scan(); "scanVideos" -> scanVideos(); else -> cover(call.arguments as String) }
                         runOnUiThread { result.success(data) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("media", e.javaClass.simpleName, null) }
@@ -60,12 +60,13 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/tags").setMethodCallHandler { call, result ->
-            if (call.method == "writeMp3") {
+            if (call.method == "writeMp3" || call.method == "writeTags") {
                 @Suppress("UNCHECKED_CAST")
                 val args = call.arguments as Map<String, Any?>
                 worker.execute {
                     try {
-                        val ok = writeMp3Tags(args)
+                        val fmt = (args["format"] as? String ?: "").lowercase()
+                        val ok = if (fmt.contains("flac")) writeFlacTags(args) else writeMp3Tags(args)
                         runOnUiThread { result.success(ok) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("tags", e.javaClass.simpleName, null) }
@@ -141,12 +142,7 @@ class MainActivity : AudioServiceActivity() {
     private fun writeMp3Tags(args: Map<String, Any?>): Boolean {
         val uri = Uri.parse(args["uri"] as String)
         val path = resolvePath(uri)
-        val original = try {
-            if (path != null) File(path).readBytes()
-            else contentResolver.openInputStream(uri)?.readBytes() ?: return false
-        } catch (_: Exception) {
-            contentResolver.openInputStream(uri)?.readBytes() ?: return false
-        }
+        val original = readMediaBytes(uri, path) ?: return false
 
         var headerTotal = 0
         val kept = mutableListOf<ByteArray>()
@@ -195,6 +191,18 @@ class MainActivity : AudioServiceActivity() {
         header[9] = (body.size and 0x7F).toByte()
         val updated = header + body + original.copyOfRange(headerTotal, original.size)
 
+        return persistTags(uri, path, updated, args)
+    }
+
+
+    private fun readMediaBytes(uri: Uri, path: String?): ByteArray? {
+        try {
+            if (path != null) return File(path).readBytes()
+        } catch (_: Exception) {}
+        return try { contentResolver.openInputStream(uri)?.readBytes() } catch (_: Exception) { null }
+    }
+
+    private fun persistTags(uri: Uri, path: String?, updated: ByteArray, args: Map<String, Any?>): Boolean {
         var written = false
         try {
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(updated) }
@@ -203,13 +211,13 @@ class MainActivity : AudioServiceActivity() {
             if (path != null) try { File(path).writeBytes(updated); written = true } catch (_: Exception) {}
         }
         if (!written) return false
-
         try {
             val values = ContentValues()
             (args["title"] as? String)?.let { values.put(Media.TITLE, it) }
             (args["artist"] as? String)?.let { values.put(Media.ARTIST, it) }
             (args["album"] as? String)?.let { values.put(Media.ALBUM, it) }
             (args["genre"] as? String)?.let { values.put(Media.GENRE, it) }
+            val year = (args["year"] as? Number)?.toInt() ?: 0
             if (year > 0) values.put(Media.YEAR, year)
             contentResolver.update(uri, values, null, null)
         } catch (_: Exception) {}
@@ -217,6 +225,107 @@ class MainActivity : AudioServiceActivity() {
             try { sendBroadcast(Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(File(path)))) } catch (_: Exception) {}
         }
         return true
+    }
+
+    private fun scanVideos(): List<Map<String, Any>> {
+        val root = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(Media._ID, Media.TITLE, Media.DURATION, Media.RELATIVE_PATH,
+            Media.MIME_TYPE, Media.DATE_MODIFIED, Media.SIZE)
+        val rows = mutableListOf<Map<String, Any>>()
+        val query = contentResolver.query(root, columns, "${Media.DURATION} > 0", null,
+            "${Media.DATE_ADDED} DESC, ${Media._ID} DESC") ?: error("No cursor")
+        query.use { c ->
+            while (c.moveToNext()) {
+                val uri = ContentUris.withAppendedId(root, c.getLong(0)).toString()
+                rows.add(mapOf("id" to uri, "title" to (c.getString(1) ?: "—"),
+                    "artist" to "Video", "album" to "",
+                    "ms" to c.getLong(2), "folder" to (c.getString(3) ?: ""),
+                    "format" to (c.getString(4) ?: ""), "modified" to c.getLong(5),
+                    "size" to c.getLong(6), "number" to 0, "year" to 0))
+            }
+        }
+        return rows
+    }
+
+    private fun le32(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8) or
+            ((b[off + 2].toInt() and 0xFF) shl 16) or ((b[off + 3].toInt() and 0xFF) shl 24)
+
+    private fun leBytes(v: Int): ByteArray =
+        byteArrayOf(v.toByte(), (v ushr 8).toByte(), (v ushr 16).toByte(), (v ushr 24).toByte())
+
+    /** Rewrites the Vorbis comment block of a FLAC file. */
+    private fun writeFlacTags(args: Map<String, Any?>): Boolean {
+        val uri = Uri.parse(args["uri"] as String)
+        val path = resolvePath(uri)
+        val original = readMediaBytes(uri, path) ?: return false
+        if (original.size < 8 || String(original, 0, 4, Charsets.US_ASCII) != "fLaC") return false
+
+        val blocks = mutableListOf<Pair<Int, ByteArray>>()
+        var off = 4
+        var audioStart = -1
+        while (off + 4 <= original.size) {
+            val header = original[off].toInt()
+            val last = header and 0x80 != 0
+            val type = header and 0x7F
+            val len = ((original[off + 1].toInt() and 0xFF) shl 16) or
+                ((original[off + 2].toInt() and 0xFF) shl 8) or (original[off + 3].toInt() and 0xFF)
+            if (off + 4 + len > original.size) return false
+            blocks.add(type to original.copyOfRange(off + 4, off + 4 + len))
+            off += 4 + len
+            if (last) { audioStart = off; break }
+        }
+        if (audioStart < 0) return false
+
+        // Preserve unrelated Vorbis entries, replace the edited fields.
+        val replaced = setOf("title", "artist", "album", "genre", "date")
+        val entries = mutableListOf<String>()
+        blocks.firstOrNull { it.first == 4 }?.let { (_, payload) ->
+            var q = 0
+            fun take(): ByteArray? {
+                if (q + 4 > payload.size) return null
+                val l = le32(payload, q); q += 4
+                if (l < 0 || q + l > payload.size) return null
+                val out = payload.copyOfRange(q, q + l); q += l; return out
+            }
+            take() // vendor string
+            val n = if (q + 4 <= payload.size) { val c = le32(payload, q); q += 4; c } else 0
+            repeat(n.coerceIn(0, 10000)) {
+                val raw = take() ?: return@repeat
+                val text = String(raw, Charsets.UTF_8)
+                val key = text.substringBefore("=").lowercase()
+                if (key !in replaced) entries.add(text)
+            }
+        }
+        fun add(key: String, value: String) { if (value.isNotEmpty()) entries.add("$key=$value") }
+        add("TITLE", (args["title"] as? String ?: "").trim())
+        add("ARTIST", (args["artist"] as? String ?: "").trim())
+        add("ALBUM", (args["album"] as? String ?: "").trim())
+        add("GENRE", (args["genre"] as? String ?: "").trim())
+        val year = (args["year"] as? Number)?.toInt() ?: 0
+        if (year > 0) add("DATE", year.toString())
+
+        val vendor = "Sonata".toByteArray(Charsets.UTF_8)
+        var comment = leBytes(vendor.size) + vendor + leBytes(entries.size)
+        for (e in entries) {
+            val bytes = e.toByteArray(Charsets.UTF_8)
+            comment += leBytes(bytes.size) + bytes
+        }
+
+        val outBlocks = blocks.filter { it.first != 4 }.toMutableList()
+        outBlocks.add(4 to comment)
+        val stream = ByteArrayOutputStream()
+        stream.write("fLaC".toByteArray(Charsets.US_ASCII))
+        outBlocks.forEachIndexed { i, (type, payload) ->
+            val isLast = i == outBlocks.lastIndex
+            stream.write(((if (isLast) 0x80 else 0) or type) and 0xFF)
+            stream.write((payload.size ushr 16) and 0xFF)
+            stream.write((payload.size ushr 8) and 0xFF)
+            stream.write(payload.size and 0xFF)
+            stream.write(payload)
+        }
+        stream.write(original.copyOfRange(audioStart, original.size))
+        return persistTags(uri, path, stream.toByteArray(), args)
     }
 
     override fun onDestroy() {

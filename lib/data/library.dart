@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../domain/track.dart';
+import 'catalog.dart' show Failure;
 
 class DeviceMusic {
   static const channel = MethodChannel('sonata/library');
@@ -25,19 +26,30 @@ class DeviceMusic {
   Future<Uint8List?> artwork(String id) =>
       channel.invokeMethod<Uint8List>('cover', id);
 
+  Future<List<Track>> scanVideos() async {
+    if (await channel.invokeMethod<bool>('access', false) != true) {
+      throw Failure.access;
+    }
+    final rows = await channel.invokeListMethod<Map>('scanVideos');
+    return rows!
+        .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+  }
+
   static const _tagChannel = MethodChannel('sonata/tags');
 
   /// Rewrites the file's own ID3 tags (MP3). Returns false when the file
   /// is read-only for the app; the library-index edit still applies.
   Future<bool> writeTags(Track track) async {
     try {
-      return await _tagChannel.invokeMethod<bool>('writeMp3', {
+      return await _tagChannel.invokeMethod<bool>('writeTags', {
             'uri': track.id,
             'title': track.title,
             'artist': track.artist,
             'album': track.album,
             'genre': track.genre,
             'year': track.year,
+            'format': track.format,
           }) ??
           false;
     } on PlatformException {

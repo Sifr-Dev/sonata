@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Personal media servers commonly live on LAN addresses over HTTP. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

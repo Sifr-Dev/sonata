@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:chewie/chewie.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:video_player/video_player.dart';
 
 import '../audio/conductor.dart';
 import '../data/catalog.dart' show Failure;
@@ -172,6 +174,7 @@ class _Controls extends StatelessWidget {
       Source.itunes => c.tr('ITUNES PREVIEW', 'معاينة آيتيونز'),
       Source.archive => c.tr('INTERNET ARCHIVE', 'الأرشيف الإنترنت'),
       Source.youtube => 'YOUTUBE MUSIC',
+      Source.server => c.tr('YOUR SERVER', 'خادمك'),
       Source.audius => 'AUDIUS',
     };
     return Column(
@@ -603,6 +606,81 @@ class Lyrics extends ConsumerWidget {
               );
             },
           ),
+    );
+  }
+}
+
+/// In-app video playback (device videos and direct media URLs).
+class Watch extends ConsumerStatefulWidget {
+  const Watch(this.track, {super.key});
+  final Track track;
+  @override
+  ConsumerState<Watch> createState() => _WatchState();
+}
+
+class _WatchState extends ConsumerState<Watch> {
+  VideoPlayerController? _video;
+  ChewieController? _chewie;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    final controller = VideoPlayerController.networkUrl(widget.track.uri);
+    try {
+      await controller.initialize();
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _video = controller;
+        _chewie = ChewieController(
+          videoPlayerController: controller,
+          autoPlay: true,
+          allowFullScreen: true,
+          materialProgressColors: ChewieProgressColors(
+            playedColor: Theme.of(context).colorScheme.primary,
+            handleColor: Theme.of(context).colorScheme.primary,
+            backgroundColor: Theme.of(context)
+                .colorScheme
+                .surfaceContainerHighest,
+            bufferedColor: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        );
+      });
+    } catch (e) {
+      await controller.dispose();
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  @override
+  void dispose() {
+    _chewie?.dispose();
+    _video?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.track.title)),
+      body: _error != null
+          ? Message(
+              c.error(_error!),
+              retry: () => setState(() {
+                _error = null;
+                _start();
+              }),
+            )
+          : _chewie == null
+          ? const Center(child: CircularProgressIndicator())
+          : Center(child: Chewie(controller: _chewie!)),
     );
   }
 }

@@ -9,6 +9,8 @@ import 'package:sonata/data/library.dart';
 import 'package:sonata/data/studio.dart';
 import 'package:sonata/domain/track.dart';
 import 'package:sonata/domain/verse.dart';
+import 'package:sonata/data/server.dart';
+import 'package:sonata/data/youtube.dart';
 import 'package:sonata/main.dart' show guard;
 
 Map<String, dynamic> audiusRow(String id, {Object? extra}) => <String, dynamic>{
@@ -181,7 +183,7 @@ void main() {
       expect(Track.station({...row, 'lastcheckok': 0}), isNull);
     });
 
-    test('youtube results are external handoffs, never extracted', () {
+    test('youtube results carry a resolvable video id', () {
       final track = Track.youtube({
         'videoId': 'dQw4w9WgXcQ',
         'title': 'Some Song',
@@ -192,8 +194,7 @@ void main() {
         ],
       });
       expect(track!.source, Source.youtube);
-      expect(track.isExternal, isTrue);
-      expect(track.isFullLength, isFalse);
+      expect(track.isFullLength, isTrue);
       expect(track.art, startsWith('https://'));
       expect(track.uri.host, 'music.youtube.com');
       expect(Track.youtube({'videoId': 'bad id!'}), isNull);
@@ -206,6 +207,100 @@ void main() {
         clock(const Duration(hours: 1, minutes: 2, seconds: 3)),
         '1:02:03',
       );
+    });
+  });
+
+  group('YouTube stream resolution', () {
+    test('pickAudioUrl prefers itag 251 then 140, ignores ciphered', () {
+      final json = <String, dynamic>{
+        'streamingData': <String, dynamic>{
+          'adaptiveFormats': <dynamic>[
+            <String, dynamic>{
+              'itag': 18,
+              'mimeType': 'video/mp4',
+              'url': 'https://v.example/v.mp4',
+            },
+            <String, dynamic>{
+              'itag': 140,
+              'mimeType': 'audio/mp4',
+              'url': 'https://v.example/a.m4a',
+            },
+            <String, dynamic>{
+              'itag': 251,
+              'mimeType': 'audio/webm',
+              'url': 'https://v.example/a.webm',
+            },
+          ],
+        },
+      };
+      expect(YoutubeStreams.pickAudioUrl(json), contains('a.webm'));
+      final without251 = <String, dynamic>{
+        'streamingData': <String, dynamic>{
+          'adaptiveFormats': <dynamic>[
+            <String, dynamic>{
+              'itag': 140,
+              'mimeType': 'audio/mp4',
+              'url': 'https://v.example/a.m4a',
+            },
+          ],
+        },
+      };
+      expect(YoutubeStreams.pickAudioUrl(without251), contains('a.m4a'));
+      expect(YoutubeStreams.pickAudioUrl(<String, dynamic>{}), isNull);
+    });
+
+    test('pickPipedAudio takes highest bitrate audio', () {
+      final url = YoutubeStreams.pickPipedAudio(<String, dynamic>{
+        'audioStreams': <dynamic>[
+          <String, dynamic>{'bitrate': 64, 'url': 'https://p.example/low'},
+          <String, dynamic>{'bitrate': 160, 'url': 'https://p.example/high'},
+        ],
+      });
+      expect(url, endsWith('high'));
+    });
+  });
+
+  group('Subsonic personal server', () {
+    test('auth token is md5(password+salt)', () {
+      final params = serverAuth((url: 'http://x', user: 'u', pass: 'secret'));
+      expect(params['t'], '6eddbc027e8487761eb95903344b732f');
+      expect(params['s'], 'sonata2026');
+      expect(params['c'], 'Sonata');
+    });
+
+    test('browse parses search3 songs into stream tracks', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = FakeAdapter({
+        'subsonic-response': <String, dynamic>{
+          'status': 'ok',
+          'searchResult3': <String, dynamic>{
+            'song': <dynamic>[
+              <String, dynamic>{
+                'id': 's1',
+                'title': 'Home Song',
+                'artist': 'Me',
+                'album': 'Mine',
+                'duration': 200,
+                'suffix': 'flac',
+                'coverArt': 'cov1',
+                'year': 2024,
+              },
+            ],
+          },
+        },
+      });
+      final catalog = Catalog(
+        dio,
+        loadServer: () async =>
+            (url: 'http://server.local:4533', user: 'u', pass: 'secret'),
+      );
+      final page = await catalog.browse((query: 'home', provider: 'server'), 0);
+      final track = page.tracks.single;
+      expect(track.source, Source.server);
+      expect(track.isFullLength, isTrue);
+      expect(track.uri.toString(), contains('/rest/stream.view'));
+      expect(track.uri.queryParameters['id'], 's1');
+      expect(track.art, contains('getCoverArt.view'));
     });
   });
 

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state.dart';
 import '../data/studio.dart';
 import '../data/cloud.dart';
+import '../data/server.dart';
 import 'style.dart';
 
 class PreferencesView extends ConsumerWidget {
@@ -86,6 +87,8 @@ class PreferencesView extends ConsumerWidget {
               child: Text(c.tr('Allow', 'السماح')),
             ),
           ),
+          const SizedBox(height: 28),
+          const _ServerBox(),
           const Divider(height: 38),
           const _AiProvider(),
           if (Cloud.enabled) const _Backup(),
@@ -101,6 +104,142 @@ class PreferencesView extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ServerBox extends ConsumerStatefulWidget {
+  const _ServerBox();
+  @override
+  ConsumerState<_ServerBox> createState() => _ServerBoxState();
+}
+
+class _ServerBoxState extends ConsumerState<_ServerBox> {
+  final _url = TextEditingController();
+  final _user = TextEditingController();
+  final _pass = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final config = await ref.read(serverStore).read();
+    if (!mounted) return;
+    setState(() {
+      _url.text = config.url;
+      _user.text = config.user;
+      _pass.text = config.pass;
+    });
+  }
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _user.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  ServerConfig get _config =>
+      (url: _url.text.trim(), user: _user.text.trim(), pass: _pass.text);
+
+  Future<void> _save() async {
+    try {
+      await ref.read(serverStore).put(_config);
+      ref.invalidate(catalog);
+      if (mounted) {
+        context.notice(context.tr('Server saved', 'حُفظ الخادم'));
+      }
+    } catch (_) {
+      if (mounted) {
+        context.notice(
+          context.tr('Secure storage is unavailable', 'التخزين الآمن غير متاح'),
+        );
+      }
+    }
+  }
+
+  Future<void> _test() async {
+    setState(() => _busy = true);
+    try {
+      final ok = await testServer(ref.read(http), _config);
+      if (mounted) {
+        context.notice(
+          ok
+              ? context.tr('Server connected', 'اتصل الخادم')
+              : context.tr('Server did not respond', 'لم يستجب الخادم'),
+        );
+      }
+    } catch (e) {
+      if (mounted) context.notice(context.error(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(c.tr('Personal server', 'خادمك الشخصي'), style: c.type.titleLarge),
+        const SizedBox(height: 6),
+        Text(
+          c.tr(
+            'OpenSubsonic server (Navidrome, Gonic…). '
+                'Credentials stay in secure storage on this device.',
+            'خادم OpenSubsonic (Navidrome وGonic…). '
+                'بيانات الدخول محفوظة بأمان على هذا الجهاز.',
+          ),
+          style: c.type.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _url,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: c.tr('Server address', 'عنوان الخادم'),
+            hintText: 'http://192.168.1.10:4533',
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _user,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: c.tr('Username', 'اسم المستخدم'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _pass,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: c.tr('Password', 'كلمة المرور'),
+          ),
+        ),
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: _busy ? null : _save,
+              child: Text(c.tr('Save server', 'حفظ الخادم')),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _test,
+              child: Text(c.tr('Test connection', 'اختبار الاتصال')),
+            ),
+          ],
+        ),
+        if (_busy) const LinearProgressIndicator(),
+      ],
     );
   }
 }

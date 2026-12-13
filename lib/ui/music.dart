@@ -3,11 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../state.dart';
 import '../domain/track.dart';
-import '../data/catalog.dart' show Failure;
 import '../data/library.dart';
 import 'style.dart';
 
@@ -109,6 +107,8 @@ class Song extends ConsumerWidget {
           t.artist,
           if (t.live)
             c.tr('Live', 'مباشر')
+          else if (t.isPreview)
+            c.tr('30s preview', 'معاينة ٣٠ ثانية')
           else if (t.ms > 0)
             clock(Duration(milliseconds: t.ms)),
         ].join('   ·   '),
@@ -123,19 +123,7 @@ class Song extends ConsumerWidget {
             onPressed: () => options(c, ref, t),
           ),
       onLongPress: () => options(c, ref, t),
-      onTap:
-          onTap ??
-          () async {
-            if (t.isExternal) {
-              final ok = await launchUrl(
-                t.uri,
-                mode: LaunchMode.externalApplication,
-              );
-              if (!ok && c.mounted) c.notice(c.error(Failure.missing));
-              return;
-            }
-            ref.read(conductor).start(items, index);
-          },
+      onTap: onTap ?? () => ref.read(conductor).start(items, index),
     );
   }
 }
@@ -297,7 +285,8 @@ class _RecordingState extends ConsumerState<Recording> {
     );
     if (updated == null || !mounted) return;
     var writtenToFile = false;
-    if (updated.format.toLowerCase().contains('mpeg')) {
+    if (updated.format.toLowerCase().contains('mpeg') ||
+        updated.format.toLowerCase().contains('flac')) {
       writtenToFile = await ref.read(device).writeTags(updated);
     }
     await ref.read(library).updateMetadata(updated);
