@@ -20,7 +20,8 @@ All artwork in this repository is original: the engraved landscape plates and th
 
 - **Your files, played properly.** Android MediaStore indexing with incremental updates, embedded cover art, album/artist/folder/year browsing, in-app metadata editing that can write real ID3 tags back into MP3 files (with all-files access), and full offline playback through a persistent background media session (notification + lock-screen controls verified with `dumpsys media_session`).
 - **A queue you control.** Drag to reorder, play next, insert into the queue, remove, undo-free live editing without restarting the current song — and the queue, track and position are restored after a force-stop.
-- **Sound tools.** Android equalizer with per-band gains, loudness enhancer, speed and pitch control, skip-silence, shuffle, repeat-one/all, A–B loop points, fade on pause/resume, configurable crossfade on manual skips, and a sleep timer.
+- **Android Auto.** Browse tree (Recent / Favourites / Device / playlists) served through the media session, with play-from-Auto support.
+- **Sound tools.** Android equalizer with per-band gains, loudness enhancer, speed and pitch control, skip-silence, shuffle, repeat-one/all, A–B loop points, fade on pause/resume, seamless dual-player crossfade on automatic advance (plus fades on manual skips), and a sleep timer.
 - **Lyrics that keep time.** Synced/word-timed/plain lyrics from LRCLIB, cached on-device, tap any line to seek.
 - **A listening journal.** Listening time, play counts and most-played charts (7d / 30d / year / all time), recorded only after a real three-second session.
 - **Discovery beyond your folder.** Five sources behind one paginated interface: Deezer charts/search, iTunes Search, the Internet Archive's public-domain recordings (full-length, e.g. MusOpen classical), YouTube Music search with in-app audio playback (InnerTube/Piped/Invidious resolution, Namida-style), your own OpenSubsonic personal server, and live radio from Radio Browser. Previews are labelled as previews in the player.
@@ -98,7 +99,7 @@ flutter run --dart-define=NIM_API_KEY=...   # or --dart-define=GEMINI_API_KEY=..
 - Deezer/iTunes streams are 30-second previews (labelled in the player); full-length streaming comes from your files and public-domain Archive recordings.
 - Legacy Audius tracks already in saved queues still play, but Audius is no longer a browse provider.
 - Radio streams depend on third-party station uptime; HTTP-only stations are excluded for Android cleartext policy.
-- YouTube audio resolves via public InnerTube/Piped/Invidious routes; networks that bot-wall those endpoints (some VPNs/emulator NATs) show a retry state instead of playing. In-app video covers device video files; YouTube video playback, desktop builds and Android Auto are roadmap items.
+- YouTube audio resolves via public InnerTube/Piped/Invidious routes; networks that bot-wall those endpoints (some VPNs/emulator NATs) show a retry state instead of playing. In-app video covers device video files; YouTube video playback and desktop builds are roadmap items.
 - Native tag writing covers MP3 (ID3v2.3) and needs all-files access; other formats keep library-index edits.
 - The release APK is signed with the debug key for coursework distribution; a proper upload keystore is required for Play Store publication.
 

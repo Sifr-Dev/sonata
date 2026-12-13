@@ -9,6 +9,8 @@ import 'package:sonata/data/library.dart';
 import 'package:sonata/data/studio.dart';
 import 'package:sonata/domain/track.dart';
 import 'package:sonata/domain/verse.dart';
+import 'package:audio_service/audio_service.dart';
+import 'package:sonata/audio/conductor.dart';
 import 'package:sonata/data/server.dart';
 import 'package:sonata/data/youtube.dart';
 import 'package:sonata/main.dart' show guard;
@@ -301,6 +303,97 @@ void main() {
       expect(track.uri.toString(), contains('/rest/stream.view'));
       expect(track.uri.queryParameters['id'], 's1');
       expect(track.art, contains('getCoverArt.view'));
+    });
+  });
+
+  group('Android Auto browse + crossfade trigger', () {
+    test('browse tree: folders at root, playable tracks below', () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      final db = await openDatabase(
+        inMemoryDatabasePath,
+        version: 1,
+        onCreate: Library.initialize,
+      );
+      final lib = Library(db);
+      await lib.index([device('b1', 200), device('b2', 100)]);
+      await lib.save('Trip', [device('b2', 100)]);
+
+      final root = await browseChildren(lib, AudioService.browsableRootId);
+      expect(
+        root.map((i) => i.id),
+        containsAll(<String>['recent', 'fav', 'device', 'shelf:Trip']),
+      );
+      expect(root.first.playable, isFalse);
+
+      final deviceItems = await browseChildren(lib, 'device');
+      expect(deviceItems, hasLength(2));
+      expect(deviceItems.every((i) => i.playable == true), isTrue);
+
+      final shelf = await browseChildren(lib, 'shelf:Trip');
+      expect(shelf.single.title, 'Song b2');
+
+      final fav = await browseChildren(lib, 'fav');
+      expect(fav, isEmpty);
+    });
+
+    test('crossfade triggers only in the final window', () {
+      const dur = Duration(seconds: 60);
+      expect(
+        shouldCrossfade(
+          position: const Duration(seconds: 55),
+          duration: dur,
+          seconds: 6,
+          running: false,
+          playing: true,
+          hasNext: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldCrossfade(
+          position: const Duration(seconds: 50),
+          duration: dur,
+          seconds: 6,
+          running: false,
+          playing: true,
+          hasNext: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldCrossfade(
+          position: const Duration(seconds: 55),
+          duration: dur,
+          seconds: 0,
+          running: false,
+          playing: true,
+          hasNext: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldCrossfade(
+          position: const Duration(seconds: 55),
+          duration: dur,
+          seconds: 6,
+          running: true,
+          playing: true,
+          hasNext: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldCrossfade(
+          position: const Duration(seconds: 55),
+          duration: null,
+          seconds: 6,
+          running: false,
+          playing: true,
+          hasNext: true,
+        ),
+        isFalse,
+      );
     });
   });
 

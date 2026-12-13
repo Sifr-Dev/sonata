@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:just_audio/just_audio.dart';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -55,6 +56,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   final Stopwatch _listened = Stopwatch();
   Track? _last;
   bool _changing = false;
+  AudioPlayer? _xf;
+  bool _xfRunning = false;
   int _checkpoint = -1;
   bool failed = false;
   final updates = StreamController<int>.broadcast();
@@ -63,6 +66,16 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   void _position(Duration pos) {
     if (_changing || current == null) return;
+    if (shouldCrossfade(
+      position: pos,
+      duration: engine.duration,
+      seconds: crossfadeSeconds,
+      running: _xfRunning,
+      playing: engine.playing,
+      hasNext: engine.hasNext,
+    )) {
+      unawaited(_beginCrossfade());
+    }
     final b = pointB;
     if (b != null && pos >= b) {
       seek(pointA!);
@@ -102,6 +115,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       _last = t;
       pointA = pointB = null;
       _savePosition();
+      final next = tracks.elementAtOrNull(index + 1);
+      if (next != null && next.source == Source.youtube) {
+        unawaited(streams.resolve(next.id.substring('youtube:'.length)));
+      }
     }
     final processing = engine.processingState;
     final active = engine.playing && processing != ProcessingState.completed;
@@ -154,6 +171,88 @@ class Conductor extends BaseAudioHandler with QueueHandler {
         : duration ?? Duration(milliseconds: t.ms),
     artUri: t.art.startsWith('https://') ? Uri.tryParse(t.art) : null,
   );
+
+  MediaItem mediaFor(Track t) => _media(t);
+
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) => browseChildren(library, parentMediaId);
+
+  @override
+  Future<void> playMediaItem(MediaItem mediaItem) async {
+    final queued = tracks.indexWhere((t) => t.id == mediaItem.id);
+    if (queued >= 0) {
+      await skipToQueueItem(queued);
+      return;
+    }
+    final found = await findTrack(library, mediaItem.id);
+    if (found != null) await start([found], 0);
+  }
+
+  Future<void> _cancelCrossfade() async {
+    final fade = _xf;
+    _xf = null;
+    _xfRunning = false;
+    if (fade != null) {
+      await fade.stop();
+      await fade.dispose();
+    }
+    await engine.setVolume(1);
+  }
+
+  Future<void> _rampOn(AudioPlayer player, double target, Duration span) async {
+    final from = player.volume;
+    const steps = 12;
+    for (var i = 1; i <= steps; i++) {
+      await player.setVolume(from + (target - from) * i / steps);
+      await Future<void>.delayed(span ~/ steps);
+    }
+  }
+
+  Future<void> _beginCrossfade() async {
+    if (_xfRunning) return;
+    final secs = crossfadeSeconds;
+    if (secs <= 0 || !engine.hasNext || current == null) return;
+    _xfRunning = true;
+    final next = tracks[index + 1];
+    var sourceTrack = next;
+    if (next.source == Source.youtube) {
+      final url = await streams.resolve(next.id.substring('youtube:'.length));
+      if (url == null) {
+        _xfRunning = false;
+        return;
+      }
+      sourceTrack = next.copyWith(url: url);
+      tracks[index + 1] = sourceTrack;
+    }
+    final fade = AudioPlayer();
+    _xf = fade;
+    final fromId = current?.id;
+    if (kDebugMode) debugPrint('XF begin ${current?.title} -> ${next.title}');
+    try {
+      await fade.setVolume(0);
+      await fade.setAudioSource(_source(sourceTrack));
+      unawaited(fade.play().catchError((Object _) => null));
+      final span = Duration(seconds: secs);
+      await Future.wait([_rampOn(engine, 0, span), _rampOn(fade, 1, span)]);
+      if (!identical(_xf, fade)) return; // cancelled mid-fade
+      await engine.setVolume(1);
+      // The engine may already have auto-advanced at the natural track
+      // end during the ramp; only seek if it is still on the faded track.
+      if (current?.id == fromId) await engine.seekToNext();
+      if (kDebugMode) debugPrint('XF swap complete -> ${tracks.elementAtOrNull(index)?.title}');
+      await fade.stop();
+      await fade.dispose();
+      _xf = null;
+      _xfRunning = false;
+      _publish();
+    } catch (_) {
+      await _cancelCrossfade();
+    }
+  }
+
   AudioSource _source(Track t) => AudioSource.uri(t.uri, tag: t);
   Future<void> _persist() async {
     queue.add(tracks.map((t) => _media(t)).toList());
@@ -184,6 +283,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   }) async {
     if (_changing || items.isEmpty) return;
     final tapped = items[initial.clamp(0, items.length - 1).toInt()];
+    await _cancelCrossfade();
     _changing = true;
     failed = false;
     try {
@@ -311,11 +411,13 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<void> seek(Duration position) => engine.seek(position);
   @override
   Future<void> skipToNext() async {
+    await _cancelCrossfade();
     if (engine.hasNext) await engine.seekToNext();
   }
 
   @override
   Future<void> skipToPrevious() async {
+    await _cancelCrossfade();
     if (engine.position.inSeconds > 3 && !current!.live) {
       await seek(Duration.zero);
     } else if (engine.hasPrevious) {
@@ -436,4 +538,79 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     await engine.dispose();
     await updates.close();
   }
+}
+
+/// Whether the seamless crossfade should start now.
+bool shouldCrossfade({
+  required Duration position,
+  required Duration? duration,
+  required int seconds,
+  required bool running,
+  required bool playing,
+  required bool hasNext,
+}) {
+  if (seconds <= 0 || running || !playing || !hasNext || duration == null) {
+    return false;
+  }
+  final span = Duration(seconds: seconds);
+  return duration > span && position >= duration - span;
+}
+
+MediaItem _folder(String id, String title) =>
+    MediaItem(id: id, title: title, playable: false);
+
+/// Android Auto browse tree: root → Recent / Favourites / Device / shelves.
+Future<List<MediaItem>> browseChildren(Library library, String parentId) async {
+  MediaItem mediaForTrack(Track t) => MediaItem(
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    artUri: t.art.startsWith('https://') ? Uri.tryParse(t.art) : null,
+    duration: t.ms > 0 ? Duration(milliseconds: t.ms) : null,
+  );
+  try {
+    switch (parentId) {
+      case AudioService.browsableRootId || '' || 'root':
+        final lists = await library.lists();
+        return [
+          _folder('recent', 'Recently played'),
+          _folder('fav', 'Favourites'),
+          _folder('device', 'All device music'),
+          for (final name in lists.keys) _folder('shelf:$name', name),
+        ];
+      case 'recent':
+        final items = await library.history(0);
+        return items.take(50).map((l) => mediaForTrack(l.track)).toList();
+      case 'fav':
+        final lists = await library.lists();
+        return (lists[Library.likes] ?? const <Track>[])
+            .map(mediaForTrack)
+            .toList();
+      case 'device':
+        final songs = await library.device();
+        return songs.take(500).map(mediaForTrack).toList();
+      default:
+        if (parentId.startsWith('shelf:')) {
+          final lists = await library.lists();
+          final tracks = lists[parentId.substring(6)] ?? const <Track>[];
+          return tracks.map(mediaForTrack).toList();
+        }
+        return const [];
+    }
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<Track?> findTrack(Library library, String id) async {
+  for (final t in await library.device()) {
+    if (t.id == id) return t;
+  }
+  for (final list in (await library.lists()).values) {
+    for (final t in list) {
+      if (t.id == id) return t;
+    }
+  }
+  return null;
 }
