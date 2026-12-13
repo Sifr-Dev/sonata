@@ -337,6 +337,19 @@ void main() {
       expect((await library.lists()).containsKey('Morning'), isFalse);
     });
 
+    test('metadata edits persist in the index', () async {
+      final original = device('m1', 10);
+      await library.index([original]);
+      await library.updateMetadata(
+        Track(original.id, 'Renamed', 'New Artist', album: 'New Album', ms: original.ms, modified: original.modified),
+      );
+      final songs = await library.device();
+      final renamed = songs.singleWhere((t) => t.id == original.id);
+      expect(renamed.title, 'Renamed');
+      expect(renamed.artist, 'New Artist');
+      expect(renamed.album, 'New Album');
+    });
+
     test('listening history aggregates sessions', () async {
       final track = device('h1', 1);
       await library.record(track, 42);

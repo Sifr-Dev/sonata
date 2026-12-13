@@ -82,6 +82,18 @@ class Library {
     }
     await batch.commit(noResult: true);
   });
+
+  /// Persists display metadata edits for an indexed track. The next
+  /// MediaStore scan keeps the edit until the underlying file changes.
+  Future<void> updateMetadata(Track track) async {
+    await db.update(
+      'songs',
+      {'json': jsonEncode(track.toJson())},
+      where: 'id=?',
+      whereArgs: [track.id],
+    );
+  }
+
   Future<List<Track>> device() async => (await db.query(
     'songs',
     columns: ['json'],

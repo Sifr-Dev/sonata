@@ -259,16 +259,53 @@ class _PlaylistForm extends StatelessWidget {
   }
 }
 
-class Recording extends ConsumerWidget {
+class Recording extends ConsumerStatefulWidget {
   const Recording(this.track, {super.key});
   final Track track;
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final t = track;
+  ConsumerState<Recording> createState() => _RecordingState();
+}
+
+class _RecordingState extends ConsumerState<Recording> {
+  late Track _track;
+  @override
+  void initState() {
+    super.initState();
+    _track = widget.track;
+  }
+
+  Future<void> _edit() async {
+    final updated = await showDialog<Track>(
+      context: context,
+      builder: (_) => _MetadataForm(_track),
+    );
+    if (updated == null || !mounted) return;
+    await ref.read(library).updateMetadata(updated);
+    ref.invalidate(collection);
+    ref.invalidate(shelves);
+    ref.invalidate(history(0));
+    if (mounted) {
+      setState(() => _track = updated);
+      context.notice(context.tr('Recording updated', 'تم تحديث التسجيل'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final t = _track;
+    final ref = this.ref;
     return Scaffold(
       appBar: AppBar(
         title: Text(c.tr('Recording', 'التسجيل')),
-        actions: [Like(t)],
+        actions: [
+          if (t.source == Source.device)
+            IconButton(
+              tooltip: c.tr('Edit details', 'تعديل التفاصيل'),
+              onPressed: _edit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+          Like(t),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(22),
@@ -312,6 +349,122 @@ class Recording extends ConsumerWidget {
               ),
         ],
       ),
+    );
+  }
+}
+
+class _MetadataForm extends StatefulWidget {
+  const _MetadataForm(this.track);
+  final Track track;
+  @override
+  State<_MetadataForm> createState() => _MetadataFormState();
+}
+
+class _MetadataFormState extends State<_MetadataForm> {
+  final _key = GlobalKey<FormState>();
+  late final _title = TextEditingController(text: widget.track.title);
+  late final _artist = TextEditingController(text: widget.track.artist);
+  late final _album = TextEditingController(text: widget.track.album);
+  late final _genre = TextEditingController(text: widget.track.genre);
+  late final _year = TextEditingController(
+    text: widget.track.year > 0 ? '${widget.track.year}' : '',
+  );
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _artist.dispose();
+    _album.dispose();
+    _genre.dispose();
+    _year.dispose();
+    super.dispose();
+  }
+
+  String? _required(BuildContext c, String? v) =>
+      (v?.trim().isEmpty ?? true) ? c.tr('Required', 'مطلوب') : null;
+
+  void _submit() {
+    if (!_key.currentState!.validate()) return;
+    final t = widget.track;
+    Navigator.pop(
+      context,
+      Track(
+        t.id,
+        _title.text.trim(),
+        _artist.text.trim(),
+        album: _album.text.trim(),
+        ms: t.ms,
+        art: t.art,
+        folder: t.folder,
+        format: t.format,
+        year: int.tryParse(_year.text.trim()) ?? 0,
+        number: t.number,
+        modified: t.modified,
+        size: t.size,
+        url: t.url,
+        genre: _genre.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    InputDecoration dec(String label) =>
+        InputDecoration(labelText: label, counterText: '');
+    return AlertDialog(
+      title: Text(c.tr('Edit details', 'تعديل التفاصيل')),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _key,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _title,
+                maxLength: 120,
+                decoration: dec(c.tr('Title', 'العنوان')),
+                validator: (v) => _required(c, v),
+              ),
+              TextFormField(
+                controller: _artist,
+                maxLength: 120,
+                decoration: dec(c.tr('Artist', 'الفنان')),
+                validator: (v) => _required(c, v),
+              ),
+              TextFormField(
+                controller: _album,
+                maxLength: 120,
+                decoration: dec(c.tr('Album', 'الألبوم')),
+              ),
+              TextFormField(
+                controller: _genre,
+                maxLength: 60,
+                decoration: dec(c.tr('Genre', 'النوع')),
+              ),
+              TextFormField(
+                controller: _year,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: dec(c.tr('Year', 'السنة')),
+                validator: (v) {
+                  final year = int.tryParse(v?.trim() ?? '');
+                  return v!.trim().isNotEmpty &&
+                          (year == null || year < 1000 || year > 2100)
+                      ? c.tr('Four-digit year', 'سنة من أربعة أرقام')
+                      : null;
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(c.tr('Cancel', 'إلغاء')),
+        ),
+        FilledButton(onPressed: _submit, child: Text(c.tr('Save', 'حفظ'))),
+      ],
     );
   }
 }

@@ -20,8 +20,45 @@ class Home extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final name = ref.watch(settings.select((p) => p.name));
     final local = ref.watch(collection).value ?? [];
-    final recent =
-        ref.watch(history(0)).value?.map((l) => l.track).take(6).toList() ?? [];
+    final listens = ref.watch(history(0)).value ?? [];
+    final recent = listens.map((l) => l.track).take(6).toList();
+    final byCount = [...listens]..sort((a, b) => b.count.compareTo(a.count));
+    final smart = <(String, String, List<Track>)>[
+      if (listens.isNotEmpty)
+        (
+          c.tr('Recently played', 'شُغّل مؤخراً'),
+          c.tr('Recently played', 'شُغّل مؤخراً'),
+          listens.map((l) => l.track).take(12).toList(),
+        ),
+      if (byCount.any((l) => l.count >= 2))
+        (
+          c.tr('On repeat', 'على التكرار'),
+          c.tr('On repeat', 'على التكرار'),
+          byCount
+              .where((l) => l.count >= 2)
+              .map((l) => l.track)
+              .take(12)
+              .toList(),
+        ),
+      if (listens.any((l) => l.count == 1))
+        (
+          c.tr('Rediscover', 'إعادة اكتشاف'),
+          c.tr('Rediscover', 'إعادة اكتشاف'),
+          ([...listens]..sort((a, b) => a.last.compareTo(b.last)))
+              .where((l) => l.count == 1)
+              .map((l) => l.track)
+              .take(12)
+              .toList(),
+        ),
+      if (local.isNotEmpty)
+        (
+          c.tr('Fresh in library', 'جديد في المكتبة'),
+          c.tr('Fresh in library', 'جديد في المكتبة'),
+          ([...local]..sort((a, b) => b.modified.compareTo(a.modified)))
+              .take(12)
+              .toList(),
+        ),
+    ];
     final (path, title, arabic, query) = editions[0];
     return SafeArea(
       bottom: false,
@@ -163,6 +200,11 @@ class Home extends ConsumerWidget {
               Heading(c.tr('Listen again', 'استمع مجدداً')),
               for (final (i, _) in recent.indexed) Song(recent, i),
             ],
+            if (smart.isNotEmpty) ...[
+              Heading(c.tr('Made for you', 'صُنع لك')),
+              for (final (shelfName, _, tracks) in smart)
+                _SmartShelf(shelfName, tracks),
+            ],
             Heading(c.tr('The programme', 'البرنامج')),
             for (final (art, en, ar, q) in editions.skip(1))
               ListTile(
@@ -228,6 +270,77 @@ class _Rail extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A rule-generated shelf (recents, on-repeat, rediscover, fresh).
+class _SmartShelf extends StatelessWidget {
+  const _SmartShelf(this.name, this.tracks);
+  final String name;
+  final List<Track> tracks;
+
+  @override
+  Widget build(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+          child: Row(
+            children: [
+              Expanded(child: Text(name, style: c.type.titleMedium)),
+              IconButton(
+                tooltip: name,
+                onPressed: () => c.push(
+                  '/shelf',
+                  extra: (name: name, tracks: tracks, editable: false),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 148,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: tracks.length,
+            itemBuilder: (c, i) => InkWell(
+              onTap: () => c.push(
+                '/shelf',
+                extra: (name: name, tracks: tracks, editable: false),
+              ),
+              child: SizedBox(
+                width: 128,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Cover(tracks[i], size: 112),
+                      const SizedBox(height: 6),
+                      Text(
+                        tracks[i].title,
+                        style: c.type.titleSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        tracks[i].artist,
+                        style: c.type.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class ScanButton extends ConsumerWidget {
