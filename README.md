@@ -105,4 +105,4 @@ flutter run --dart-define=NIM_API_KEY=...   # or --dart-define=GEMINI_API_KEY=..
 
 ## License
 
-MIT License (see `LICENSE`). Bundled fonts are under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Original artwork in `art/` and `assets/plates/` is part of this repository.
+GPL-3.0 License (see `LICENSE`). Bundled fonts are under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Original artwork in `art/` and `assets/plates/` is part of this repository.

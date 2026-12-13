@@ -110,81 +110,39 @@ class Home extends ConsumerWidget {
                   const SizedBox(height: 18),
                   GestureDetector(
                     onTap: () => c.push('/edition', extra: query),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Stack(
-                        alignment: Alignment.bottomCenter,
+                    child: Container(
+                      height: (MediaQuery.sizeOf(c).width * .5).clamp(180, 300),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            c.colors.primaryContainer,
+                            c.colors.secondaryContainer,
+                          ],
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          Image.asset(
-                            path,
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                            height: (MediaQuery.sizeOf(c).width * .61).clamp(
-                              205,
-                              340,
-                            ),
+                          Text(
+                            c.tr('FEATURED EDITION', 'إصدار مميز'),
+                            style: c.type.labelSmall,
                           ),
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    midnight.withValues(alpha: 0),
-                                    midnight,
-                                  ],
-                                  stops: const [.32, 1],
-                                ),
-                              ),
-                            ),
+                          const SizedBox(height: 8),
+                          Text(
+                            c.tr(title, arabic),
+                            style: c.type.headlineLarge,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          Padding(
-                            padding: const EdgeInsets.all(18),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        c.tr(
-                                          'THE FIRST MOVEMENT',
-                                          'الحركة الأولى',
-                                        ),
-                                        style: c.type.labelSmall?.copyWith(
-                                          color: gold,
-                                        ),
-                                      ),
-                                      Text(
-                                        c.tr(title, arabic),
-                                        style: c.type.headlineLarge?.copyWith(
-                                          color: paper,
-                                          fontStyle: FontStyle.italic,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      Text(
-                                        c.tr(
-                                          'Chopin in the Archive',
-                                          'شوبان في الأرشيف',
-                                        ),
-                                        style: c.type.bodyMedium?.copyWith(
-                                          color: paper,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const CircleAvatar(
-                                  backgroundColor: gold,
-                                  foregroundColor: midnight,
-                                  child: Icon(Icons.arrow_outward),
-                                ),
-                              ],
-                            ),
+                          const SizedBox(height: 4),
+                          Text(
+                            c.tr('Chopin in the Archive', 'شوبان في الأرشيف'),
+                            style: c.type.bodyMedium,
                           ),
                         ],
                       ),

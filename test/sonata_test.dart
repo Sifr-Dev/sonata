@@ -12,6 +12,8 @@ import 'package:sonata/domain/verse.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:sonata/audio/conductor.dart';
 import 'package:sonata/data/server.dart';
+import 'package:sonata/audio/conductor.dart' show smartFadeMs;
+import 'package:sonata/audio/eq_presets.dart';
 import 'package:sonata/data/youtube.dart';
 import 'package:sonata/domain/m3u.dart';
 import 'package:sonata/main.dart' show guard;
@@ -209,6 +211,67 @@ void main() {
       expect(
         clock(const Duration(hours: 1, minutes: 2, seconds: 3)),
         '1:02:03',
+      );
+    });
+  });
+
+
+  group('Smart crossfade + EQ presets + scoring', () {
+    test('smart fade quantizes to whole bars when tempos align', () {
+      // 120 BPM: bar = 2s. Base 3s -> ceil to 2 bars = 4s.
+      expect(
+        smartFadeMs(baseMs: 3000, trackMs: 200000, fromBpm: 120, toBpm: 120),
+        4000,
+      );
+      // Half-time fold: 60 vs 120 aligns too (one 4s bar at 60 BPM).
+      expect(
+        smartFadeMs(baseMs: 3000, trackMs: 200000, fromBpm: 60, toBpm: 120),
+        4000,
+      );
+    });
+
+    test('smart fade refuses clashing or unknown tempos', () {
+      expect(
+        smartFadeMs(baseMs: 3000, trackMs: 200000, fromBpm: 120, toBpm: 90),
+        isNull,
+      );
+      expect(
+        smartFadeMs(baseMs: 3000, trackMs: 200000, fromBpm: 0, toBpm: 120),
+        isNull,
+      );
+    });
+
+    test('smart fade clamps to 2x base and 12s', () {
+      final fade = smartFadeMs(
+        baseMs: 11000,
+        trackMs: 300000,
+        fromBpm: 60,
+        toBpm: 60,
+      );
+      expect(fade, lessThanOrEqualTo(12000));
+      expect(fade, greaterThan(0));
+    });
+
+    test('preset gains map to nearest bands and clamp', () {
+      final rock = eqPresets.firstWhere((p) => p.name == 'Rock');
+      final gains = gainsForPreset(
+        rock,
+        const [31, 100, 1000, 16000],
+        minDb: -15,
+        maxDb: 15,
+      );
+      expect(gains, hasLength(4));
+      expect(gains.first, 5); // 31 Hz -> first canonical band
+      expect(gains.last, 5); // 16 kHz -> last canonical band
+      expect(gains[2], inInclusiveRange(-15, 15));
+    });
+
+    test('offline scoring favors title/artist hits', () {
+      final hit = Track('h', 'Piano Moon', 'Chopin', genre: 'Classical');
+      final miss = Track('m', 'Drums', 'Someone', genre: 'Rock');
+      expect(
+        scoreTrack(hit, ['piano']),
+        greaterThan(scoreTrack(miss, ['piano'])),
       );
     });
   });

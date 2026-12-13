@@ -60,28 +60,6 @@ class _WelcomeState extends ConsumerState<Welcome> {
                     textAlign: TextAlign.center,
                     style: c.type.displayLarge,
                   ),
-                  const SizedBox(height: 20),
-                  ClipRRect(
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(220),
-                    ),
-                    child: Image.asset(
-                      nocturne,
-                      fit: BoxFit.cover,
-                      height: (MediaQuery.sizeOf(c).height * .25).clamp(
-                        150,
-                        260,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    c.tr('I.   Nocturne', '١.   ليلية'),
-                    style: c.type.titleLarge?.copyWith(
-                      fontStyle: FontStyle.italic,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
                   const SizedBox(height: 24),
                   Text(
                     c.tr('Your listening room', 'غرفة الاستماع الخاصة بك'),

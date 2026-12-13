@@ -24,6 +24,26 @@ typedef AiConfig = ({String endpoint, String model, String key});
 ///
 /// Only the prompt text ever leaves the device; track matching and
 /// ordering happen locally, so mixtapes are always real playable tracks.
+/// Offline relevance score: title/artist hits weigh most, then
+/// album/genre, then folder context.
+int scoreTrack(Track t, List<String> terms) {
+  var score = 0;
+  final title = t.title.toLowerCase();
+  final artist = t.artist.toLowerCase();
+  final album = t.album.toLowerCase();
+  final genre = t.genre.toLowerCase();
+  final folder = t.folder.toLowerCase();
+  for (final term in terms) {
+    final needle = term.trim().toLowerCase();
+    if (needle.isEmpty) continue;
+    if (title.contains(needle)) score += 3;
+    if (artist.contains(needle)) score += 3;
+    if (album.contains(needle) || genre.contains(needle)) score += 2;
+    if (folder.contains(needle)) score += 1;
+  }
+  return score;
+}
+
 class Arranger {
   Arranger(this.client);
   final Dio client;
@@ -332,5 +352,10 @@ final arrangement = FutureProvider.autoDispose
           }
         }
       }
-      return Arranger.arrange(plan, matches);
+      final scored = [...matches]
+        ..sort(
+          (a, b) =>
+              scoreTrack(b, plan.terms).compareTo(scoreTrack(a, plan.terms)),
+        );
+      return Arranger.arrange(plan, scored);
     });

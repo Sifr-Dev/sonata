@@ -22,39 +22,20 @@ const sifrPressDuration = Duration(milliseconds: 140);
 
 ThemeData theme(bool dark, {bool black = false, Color? seed}) {
   final brightness = dark ? Brightness.dark : Brightness.light;
-  final ground = dark ? (black ? Colors.black : midnight) : paper;
-  final accent = dark ? ultraDark : ultraLight;
-  final ink = dark ? paper : inkLight;
-  final scheme = seed == null
-      ? ColorScheme.fromSeed(
-          seedColor: accent,
-          brightness: brightness,
-        ).copyWith(
-          surface: ground,
-          onSurface: ink,
-          primary: accent,
-          onPrimary: dark ? midnight : paper,
-          onSurfaceVariant: ink.withValues(alpha: .74),
-          surfaceContainer: Color.alphaBlend(
-            ink.withValues(alpha: .065),
-            ground,
-          ),
-          outlineVariant: ink.withValues(alpha: .2),
+  final base = ColorScheme.fromSeed(
+    seedColor: seed ?? (dark ? ultraDark : ultraLight),
+    brightness: brightness,
+  );
+  final scheme = (black && dark)
+      ? base.copyWith(
+          surface: Colors.black,
+          surfaceContainer: const Color(0xff141414),
+          surfaceContainerHighest: const Color(0xff1f1f1f),
         )
-      : ColorScheme.fromSeed(seedColor: seed, brightness: brightness).copyWith(
-          surface: ground,
-          onSurface: ink,
-          onSurfaceVariant: ink.withValues(alpha: .74),
-          surfaceContainer: Color.alphaBlend(
-            ink.withValues(alpha: .065),
-            ground,
-          ),
-          outlineVariant: ink.withValues(alpha: .2),
-        );
-  final background = ground;
+      : base;
+  final ink = scheme.onSurface;
+  final background = scheme.surface;
   TextStyle display(double size, FontWeight weight) => TextStyle(
-    fontFamily: 'Display',
-    fontFamilyFallback: const ['Kufi'],
     fontSize: size,
     fontWeight: weight,
     height: 1.14,
@@ -67,8 +48,6 @@ ThemeData theme(bool dark, {bool black = false, Color? seed}) {
     double height = 1.45,
     Color? color,
   }) => TextStyle(
-    fontFamily: 'Sans',
-    fontFamilyFallback: const ['Kufi'],
     fontSize: size,
     fontWeight: weight,
     height: height,
@@ -77,8 +56,6 @@ ThemeData theme(bool dark, {bool black = false, Color? seed}) {
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: background,
-    fontFamily: 'Sans',
-    fontFamilyFallback: const ['Kufi'],
     textTheme: TextTheme(
       displayLarge: display(52, FontWeight.w800),
       headlineLarge: display(34, FontWeight.w700),
@@ -92,8 +69,6 @@ ThemeData theme(bool dark, {bool black = false, Color? seed}) {
       labelLarge: text(14, FontWeight.w700, height: 1.2),
       labelMedium: text(13, FontWeight.w600, height: 1.2),
       labelSmall: const TextStyle(
-        fontFamily: 'Mono',
-        fontFamilyFallback: ['Kufi'],
         fontSize: 10.5,
         fontWeight: FontWeight.w600,
         letterSpacing: 1.6,
@@ -132,22 +107,14 @@ ThemeData theme(bool dark, {bool black = false, Color? seed}) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(48, 52),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        textStyle: const TextStyle(
-          fontFamily: 'Sans',
-          fontFamilyFallback: ['Kufi'],
-          fontWeight: FontWeight.w700,
-        ),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(48, 52),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        textStyle: const TextStyle(
-          fontFamily: 'Sans',
-          fontFamilyFallback: ['Kufi'],
-          fontWeight: FontWeight.w700,
-        ),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700),
       ),
     ),
     chipTheme: ChipThemeData(

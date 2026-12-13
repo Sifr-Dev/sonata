@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 enum Source { device, audius, radio, deezer, itunes, archive, youtube, server }
 
 class Track {
@@ -17,8 +19,28 @@ class Track {
     this.url = '',
     this.genre = '',
     this.file = '',
+    this.path = '',
+    this.composer = '',
+    this.bpm = 0,
+    this.disc = 0,
+    this.bitrate = 0,
+    this.sampleRate = 0,
+    this.replayGainDb = 0,
   });
-  final String id, title, artist, album, art, folder, format, url, genre, file;
+  final String id,
+      title,
+      artist,
+      album,
+      art,
+      folder,
+      format,
+      url,
+      genre,
+      file,
+      path,
+      composer;
+  final int bpm, disc, bitrate, sampleRate;
+  final double replayGainDb;
   final int ms, year, number, modified, size;
   Source get source => id.startsWith('content://')
       ? Source.device
@@ -59,6 +81,13 @@ class Track {
         url: url ?? this.url,
         genre: genre,
         file: file,
+        path: path,
+        composer: composer,
+        bpm: bpm,
+        disc: disc,
+        bitrate: bitrate,
+        sampleRate: sampleRate,
+        replayGainDb: replayGainDb,
       );
   Uri get uri => switch (source) {
     Source.device => Uri.parse(id),
@@ -73,6 +102,54 @@ class Track {
       '/v1/tracks/${id.substring(6)}/stream',
     ),
   };
+
+  /// Merges TagLib properties over MediaStore metadata (non-empty wins).
+  Track withTagProperties(
+    Map<String, List<String>> props, {
+    int? bitrate,
+    int? sampleRate,
+  }) {
+    String first(String k) => props[k]?.firstOrNull?.trim() ?? '';
+    int num(String k) => int.tryParse(first(k).split('/').first) ?? 0;
+    double gain(String k) {
+      final m = RegExp(r'-?\d+(\.\d+)?').firstMatch(first(k));
+      return m == null ? 0 : double.parse(m.group(0)!);
+    }
+
+    final titleTag = first('TITLE');
+    final artistTag = first('ARTIST');
+    final albumTag = first('ALBUM');
+    final yearTag =
+        int.tryParse(first('DATE').padRight(4).substring(0, 4)) ?? 0;
+    final rg = gain('REPLAYGAIN_TRACK_GAIN') != 0
+        ? gain('REPLAYGAIN_TRACK_GAIN')
+        : gain('REPLAYGAIN_ALBUM_GAIN');
+    return Track(
+      id,
+      titleTag.isNotEmpty ? titleTag : title,
+      artistTag.isNotEmpty ? artistTag : artist,
+      album: albumTag.isNotEmpty ? albumTag : album,
+      ms: ms,
+      art: art,
+      folder: folder,
+      format: format,
+      year: yearTag > 0 ? yearTag : year,
+      number: num('TRACKNUMBER') > 0 ? num('TRACKNUMBER') : number,
+      modified: modified,
+      size: size,
+      url: url,
+      genre: first('GENRE').isNotEmpty ? first('GENRE') : genre,
+      file: file,
+      path: path,
+      composer: first('COMPOSER').isNotEmpty ? first('COMPOSER') : composer,
+      bpm: num('BPM') > 0 ? num('BPM') : bpm,
+      disc: num('DISCNUMBER') > 0 ? num('DISCNUMBER') : disc,
+      bitrate: (bitrate ?? 0) > 0 ? bitrate! : this.bitrate,
+      sampleRate: (sampleRate ?? 0) > 0 ? sampleRate! : this.sampleRate,
+      replayGainDb: rg != 0 ? rg : replayGainDb,
+    );
+  }
+
   bool matches(String query) {
     final text = '$title $artist $album $genre $folder $year'.toLowerCase();
     return query
@@ -98,6 +175,13 @@ class Track {
     url: j['url'] ?? '',
     genre: j['genre'] ?? '',
     file: j['file'] as String? ?? '',
+    path: j['path'] as String? ?? '',
+    composer: j['composer'] as String? ?? '',
+    bpm: (j['bpm'] as num?)?.toInt() ?? 0,
+    disc: (j['disc'] as num?)?.toInt() ?? 0,
+    bitrate: (j['bitrate'] as num?)?.toInt() ?? 0,
+    sampleRate: (j['sampleRate'] as num?)?.toInt() ?? 0,
+    replayGainDb: (j['replayGainDb'] as num?)?.toDouble() ?? 0,
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -115,6 +199,13 @@ class Track {
     'url': url,
     'genre': genre,
     'file': file,
+    'path': path,
+    'composer': composer,
+    'bpm': bpm,
+    'disc': disc,
+    'bitrate': bitrate,
+    'sampleRate': sampleRate,
+    'replayGainDb': replayGainDb,
   };
   static Track? audius(Map<String, dynamic> j) {
     final id = j['id'];
@@ -210,11 +301,7 @@ class Track {
   static Track? youtube(Map<String, dynamic> j) {
     final videoId = j['videoId'] as String? ?? '';
     if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return null;
-    final thumbnails = j['videoThumbnails'] as List? ?? const [];
-    final rawArt = thumbnails.isEmpty
-        ? ''
-        : ((thumbnails.last as Map?)?['url'] as String? ?? '');
-    final art = rawArt.startsWith('//') ? 'https:$rawArt' : rawArt;
+    final art = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
     return Track(
       'youtube:$videoId',
       j['title'] as String? ?? 'Unknown title',
@@ -244,6 +331,10 @@ class Track {
     );
   }
 }
+
+/// Linear gain for a ReplayGain value in dB, clamped to ±12 dB range.
+double replayGainFactor(double db) =>
+    math.pow(10, db.clamp(-12, 12) / 20).toDouble().clamp(0.25, 2.0);
 
 String clock(Duration time) {
   final s = time.inSeconds.abs();

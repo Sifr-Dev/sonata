@@ -86,7 +86,7 @@ class MainActivity : AudioServiceActivity() {
 
     private fun scan(): List<Map<String,Any>> {
         val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION,
-            Media.RELATIVE_PATH, Media.MIME_TYPE, Media.DATE_MODIFIED, Media.SIZE, Media.TRACK, Media.YEAR, Media.GENRE, Media.DISPLAY_NAME)
+            Media.RELATIVE_PATH, Media.MIME_TYPE, Media.DATE_MODIFIED, Media.SIZE, Media.TRACK, Media.YEAR, Media.GENRE, Media.DISPLAY_NAME, Media.DATA)
         val rows = mutableListOf<Map<String,Any>>()
         val root = Media.EXTERNAL_CONTENT_URI
         val query = contentResolver.query(root, columns, "${Media.IS_MUSIC} != 0 AND ${Media.DURATION} > 0", null, "${Media.DATE_ADDED} DESC, ${Media._ID} DESC") ?: error("No cursor")
@@ -97,7 +97,7 @@ class MainActivity : AudioServiceActivity() {
                     "artist" to (c.getString(2) ?: "—"), "album" to (c.getString(3) ?: "—"),
                     "ms" to c.getLong(4), "folder" to (c.getString(5) ?: ""),
                     "format" to (c.getString(6) ?: ""), "modified" to c.getLong(7),
-                    "size" to c.getLong(8), "number" to c.getInt(9), "year" to c.getInt(10), "genre" to (c.getString(11) ?: ""), "file" to (c.getString(12) ?: "")))
+                    "size" to c.getLong(8), "number" to c.getInt(9), "year" to c.getInt(10), "genre" to (c.getString(11) ?: ""), "file" to (c.getString(12) ?: ""), "path" to (c.getString(13) ?: "")))
             }
         }
         return rows
@@ -233,7 +233,7 @@ class MainActivity : AudioServiceActivity() {
 
         var headerTotal = 0
         val kept = mutableListOf<ByteArray>()
-        val replaced = setOf("TIT2", "TPE1", "TALB", "TCON", "TYER")
+        val replaced = setOf("TIT2", "TPE1", "TALB", "TCON", "TYER", "TCOM", "TBPM", "TPOS", "TRCK")
         if (original.size > 10 && original[0] == 'I'.code.toByte() &&
             original[1] == 'D'.code.toByte() && original[2] == '3'.code.toByte()) {
             val flags = original[5].toInt()
@@ -264,6 +264,13 @@ class MainActivity : AudioServiceActivity() {
             if (v.isNotEmpty()) frames.add(textFrame(id, v))
         }
         add("TIT2", "title"); add("TPE1", "artist"); add("TALB", "album"); add("TCON", "genre")
+        add("TCOM", "composer")
+        val bpm = (args["bpm"] as? Number)?.toInt() ?: 0
+        if (bpm > 0) frames.add(textFrame("TBPM", bpm.toString()))
+        val disc = (args["disc"] as? Number)?.toInt() ?: 0
+        if (disc > 0) frames.add(textFrame("TPOS", disc.toString()))
+        val trackNo = (args["track"] as? Number)?.toInt() ?: 0
+        if (trackNo > 0) frames.add(textFrame("TRCK", trackNo.toString()))
         val year = (args["year"] as? Number)?.toInt() ?: 0
         if (year > 0) frames.add(textFrame("TYER", year.toString()))
         frames.addAll(kept)
@@ -365,7 +372,7 @@ class MainActivity : AudioServiceActivity() {
         if (audioStart < 0) return false
 
         // Preserve unrelated Vorbis entries, replace the edited fields.
-        val replaced = setOf("title", "artist", "album", "genre", "date")
+        val replaced = setOf("title", "artist", "album", "genre", "date", "composer", "bpm", "tracknumber", "discnumber")
         val entries = mutableListOf<String>()
         blocks.firstOrNull { it.first == 4 }?.let { (_, payload) ->
             var q = 0
@@ -386,6 +393,13 @@ class MainActivity : AudioServiceActivity() {
         }
         fun add(key: String, value: String) { if (value.isNotEmpty()) entries.add("$key=$value") }
         add("TITLE", (args["title"] as? String ?: "").trim())
+        add("COMPOSER", (args["composer"] as? String ?: "").trim())
+        val flacBpm = (args["bpm"] as? Number)?.toInt() ?: 0
+        if (flacBpm > 0) add("BPM", flacBpm.toString())
+        val flacTrack = (args["track"] as? Number)?.toInt() ?: 0
+        if (flacTrack > 0) add("TRACKNUMBER", flacTrack.toString())
+        val flacDisc = (args["disc"] as? Number)?.toInt() ?: 0
+        if (flacDisc > 0) add("DISCNUMBER", flacDisc.toString())
         add("ARTIST", (args["artist"] as? String ?: "").trim())
         add("ALBUM", (args["album"] as? String ?: "").trim())
         add("GENRE", (args["genre"] as? String ?: "").trim())

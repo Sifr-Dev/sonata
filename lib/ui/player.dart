@@ -4,11 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import 'dart:async';
 
-import 'package:chewie/chewie.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:video_player/video_player.dart';
 
 import '../audio/conductor.dart';
+import '../audio/eq_presets.dart';
 import '../data/catalog.dart' show Failure;
 import '../domain/track.dart';
 import '../domain/verse.dart';
@@ -253,6 +252,18 @@ class _Controls extends StatelessWidget {
         Wrap(
           alignment: WrapAlignment.spaceEvenly,
           children: [
+            IconButton(
+              tooltip: c.tr('Bookmark', 'إشارة مرجعية'),
+              icon: const Icon(Icons.bookmark_add_outlined),
+              onPressed: () async {
+                await p.bookmark();
+                if (c.mounted) {
+                  c.notice(
+                    '${c.tr('Bookmark', 'إشارة مرجعية')} · ${clock(p.engine.position)}',
+                  );
+                }
+              },
+            ),
             if (!t.live)
               TextButton.icon(
                 onPressed: () => c.push('/lyrics', extra: t),
@@ -339,6 +350,9 @@ class _SeekState extends ConsumerState<_Seek> {
         ? ref.watch(waveform(track.id)).value
         : null;
     final bars = (real != null && real.length >= 8) ? real : _seeded;
+    final marks = track != null
+        ? (ref.watch(bookmarks(track.id)).value ?? const <int>[])
+        : const <int>[];
     return StreamBuilder(
       stream: engine.positionStream,
       initialData: engine.position,
@@ -391,6 +405,7 @@ class _SeekState extends ConsumerState<_Seek> {
                           frac,
                           c.colors.primary,
                           c.colors.onSurfaceVariant.withValues(alpha: 0.35),
+                          marks: [for (final m in marks) ms > 0 ? m / ms : 0.0],
                         ),
                       ),
                     ),
@@ -413,10 +428,17 @@ class _SeekState extends ConsumerState<_Seek> {
 }
 
 class _BarsPainter extends CustomPainter {
-  _BarsPainter(this.bars, this.progress, this.played, this.rest);
+  _BarsPainter(
+    this.bars,
+    this.progress,
+    this.played,
+    this.rest, {
+    this.marks = const [],
+  });
   final List<double> bars;
   final double progress;
   final Color played, rest;
+  final List<double> marks;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -437,6 +459,12 @@ class _BarsPainter extends CustomPainter {
       );
       paint.color = (i + 1) * slot <= playedX ? played : rest;
       canvas.drawRRect(rect, paint);
+    }
+    paint.color = played;
+    paint.strokeWidth = 2;
+    for (final f in marks) {
+      final x = f.clamp(0.0, 1.0) * size.width;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
     }
   }
 
@@ -624,6 +652,21 @@ class _SoundState extends ConsumerState<Sound> {
               max: 12,
             ),
           SwitchListTile(
+            title: Text(c.tr('ReplayGain', 'موازنة الصوت')),
+            subtitle: Text(
+              c.tr(
+                'Match loudness between tracks',
+                'مطابقة مستوى الصوت بين المقاطع',
+              ),
+            ),
+            value: p.prefs.getBool('replaygain') ?? true,
+            onChanged: (v) async {
+              await p.prefs.setBool('replaygain', v);
+              await p.engine.setVolume(p.gainFor(p.current));
+              setState(() {});
+            },
+          ),
+          SwitchListTile(
             title: Text(
               c.tr('Skip sponsor segments', 'تخطي المقاطع الترويجية'),
             ),
@@ -654,6 +697,31 @@ class _SoundState extends ConsumerState<Sound> {
               final eq = s.data!;
               return Column(
                 children: [
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final preset in eqPresets)
+                        ActionChip(
+                          label: Text(preset.name),
+                          onPressed: () {
+                            final gains = gainsForPreset(
+                              preset,
+                              eq.bands.map((b) => b.centerFrequency).toList(),
+                              minDb: eq.minDecibels,
+                              maxDb: eq.maxDecibels,
+                            );
+                            for (var i = 0; i < eq.bands.length; i++) {
+                              unawaited(eq.bands[i].setGain(gains[i]));
+                            }
+                            if (!p.equalizer.enabled) {
+                              unawaited(p.equalizer.setEnabled(true));
+                            }
+                            setState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   SwitchListTile(
                     title: Text(c.tr('Equalizer', 'المعادل')),
                     value: p.equalizer.enabled,
@@ -822,7 +890,9 @@ class _LyricsState extends ConsumerState<Lyrics> {
   }
 }
 
-/// In-app video playback (device videos and direct media URLs).
+/// In-app video playback on the shared engine (Namida-style):
+/// the conductor plays audio while the fork's video source renders
+/// into a Texture; YouTube pairs a video-only stream with its audio.
 class Watch extends ConsumerStatefulWidget {
   const Watch(this.track, {super.key});
   final Track track;
@@ -831,8 +901,6 @@ class Watch extends ConsumerStatefulWidget {
 }
 
 class _WatchState extends ConsumerState<Watch> {
-  VideoPlayerController? _video;
-  ChewieController? _chewie;
   Object? _error;
 
   @override
@@ -842,80 +910,54 @@ class _WatchState extends ConsumerState<Watch> {
   }
 
   Future<void> _start() async {
-    var uri = widget.track.uri;
-    if (widget.track.source == Source.youtube) {
-      final resolved = await ref
-          .read(conductor)
-          .streams
-          .resolveVideo(widget.track.id.substring('youtube:'.length));
-      if (!mounted) return;
-      if (resolved == null) {
-        setState(() => _error = Failure.playback);
-        return;
-      }
-      uri = Uri.parse(resolved);
-    }
-    final controller = VideoPlayerController.networkUrl(uri);
-    try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      if (widget.track.source == Source.youtube) {
-        // VR streams are video-only: play the resolved audio through
-        // the main conductor and keep it in sync with the picture.
-        final player = ref.read(conductor);
-        unawaited(player.start([widget.track], 0));
-        controller.addListener(_syncAudio);
-      }
-      setState(() {
-        _video = controller;
-        _chewie = ChewieController(
-          videoPlayerController: controller,
-          autoPlay: true,
-          allowFullScreen: true,
-          materialProgressColors: ChewieProgressColors(
-            playedColor: Theme.of(context).colorScheme.primary,
-            handleColor: Theme.of(context).colorScheme.primary,
-            backgroundColor: Theme.of(context)
-                .colorScheme
-                .surfaceContainerHighest,
-            bufferedColor: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        );
-      });
-    } catch (e) {
-      await controller.dispose();
-      if (mounted) setState(() => _error = e);
-    }
-  }
-
-  void _syncAudio() {
-    final video = _video;
-    if (video == null || !video.value.isInitialized || !video.value.isPlaying) {
-      return;
-    }
+    final track = widget.track;
     final player = ref.read(conductor);
-    final drift = video.value.position - player.engine.position;
-    if (drift.abs() > const Duration(milliseconds: 1500)) {
-      unawaited(player.seek(video.value.position));
+    try {
+      Uri? videoUri;
+      if (track.source == Source.youtube) {
+        final resolved = await player.streams.resolveVideo(
+          track.id.substring('youtube:'.length),
+        );
+        if (!mounted) return;
+        if (resolved == null) {
+          setState(() {
+            _error = Failure.playback;
+          });
+          return;
+        }
+        videoUri = Uri.parse(resolved);
+      } else {
+        videoUri = track.uri;
+      }
+      await player.start([track], 0);
+      if (!mounted) return;
+      await player.engine.setVideo(
+        VideoSourceOptions(
+          source: AudioVideoSource.uri(videoUri),
+          videoOnly: track.source == Source.youtube,
+          loop: false,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e;
+        });
+      }
     }
   }
 
   @override
   void dispose() {
-    _video?.removeListener(_syncAudio);
-    if (widget.track.source == Source.youtube) {
-      unawaited(ref.read(conductor).pause());
-    }
-    _chewie?.dispose();
-    _video?.dispose();
+    final player = ref.read(conductor);
+    unawaited(player.engine.setVideo(null));
+    unawaited(player.pause());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext c) {
+    final player = ref.watch(conductor);
     return Scaffold(
       appBar: AppBar(title: Text(widget.track.title)),
       body: _error != null
@@ -926,9 +968,25 @@ class _WatchState extends ConsumerState<Watch> {
                 _start();
               }),
             )
-          : _chewie == null
-          ? const Center(child: CircularProgressIndicator())
-          : Center(child: Chewie(controller: _chewie!)),
+          : StreamBuilder<VideoInfoData>(
+              stream: player.engine.videoInfoStream,
+              builder: (c, snap) {
+                final info = snap.data;
+                final id = info?.textureId;
+                if (info == null || id == null || !info.isInitialized) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final ratio = info.height > 0
+                    ? info.width / info.height
+                    : 16 / 9;
+                return Center(
+                  child: AspectRatio(
+                    aspectRatio: ratio,
+                    child: Texture(textureId: id),
+                  ),
+                );
+              },
+            ),
     );
   }
 }

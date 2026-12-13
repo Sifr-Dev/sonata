@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
@@ -18,7 +19,6 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     );
     _subscriptions.addAll([
       engine.playbackEventStream.listen((_) => _publish()),
-      engine.errorStream.listen((_) => _failed()),
       engine.currentIndexStream.listen((_) {
         if (!_changing) _publish();
       }),
@@ -71,14 +71,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   void _position(Duration pos) {
     if (_changing || current == null) return;
-    if (shouldCrossfade(
-      position: pos,
-      duration: engine.duration,
-      seconds: crossfadeSeconds,
-      running: _xfRunning,
-      playing: engine.playing,
-      hasNext: engine.hasNext,
-    )) {
+    final spanMs = _effectiveFadeMs();
+    final durMs = engine.duration?.inMilliseconds ?? 0;
+    if (spanMs > 0 &&
+        !_xfRunning &&
+        engine.playing &&
+        engine.hasNext &&
+        durMs > spanMs &&
+        pos.inMilliseconds >= durMs - spanMs) {
       unawaited(_beginCrossfade());
     }
     final b = pointB;
@@ -125,6 +125,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (_last?.id != t?.id) {
       _flush();
       _last = t;
+      if (!_xfRunning) unawaited(engine.setVolume(gainFor(t)));
       pointA = pointB = null;
       _savePosition();
       final next = tracks.elementAtOrNull(index + 1);
@@ -222,6 +223,27 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (found != null) await start([found], 0);
   }
 
+  int _effectiveFadeMs() {
+    final baseMs = crossfadeSeconds * 1000;
+    if (baseMs <= 0) return 0;
+    final next = tracks.elementAtOrNull(index + 1);
+    final durMs = engine.duration?.inMilliseconds ?? current?.ms ?? 0;
+    return smartFadeMs(
+          baseMs: baseMs,
+          trackMs: durMs,
+          fromBpm: current?.bpm ?? 0,
+          toBpm: next?.bpm ?? 0,
+        ) ??
+        baseMs;
+  }
+
+  Future<void> bookmark() async {
+    final t = current;
+    if (t == null || t.live) return;
+    await library.addBookmark(t.id, engine.position.inMilliseconds);
+    _notify();
+  }
+
   Future<void> _cancelCrossfade() async {
     final fade = _xf;
     _xf = null;
@@ -230,14 +252,16 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       await fade.stop();
       await fade.dispose();
     }
-    await engine.setVolume(1);
+    await engine.setVolume(gainFor(current));
   }
 
   Future<void> _rampOn(AudioPlayer player, double target, Duration span) async {
     final from = player.volume;
     const steps = 12;
     for (var i = 1; i <= steps; i++) {
-      await player.setVolume(from + (target - from) * i / steps);
+      final t = i / steps;
+      final eased = t * t * (3 - 2 * t); // smoothstep S-curve
+      await player.setVolume(from + (target - from) * eased);
       await Future<void>.delayed(span ~/ steps);
     }
   }
@@ -264,12 +288,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (kDebugMode) debugPrint('XF begin ${current?.title} -> ${next.title}');
     try {
       await fade.setVolume(0);
-      await fade.setAudioSource(_source(sourceTrack));
+      await fade.setSource(_source(sourceTrack));
       unawaited(fade.play().catchError((Object _) => null));
-      final span = Duration(seconds: secs);
+      final span = Duration(milliseconds: _effectiveFadeMs());
       await Future.wait([_rampOn(engine, 0, span), _rampOn(fade, 1, span)]);
       if (!identical(_xf, fade)) return; // cancelled mid-fade
-      await engine.setVolume(1);
+      await engine.setVolume(gainFor(next));
       // The engine may already have auto-advanced at the natural track
       // end during the ramp; only seek if it is still on the faded track.
       if (current?.id == fromId) await engine.seekToNext();
@@ -288,7 +312,19 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
   }
 
-  AudioSource _source(Track t) => AudioSource.uri(t.uri, tag: t);
+  AudioVideoSource _source(Track t) => AudioVideoSource.uri(t.uri, tag: t);
+
+  ConcatenatingSource? _concat;
+
+  double gainFor(Track? t) {
+    if (t == null ||
+        !(prefs.getBool('replaygain') ?? true) ||
+        t.replayGainDb == 0) {
+      return 1.0;
+    }
+    return replayGainFactor(t.replayGainDb);
+  }
+
   Future<void> _persist() async {
     queue.add(tracks.map((t) => _media(t)).toList());
     _savePosition();
@@ -375,8 +411,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       _last = null;
       tracks = unique(items);
       _notify();
-      await engine.setAudioSources(
-        tracks.map(_source).toList(),
+      _concat = ConcatenatingSource(children: tracks.map(_source).toList());
+      await engine.setSource(
+        _concat!,
         initialIndex: tracks.indexWhere((t) => t.id == selected.id),
         initialPosition: Duration(milliseconds: resumeMs),
         preload: false,
@@ -420,7 +457,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     // just_audio's play future completes on pause/finish, not on start.
     unawaited(engine.play().catchError((Object e) => _failed()));
     await engine.setVolume(0);
-    unawaited(_ramp(1, const Duration(milliseconds: 350)));
+    unawaited(_ramp(gainFor(current), const Duration(milliseconds: 350)));
   }
 
   @override
@@ -429,7 +466,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       await _ramp(0, const Duration(milliseconds: 250));
     }
     await engine.pause();
-    await engine.setVolume(1);
+    await engine.setVolume(gainFor(current));
     _savePosition();
     _flush();
   }
@@ -456,7 +493,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     } else {
       await skipToPrevious();
     }
-    unawaited(_ramp(1, Duration(seconds: seconds > 3 ? 3 : seconds)));
+    unawaited(
+      _ramp(gainFor(current), Duration(seconds: seconds > 3 ? 3 : seconds)),
+    );
   }
 
   @override
@@ -507,7 +546,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (existing >= 0) return move(existing, at);
     await _edit(
       [...tracks]..insert(at, t),
-      () => engine.insertAudioSource(at, _source(t)),
+      () => _concat!.insert(at, _source(t)),
     );
   }
 
@@ -515,17 +554,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     final list = [...tracks];
     final to = before > from ? before - 1 : before;
     list.insert(to, list.removeAt(from));
-    await _edit(list, () => engine.moveAudioSource(from, to));
+    await _edit(list, () => _concat!.move(from, to));
   }
 
   Future<void> remove(int at) async {
     if (tracks.length == 1) {
       await stop();
     }
-    await _edit(
-      [...tracks]..removeAt(at),
-      () => engine.removeAudioSourceAt(at),
-    );
+    await _edit([...tracks]..removeAt(at), () => _concat!.removeAt(at));
     if (tracks.isEmpty) mediaItem.add(null);
   }
 
@@ -698,4 +734,33 @@ Future<Track?> findTrack(Library library, String id) async {
     }
   }
   return null;
+}
+
+/// Octave-folded tempo ratio in [1/sqrt(2), sqrt(2)] (DJ half/double trick).
+double foldedTempoRatio(double fromBpm, double toBpm) {
+  if (fromBpm <= 0 || toBpm <= 0) return 1;
+  final ratio = fromBpm / toBpm;
+  final octaves = (math.log(ratio) / math.log(2)).round();
+  return ratio / math.pow(2, octaves).toDouble();
+}
+
+/// Smart crossfade length: whole bars at the outgoing tempo when tempos
+/// are beat-compatible (folded ratio within 10%), clamped to 2x the
+/// user's setting and 12s. Null keeps the standard path unchanged.
+int? smartFadeMs({
+  required int baseMs,
+  required int trackMs,
+  required int fromBpm,
+  required int toBpm,
+}) {
+  if (baseMs <= 0 || fromBpm <= 0 || toBpm <= 0 || trackMs <= 0) return null;
+  final distance = (foldedTempoRatio(fromBpm.toDouble(), toBpm.toDouble()) - 1)
+      .abs();
+  if (distance > 0.10) return null;
+  final barMs = 4 * 60000 / fromBpm;
+  final wholeBars = (baseMs / barMs).ceil().clamp(1, 1 << 30);
+  var fade = (wholeBars * barMs).round();
+  final cap = [baseMs * 2, 12000, trackMs].reduce((a, b) => a < b ? a : b);
+  if (fade > cap) fade = cap;
+  return fade;
 }

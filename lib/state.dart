@@ -8,6 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'audio/conductor.dart';
 import 'data/catalog.dart';
+
+import 'package:flutter_taglib/flutter_taglib.dart';
+
 import 'data/library.dart';
 import 'data/color_util.dart';
 import 'data/server.dart';
@@ -63,6 +66,13 @@ final artworkAccent = FutureProvider.autoDispose<Color?>((ref) async {
 /// Real RMS waveform peaks for device tracks (empty = use fallback bars).
 final waveform = FutureProvider.autoDispose.family<List<double>, String>(
   (ref, id) => ref.watch(device).waveform(id),
+);
+
+final bookmarks = FutureProvider.autoDispose.family<List<int>, String>(
+  (ref, id) => ref.watch(library).bookmarks(id),
+);
+final hourly = FutureProvider.autoDispose(
+  (ref) => ref.watch(library).hourlyCounts(),
 );
 
 final artwork = FutureProvider.autoDispose.family<Uint8List?, String>(
@@ -168,7 +178,38 @@ class Collection extends AsyncNotifier<List<Track>> {
         if (t.size > 0 && t.size < f.minKb * 1024) return false;
         return !excluded.any((e) => t.folder.startsWith(e));
       }).toList();
-      await db.index(filtered);
+      var enriched = filtered;
+      try {
+        if (TagLibFile.isSupported) {
+          final byPath = <String, Track>{
+            for (final t in filtered)
+              if (t.path.isNotEmpty) t.path: t,
+          };
+          if (byPath.isNotEmpty) {
+            final merged = <String, Track>{};
+            await for (final r in TagLibFile.readBatchNative(
+              byPath.keys.toList(),
+              threads: 4,
+            )) {
+              final t = byPath[r.path];
+              if (t == null) continue;
+              merged[t.id] = t.withTagProperties(
+                r.properties,
+                bitrate: r.audioInfo?.bitrate,
+                sampleRate: r.audioInfo?.sampleRate,
+              );
+            }
+            if (merged.isNotEmpty) {
+              enriched = filtered
+                  .map((t) => merged[t.id] ?? t)
+                  .toList(growable: false);
+            }
+          }
+        }
+      } catch (_) {
+        // TagLib enrichment is best-effort; MediaStore data stands alone.
+      }
+      await db.index(enriched);
       return db.device();
     });
   }

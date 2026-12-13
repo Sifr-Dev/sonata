@@ -56,6 +56,10 @@ class DeviceMusic {
             'genre': track.genre,
             'year': track.year,
             'format': track.format,
+            'composer': track.composer,
+            'bpm': track.bpm,
+            'track': track.number,
+            'disc': track.disc,
           }) ??
           false;
     } on PlatformException {
@@ -73,8 +77,15 @@ class Library {
   static Future<Library> open() async => Library(
     await openDatabase(
       p.join(await getDatabasesPath(), 'sonata.db'),
-      version: 1,
+      version: 2,
       onCreate: initialize,
+      onUpgrade: (db, old, _) async {
+        if (old < 2) {
+          await db.execute(
+            'CREATE TABLE IF NOT EXISTS bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, track TEXT NOT NULL, ms INTEGER NOT NULL)',
+          );
+        }
+      },
     ),
   );
   static Future<void> initialize(Database db, int version) async {
@@ -105,14 +116,21 @@ class Library {
     final known = {
       for (final row in await tx.query(
         'songs',
-        columns: ['id', 'modified'],
+        columns: ['id', 'modified', 'json'],
         where: 'available=1',
       ))
-        row['id']: row['modified'],
+        row['id']: row,
     };
     final batch = tx.batch();
     for (final t in tracks) {
-      if (known.remove(t.id) == t.modified) continue;
+      final existing = known.remove(t.id);
+      // Skip only when file and stored metadata both match, so TagLib
+      // enrichment (and metadata edits) actually persist on rescan.
+      if (existing != null &&
+          existing['modified'] == t.modified &&
+          existing['json'] == jsonEncode(t.toJson())) {
+        continue;
+      }
       batch.insert('songs', {
         'id': t.id,
         'json': jsonEncode(t.toJson()),
@@ -214,6 +232,36 @@ class Library {
           last: r['recent'] as int,
         ),
     ];
+  }
+
+  Future<void> addBookmark(String trackId, int ms) =>
+      db.insert('bookmarks', {'track': trackId, 'ms': ms});
+
+  Future<List<int>> bookmarks(String trackId) async => (await db.query(
+    'bookmarks',
+    columns: ['ms'],
+    where: 'track=?',
+    whereArgs: [trackId],
+    orderBy: 'ms',
+  )).map((r) => r['ms'] as int).toList();
+
+  Future<void> deleteBookmark(String trackId, int ms) => db.delete(
+    'bookmarks',
+    where: 'track=? AND ms=?',
+    whereArgs: [trackId, ms],
+  );
+
+  /// Total listened seconds per hour of day (24 buckets, local time).
+  Future<List<int>> hourlyCounts() async {
+    final rows = await db.rawQuery(
+      "SELECT CAST(strftime('%H', stamp/1000, 'unixepoch', 'localtime') AS INTEGER) AS h, COALESCE(SUM(seconds),0) AS s FROM listens GROUP BY h",
+    );
+    final out = List<int>.filled(24, 0);
+    for (final r in rows) {
+      final h = r['h'] as int? ?? 0;
+      if (h >= 0 && h < 24) out[h] = r['s'] as int;
+    }
+    return out;
   }
 
   Future<String?> lyrics(String id) async =>

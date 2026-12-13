@@ -468,6 +468,17 @@ class _StatisticsState extends ConsumerState<Statistics> {
                 ..sort((a, b) => b.seconds.compareTo(a.seconds));
               final total = rows.fold(0, (n, r) => n + r.seconds);
               final tracks = sorted.map((r) => r.track).toList();
+              final genreCounts = <String, int>{};
+              for (final r in rows) {
+                final g = r.track.genre.trim();
+                if (g.isNotEmpty) genreCounts[g] = (genreCounts[g] ?? 0) + 1;
+              }
+              final topGenre = genreCounts.entries.isEmpty
+                  ? null
+                  : (genreCounts.entries.toList()
+                          ..sort((a, b) => b.value.compareTo(a.value)))
+                        .first
+                        .key;
               return Column(
                 children: [
                   const SizedBox(height: 28),
@@ -476,6 +487,65 @@ class _StatisticsState extends ConsumerState<Statistics> {
                     style: c.type.headlineLarge,
                   ),
                   Text(c.tr('Time listening', 'وقت الاستماع')),
+                  if (days == 0) ...[
+                    const SizedBox(height: 16),
+                    ref
+                        .watch(hourly)
+                        .maybeWhen(
+                          data: (hours) {
+                            final peak = hours.indexOf(
+                              hours.reduce((a, b) => a > b ? a : b),
+                            );
+                            final maxH = hours.reduce((a, b) => a > b ? a : b);
+                            return Column(
+                              children: [
+                                Text(
+                                  '${c.tr('Peak hour', 'ذروة الاستماع')} · ${peak.toString().padLeft(2, '0')}:00',
+                                  style: c.type.titleMedium,
+                                ),
+                                if (topGenre != null)
+                                  Text(
+                                    '${c.tr('Top genre', 'أفضل نوع')} · $topGenre',
+                                    style: c.type.bodySmall,
+                                  ),
+                                const SizedBox(height: 10),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      for (final h in hours)
+                                        Expanded(
+                                          child: Container(
+                                            height: maxH == 0
+                                                ? 4
+                                                : 4 + 44 * h / maxH,
+                                            margin: const EdgeInsets.symmetric(
+                                              horizontal: 1,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: c.colors.primary
+                                                  .withValues(
+                                                    alpha: h == hours[peak]
+                                                        ? 1
+                                                        : 0.45,
+                                                  ),
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                          orElse: () => const SizedBox.shrink(),
+                        ),
+                  ],
                   Heading(c.tr('Most played', 'الأكثر استماعاً')),
                   for (final (i, r) in sorted.take(25).indexed) ...[
                     Song(tracks, i, trailing: Text('${r.count} ×  ')),

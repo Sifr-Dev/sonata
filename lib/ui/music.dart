@@ -21,10 +21,13 @@ class Cover extends ConsumerWidget {
     final width = (size * MediaQuery.devicePixelRatioOf(c))
         .clamp(96, 1000)
         .toInt();
-    final fallback = Image.asset(
-      [nocturne, pastoral, overture][track.id.hashCode % 3],
-      fit: BoxFit.cover,
-      cacheWidth: width,
+    final fallback = Container(
+      color: Theme.of(c).colorScheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.music_note,
+        color: Theme.of(c).colorScheme.onSurfaceVariant,
+      ),
     );
     Widget image = fallback;
     if (track.source == Source.device) {
@@ -401,6 +404,14 @@ class _RecordingState extends ConsumerState<Recording> {
             c.tr('Size', 'الحجم'): t.size > 0
                 ? '${(t.size / 1048576).toStringAsFixed(2)} MB'
                 : '',
+            c.tr('Composer', 'الملحن'): t.composer,
+            'BPM': t.bpm > 0 ? '${t.bpm}' : '',
+            c.tr('Bitrate', 'معدل البت'): t.bitrate > 0
+                ? '${t.bitrate} kbps'
+                : '',
+            c.tr('Sample rate', 'معدل العينة'): t.sampleRate > 0
+                ? '${t.sampleRate} Hz'
+                : '',
             c.tr('Duration', 'المدة'): t.ms > 0
                 ? clock(Duration(milliseconds: t.ms))
                 : '',
@@ -411,6 +422,53 @@ class _RecordingState extends ConsumerState<Recording> {
                 title: Text(entry.key),
                 subtitle: Text(entry.value),
               ),
+          if (t.source == Source.device) ...[
+            const SizedBox(height: 16),
+            Text(
+              c.tr('Bookmarks', 'الإشارات المرجعية'),
+              style: c.type.titleMedium,
+            ),
+            ref
+                .watch(bookmarks(t.id))
+                .maybeWhen(
+                  data: (marks) => marks.isEmpty
+                      ? Text(
+                          c.tr(
+                            'Add one from the player with the bookmark button.',
+                            'أضف واحدة من المشغل بزر الإشارة المرجعية.',
+                          ),
+                          style: c.type.bodySmall,
+                        )
+                      : Column(
+                          children: [
+                            for (final ms in marks)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.bookmark),
+                                title: Text(clock(Duration(milliseconds: ms))),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () async {
+                                    await ref
+                                        .read(library)
+                                        .deleteBookmark(t.id, ms);
+                                    ref.invalidate(bookmarks(t.id));
+                                  },
+                                ),
+                                onTap: () async {
+                                  final player = ref.read(conductor);
+                                  await player.start([t], 0);
+                                  await Future<void>.delayed(
+                                    const Duration(milliseconds: 350),
+                                  );
+                                  await player.seek(Duration(milliseconds: ms));
+                                },
+                              ),
+                          ],
+                        ),
+                  orElse: () => const SizedBox.shrink(),
+                ),
+          ],
         ],
       ),
     );
@@ -433,6 +491,16 @@ class _MetadataFormState extends State<_MetadataForm> {
   late final _year = TextEditingController(
     text: widget.track.year > 0 ? '${widget.track.year}' : '',
   );
+  late final _composer = TextEditingController(text: widget.track.composer);
+  late final _bpm = TextEditingController(
+    text: widget.track.bpm > 0 ? '${widget.track.bpm}' : '',
+  );
+  late final _disc = TextEditingController(
+    text: widget.track.disc > 0 ? '${widget.track.disc}' : '',
+  );
+  late final _trackNo = TextEditingController(
+    text: widget.track.number > 0 ? '${widget.track.number}' : '',
+  );
 
   @override
   void dispose() {
@@ -441,6 +509,10 @@ class _MetadataFormState extends State<_MetadataForm> {
     _album.dispose();
     _genre.dispose();
     _year.dispose();
+    _composer.dispose();
+    _bpm.dispose();
+    _disc.dispose();
+    _trackNo.dispose();
     super.dispose();
   }
 
@@ -462,11 +534,14 @@ class _MetadataFormState extends State<_MetadataForm> {
         folder: t.folder,
         format: t.format,
         year: int.tryParse(_year.text.trim()) ?? 0,
-        number: t.number,
         modified: t.modified,
         size: t.size,
         url: t.url,
         genre: _genre.text.trim(),
+        composer: _composer.text.trim(),
+        bpm: int.tryParse(_bpm.text.trim()) ?? 0,
+        disc: int.tryParse(_disc.text.trim()) ?? 0,
+        number: int.tryParse(_trackNo.text.trim()) ?? 0,
       ),
     );
   }
@@ -504,6 +579,29 @@ class _MetadataFormState extends State<_MetadataForm> {
                 controller: _genre,
                 maxLength: 60,
                 decoration: dec(c.tr('Genre', 'النوع')),
+              ),
+              TextFormField(
+                controller: _composer,
+                maxLength: 120,
+                decoration: dec(c.tr('Composer', 'الملحن')),
+              ),
+              TextFormField(
+                controller: _bpm,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: dec('BPM'),
+              ),
+              TextFormField(
+                controller: _trackNo,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: dec(c.tr('Track', 'المقطع')),
+              ),
+              TextFormField(
+                controller: _disc,
+                keyboardType: TextInputType.number,
+                maxLength: 3,
+                decoration: dec(c.tr('Disc', 'القرص')),
               ),
               TextFormField(
                 controller: _year,

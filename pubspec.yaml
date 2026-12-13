@@ -1,7 +1,7 @@
 name: sonata
 description: "Sonata • An Android listening room for personal music, Audius and radio."
 publish_to: 'none'
-version: 0.7.0+7
+version: 0.8.0+8
 
 environment:
   sdk: ^3.14.3
@@ -16,8 +16,20 @@ dependencies:
   go_router: ^18.2.0
   dio: ^5.11.1
   shared_preferences: ^2.5.6
-  just_audio: ^0.10.6
-  audio_service: ^0.18.19
+  just_audio:
+    git:
+      url: https://github.com/MSOB7YY/just_audio
+      path: just_audio
+      ref: video
+  audio_service:
+    git:
+      url: https://github.com/MSOB7YY/audio_service
+      path: audio_service
+      ref: minor
+  flutter_taglib:
+    git:
+      url: https://github.com/MSOB7YY/flutter_taglib
+      ref: custom_taglib
   audio_session: ^0.2.4
   flutter_secure_storage: ^11.2.0
   sqflite: ^2.4.7
@@ -26,10 +38,7 @@ dependencies:
   firebase_auth: ^7.1.0
   cloud_firestore: ^7.2.0
   path: ^1.9.1
-  url_launcher: ^6.3.3
   crypto: ^3.0.8
-  video_player: ^2.14.1
-  chewie: ^1.18.1
   google_sign_in: ^7.2.0
   file_picker: ^13.6.3
   intl: ^0.20.3
@@ -42,38 +51,4 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/plates/
-    - assets/fonts/OFL.txt
-  fonts:
-    - family: Display
-      fonts:
-        - asset: assets/fonts/BricolageGrotesque-Regular.ttf
-        - asset: assets/fonts/BricolageGrotesque-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/BricolageGrotesque-Bold.ttf
-          weight: 700
-        - asset: assets/fonts/BricolageGrotesque-ExtraBold.ttf
-          weight: 800
-    - family: Sans
-      fonts:
-        - asset: assets/fonts/Manrope-Regular.ttf
-        - asset: assets/fonts/Manrope-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/Manrope-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/Manrope-Bold.ttf
-          weight: 700
-        - asset: assets/fonts/Manrope-ExtraBold.ttf
-          weight: 800
-    - family: Mono
-      fonts:
-        - asset: assets/fonts/JetBrainsMono-Regular.ttf
-        - asset: assets/fonts/JetBrainsMono-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/JetBrainsMono-Bold.ttf
-          weight: 700
-    - family: Kufi
-      fonts:
-        - asset: assets/fonts/NotoKufiArabic-Regular.ttf
-        - asset: assets/fonts/NotoKufiArabic-Bold.ttf
-          weight: 700
+    - assets/plates/lyre-3d.png

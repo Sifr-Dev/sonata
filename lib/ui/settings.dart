@@ -104,7 +104,7 @@ class PreferencesView extends ConsumerWidget {
           const Divider(height: 36),
           ListTile(
             title: Text(c.tr('Licences', 'التراخيص')),
-            leading: Image.asset('assets/plates/lyre.png', width: 44),
+            leading: Image.asset('assets/plates/lyre-3d.png', width: 44),
             onTap: () => showLicensePage(
               context: c,
               applicationName: 'Sonata',
