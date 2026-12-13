@@ -768,7 +768,10 @@ Future<Track?> findTrack(Library library, String id) async {
       if (t.id == id) return t;
     }
   }
-  return null;
+  // Stream tracks (YouTube/radio/server) appear in Android Auto's
+  // Recently-played tree via history, but are neither device tracks nor
+  // playlist entries — the cache lookup covers them.
+  return library.song(id);
 }
 
 /// Octave-folded tempo ratio in [1/sqrt(2), sqrt(2)] (DJ half/double trick).

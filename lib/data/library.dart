@@ -162,6 +162,19 @@ class Library {
     where: 'available=1',
     orderBy: 'ordinal,id',
   )).map(_read).toList();
+
+  /// Any cached track by id, including stream tracks (YouTube, radio,
+  /// server) cached when played or saved with available=0.
+  Future<Track?> song(String id) async {
+    final rows = await db.query(
+      'songs',
+      columns: ['json'],
+      where: 'id=?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : _read(rows.first);
+  }
   static void _cache(Batch b, Track t) {
     b.insert('songs', {
       'id': t.id,

@@ -804,6 +804,26 @@ void main() {
       expect(renamed.album, 'New Album');
     });
 
+    test('stream tracks are found by id for Android Auto playback', () async {
+      final yt = Track.youtube({
+        'videoId': 'dQw4w9WgXcQ',
+        'title': 'Never Gonna Give You Up',
+        'author': 'Rick Astley',
+        'lengthSeconds': 213,
+      })!;
+      await library.save('AutoLookup', [yt]);
+      await library.delete('AutoLookup');
+      // Cached stream tracks are not device-indexed...
+      expect(
+        (await library.device()).map((t) => t.id),
+        isNot(contains(yt.id)),
+      );
+      // ...but are resolvable by id (Auto Recently-played → play).
+      expect((await library.song(yt.id))?.title, 'Never Gonna Give You Up');
+      expect((await findTrack(library, yt.id))?.artist, 'Rick Astley');
+      expect(await findTrack(library, 'youtube:missing00'), isNull);
+    });
+
     test('listening history aggregates sessions', () async {
       final track = device('h1', 1);
       await library.record(track, 42);
