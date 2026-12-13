@@ -39,8 +39,6 @@ typedef Page = ({List<Track> tracks, int next, bool more});
 
 /// Crowd-sourced and open music catalogs, behind one paginated interface.
 ///
-/// - **Deezer** — charts and search (30s previews, rich artwork).
-/// - **iTunes Search** — mainstream catalog (30s previews).
 /// - **Internet Archive** — full-length public-domain recordings
 ///   (MusOpen classical collection and friends) served as direct files.
 /// - **Radio Browser** — live stations.
@@ -55,79 +53,17 @@ class Catalog {
   Future<Page> browse(Feed feed, int offset) async {
     try {
       return await switch (feed.provider) {
-        'itunes' => _itunes(feed.query, offset),
         'archive' => _archive(feed.query, offset),
         'radio' => _radio(feed.query, offset),
         'youtube' => _youtube(feed.query, offset),
         'server' => _server(feed.query, offset),
-        _ => _deezer(feed.query, offset),
+        _ => _youtube(feed.query, offset),
       };
     } on DioException catch (e) {
       throw problem(e);
     } on TypeError {
       throw Failure.format;
     }
-  }
-
-  Future<Page> _deezer(String query, int offset) async {
-    final q = query.trim();
-    final response = await http.get(
-      q.isEmpty
-          ? 'https://api.deezer.com/chart/0/tracks'
-          : 'https://api.deezer.com/search',
-      queryParameters: {
-        'index': offset,
-        'limit': size,
-        if (q.isNotEmpty) 'q': q,
-      },
-    );
-    final data = response.data;
-    if (data is! Map<String, dynamic> || data['data'] is! List) {
-      throw Failure.format;
-    }
-    final raw = data['data'] as List;
-    final tracks = raw
-        .whereType<Map<String, dynamic>>()
-        .map(Track.deezer)
-        .whereType<Track>()
-        .toList();
-    final total = (data['total'] as num?)?.toInt() ?? raw.length;
-    return (
-      tracks: unique(tracks),
-      next: offset + raw.length,
-      // Chart totals report page size; search totals are global.
-      more: q.isEmpty ? raw.length == size : offset + raw.length < total,
-    );
-  }
-
-  Future<Page> _itunes(String query, int offset) async {
-    final q = query.trim();
-    final response = await http.get(
-      'https://itunes.apple.com/search',
-      queryParameters: {
-        'term': q.isEmpty ? 'classical music' : q,
-        'media': 'music',
-        'entity': 'song',
-        'limit': size,
-        'offset': offset,
-        'country': 'US',
-      },
-    );
-    final data = response.data;
-    if (data is! Map<String, dynamic> || data['results'] is! List) {
-      throw Failure.format;
-    }
-    final raw = data['results'] as List;
-    final tracks = raw
-        .whereType<Map<String, dynamic>>()
-        .map(Track.itunes)
-        .whereType<Track>()
-        .toList();
-    return (
-      tracks: unique(tracks),
-      next: offset + raw.length,
-      more: raw.length == size,
-    );
   }
 
   Future<Page> _archive(String query, int offset) async {

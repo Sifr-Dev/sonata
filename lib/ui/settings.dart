@@ -478,6 +478,17 @@ class _BackupState extends ConsumerState<_Backup> {
             if (busy)
               const LinearProgressIndicator()
             else if (service.account == null) ...[
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => run(service.enterGoogle),
+                  icon: const Icon(Icons.account_circle_outlined),
+                  label: Text(
+                    c.tr('Continue with Google', 'المتابعة مع Google'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
               TextField(
                 controller: email,
                 decoration: InputDecoration(

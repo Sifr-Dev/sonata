@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart' hide Source;
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore show Source;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -51,6 +52,20 @@ class Cloud {
   }
 
   Future<void> leave() => FirebaseAuth.instance.signOut();
+
+  Future<void> enterGoogle() async {
+    try {
+      final account = await GoogleSignIn.instance.authenticate();
+      final credential = GoogleAuthProvider.credential(
+        idToken: account.authentication.idToken,
+      );
+      await FirebaseAuth.instance.signInWithCredential(credential);
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) return;
+      rethrow;
+    }
+  }
+
   DocumentReference<Map<String, dynamic>> get _doc => FirebaseFirestore.instance
       .collection('libraries')
       .doc(FirebaseAuth.instance.currentUser!.uid);

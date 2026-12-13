@@ -322,7 +322,7 @@ final arrangement = FutureProvider.autoDispose
       if (request.online) {
         final pages = await Future.wait([
           for (final q in plan.terms)
-            api.browse((query: q, provider: 'deezer'), 0),
+            api.browse((query: q, provider: 'youtube'), 0),
           if (plan.terms.isNotEmpty)
             api.browse((query: plan.terms.first, provider: 'archive'), 0),
         ]);

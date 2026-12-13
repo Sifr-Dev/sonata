@@ -2,11 +2,16 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart'
-    show LicenseRegistry, LicenseEntryWithLineBreaks;
+    show
+        LicenseRegistry,
+        LicenseEntryWithLineBreaks,
+        defaultTargetPlatform,
+        TargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'audio/conductor.dart';
 import 'data/library.dart';
@@ -28,16 +33,26 @@ Future<void> main() async {
       'Noto',
     ], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
+  if (defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
   final db = await Library.open();
   final prefs = await SharedPreferences.getInstance();
-  final player = await AudioService.init(
-    builder: () => Conductor(db, prefs),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'app.sifrmusic.sonata.playback',
-      androidNotificationChannelName: 'Sonata',
-      androidNotificationOngoing: true,
-    ),
-  );
+  final target = defaultTargetPlatform;
+  final useMediaSession =
+      target == TargetPlatform.android || target == TargetPlatform.iOS;
+  final player = useMediaSession
+      ? await AudioService.init(
+          builder: () => Conductor(db, prefs),
+          config: const AudioServiceConfig(
+            androidNotificationChannelId: 'app.sifrmusic.sonata.playback',
+            androidNotificationChannelName: 'Sonata',
+            androidNotificationOngoing: true,
+          ),
+        )
+      : Conductor(db, prefs);
   await (await AudioSession.instance).configure(
     const AudioSessionConfiguration.music(),
   );

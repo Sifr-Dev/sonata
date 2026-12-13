@@ -21,12 +21,7 @@ class YoutubeStreams {
     'https://pipedapi.adminforge.de',
     'https://pipedapi.leptons.xyz',
   ];
-  static const _invidiousBases = [
-    'https://inv.nadeko.net',
-    'https://yewtu.be',
-    'https://inv.tux.pizza',
-    'https://vid.puffyan.us',
-  ];
+  static const _invidiousBases = ['https://inv.nadeko.net', 'https://yewtu.be'];
 
   /// Picks the best audio format URL from an InnerTube player response:
   /// itag 251 (Opus) or 140 (AAC) preferred, then highest bitrate.
@@ -97,7 +92,84 @@ class YoutubeStreams {
     return null;
   }
 
-  Future<String?> _innerTube(String videoId) async {
+  /// Picks a muxed (audio+video) MP4 format: itag 18, then 22.
+  static String? pickVideoUrl(Map<String, dynamic> playerJson) {
+    final formats =
+        (playerJson['adaptiveFormats'] as List?) ??
+        (playerJson['streamingData'] as Map?)?['adaptiveFormats'] as List?;
+    if (formats == null) return null;
+    final videos = formats
+        .whereType<Map<String, dynamic>>()
+        .where(
+          (f) =>
+              (f['mimeType'] as String? ?? '').startsWith('video/') &&
+              f['url'] is String,
+        )
+        .toList();
+    for (final itag in [18, 22]) {
+      for (final f in videos) {
+        if (f['itag'] == itag) return f['url'] as String;
+      }
+    }
+    // No muxed format (ANDROID_VR is DASH-only): fall back to a 720p
+    // MP4 video track; Watch pairs it with the resolved audio track.
+    for (final itag in [136, 135]) {
+      for (final f in videos) {
+        if (f['itag'] == itag) return f['url'] as String;
+      }
+    }
+    return null;
+  }
+
+  static String? pickPipedVideo(Map<String, dynamic> streamsJson) {
+    final videos =
+        (streamsJson['videoStreams'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .where((f) => f['url'] is String)
+            .toList() ??
+        const [];
+    for (final itag in [18, 22]) {
+      for (final f in videos) {
+        if (f['itag'] == itag) return f['url'] as String;
+      }
+    }
+    return null;
+  }
+
+  final Map<String, String> _videoCache = {};
+
+  /// Resolves a muxed video URL for in-app Watch playback.
+  Future<String?> resolveVideo(String videoId) async {
+    final cached = _videoCache[videoId];
+    if (cached != null) return cached;
+    final data = await _player(videoId);
+    final direct = data == null ? null : pickVideoUrl(data);
+    if (direct != null) {
+      _videoCache[videoId] = direct;
+      return direct;
+    }
+    for (final base in _pipedBases) {
+      try {
+        final response = await http.get(
+          '$base/streams/$videoId',
+          options: Options(receiveTimeout: const Duration(seconds: 8)),
+        );
+        final body = response.data;
+        if (body is Map<String, dynamic>) {
+          final url = pickPipedVideo(body);
+          if (url != null) {
+            _videoCache[videoId] = url;
+            return url;
+          }
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> _player(String videoId) async {
     final response = await http.post(
       'https://music.youtube.com/youtubei/v1/player?key=$_apiKey',
       options: Options(
@@ -137,13 +209,21 @@ class YoutubeStreams {
         'formats=${((data['streamingData'] as Map?)?['adaptiveFormats'] as List?)?.length}',
       );
     }
-    return pickAudioUrl(data);
+    return data;
+  }
+
+  Future<String?> _innerTube(String videoId) async {
+    final data = await _player(videoId);
+    return data == null ? null : pickAudioUrl(data);
   }
 
   Future<String?> _piped(String videoId) async {
     for (final base in _pipedBases) {
       try {
-        final response = await http.get('$base/streams/$videoId');
+        final response = await http.get(
+          '$base/streams/$videoId',
+          options: Options(receiveTimeout: const Duration(seconds: 8)),
+        );
         final data = response.data;
         if (kDebugMode) {
           debugPrint(
@@ -169,6 +249,7 @@ class YoutubeStreams {
         final response = await http.get(
           '$base/api/v1/videos/$videoId',
           queryParameters: {'fields': 'adaptiveFormats'},
+          options: Options(receiveTimeout: const Duration(seconds: 8)),
         );
         final data = response.data;
         if (kDebugMode) {

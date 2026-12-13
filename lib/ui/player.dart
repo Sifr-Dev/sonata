@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+
+import 'dart:async';
+
 import 'package:chewie/chewie.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:video_player/video_player.dart';
@@ -22,10 +25,12 @@ class Transport extends StatelessWidget {
     final active =
         p.engine.playing &&
         p.engine.processingState != ProcessingState.completed;
-    final busy = [
-      ProcessingState.loading,
-      ProcessingState.buffering,
-    ].contains(p.engine.processingState);
+    final busy =
+        p.resolving ||
+        [
+          ProcessingState.loading,
+          ProcessingState.buffering,
+        ].contains(p.engine.processingState);
     return IconButton.filled(
       tooltip: p.failed
           ? c.retry
@@ -630,12 +635,32 @@ class _WatchState extends ConsumerState<Watch> {
   }
 
   Future<void> _start() async {
-    final controller = VideoPlayerController.networkUrl(widget.track.uri);
+    var uri = widget.track.uri;
+    if (widget.track.source == Source.youtube) {
+      final resolved = await ref
+          .read(conductor)
+          .streams
+          .resolveVideo(widget.track.id.substring('youtube:'.length));
+      if (!mounted) return;
+      if (resolved == null) {
+        setState(() => _error = Failure.playback);
+        return;
+      }
+      uri = Uri.parse(resolved);
+    }
+    final controller = VideoPlayerController.networkUrl(uri);
     try {
       await controller.initialize();
       if (!mounted) {
         await controller.dispose();
         return;
+      }
+      if (widget.track.source == Source.youtube) {
+        // VR streams are video-only: play the resolved audio through
+        // the main conductor and keep it in sync with the picture.
+        final player = ref.read(conductor);
+        unawaited(player.start([widget.track], 0));
+        controller.addListener(_syncAudio);
       }
       setState(() {
         _video = controller;
@@ -659,8 +684,24 @@ class _WatchState extends ConsumerState<Watch> {
     }
   }
 
+  void _syncAudio() {
+    final video = _video;
+    if (video == null || !video.value.isInitialized || !video.value.isPlaying) {
+      return;
+    }
+    final player = ref.read(conductor);
+    final drift = video.value.position - player.engine.position;
+    if (drift.abs() > const Duration(milliseconds: 1500)) {
+      unawaited(player.seek(video.value.position));
+    }
+  }
+
   @override
   void dispose() {
+    _video?.removeListener(_syncAudio);
+    if (widget.track.source == Source.youtube) {
+      unawaited(ref.read(conductor).pause());
+    }
     _chewie?.dispose();
     _video?.dispose();
     super.dispose();

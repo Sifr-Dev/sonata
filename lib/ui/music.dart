@@ -117,11 +117,21 @@ class Song extends ConsumerWidget {
       ),
       trailing:
           trailing ??
-          IconButton(
-            tooltip: c.tr('Track options', 'خيارات المقطع'),
-            icon: const Icon(Icons.more_horiz),
-            onPressed: () => options(c, ref, t),
-          ),
+          (ref.watch(conductor).resolving &&
+                  ref.read(conductor).resolvingId == t.id
+              ? const SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Padding(
+                    padding: EdgeInsets.all(9),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : IconButton(
+                  tooltip: c.tr('Track options', 'خيارات المقطع'),
+                  icon: const Icon(Icons.more_horiz),
+                  onPressed: () => options(c, ref, t),
+                )),
       onLongPress: () => options(c, ref, t),
       onTap: onTap ?? () => ref.read(conductor).start(items, index),
     );
@@ -347,6 +357,14 @@ class _RecordingState extends ConsumerState<Recording> {
             icon: const Icon(Icons.play_arrow),
             label: Text(c.tr('Play', 'تشغيل')),
           ),
+          if (t.source == Source.youtube) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => c.push('/watch', extra: t),
+              icon: const Icon(Icons.play_circle_outline),
+              label: Text(c.tr('Watch video', 'مشاهدة الفيديو')),
+            ),
+          ],
           for (final entry in {
             c.tr('Album', 'الألبوم'): t.album,
             c.tr('Genre', 'النوع'): t.genre,

@@ -56,6 +56,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   final Stopwatch _listened = Stopwatch();
   Track? _last;
   bool _changing = false;
+  bool resolving = false;
+  String? resolvingId;
+  int _startSeq = 0;
   AudioPlayer? _xf;
   bool _xfRunning = false;
   int _checkpoint = -1;
@@ -242,7 +245,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       // The engine may already have auto-advanced at the natural track
       // end during the ramp; only seek if it is still on the faded track.
       if (current?.id == fromId) await engine.seekToNext();
-      if (kDebugMode) debugPrint('XF swap complete -> ${tracks.elementAtOrNull(index)?.title}');
+      if (kDebugMode) {
+        debugPrint(
+          'XF swap complete -> ${tracks.elementAtOrNull(index)?.title}',
+        );
+      }
       await fade.stop();
       await fade.dispose();
       _xf = null;
@@ -275,43 +282,62 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
   }
 
+  Future<Track?> _resolveTrack(Track t) async {
+    if (t.source != Source.youtube) return t;
+    final url = await streams.resolve(t.id.substring('youtube:'.length));
+    return url == null ? null : t.copyWith(url: url);
+  }
+
   Future<void> start(
     List<Track> items,
     int initial, {
     int resumeMs = 0,
     bool paused = false,
   }) async {
-    if (_changing || items.isEmpty) return;
+    if (items.isEmpty) return;
+    final seq = ++_startSeq;
     final tapped = items[initial.clamp(0, items.length - 1).toInt()];
-    await _cancelCrossfade();
-    _changing = true;
-    failed = false;
+    final hasYoutube = items.any((t) => t.source == Source.youtube);
+
+    // Immediate feedback: the tapped row spins while streams resolve,
+    // and a newer tap supersedes this start instead of being swallowed.
+    resolving = hasYoutube;
+    resolvingId = hasYoutube ? tapped.id : null;
+    _notify();
+
     try {
-      // Resolve YouTube tracks to direct audio streams up front; a track
-      // whose stream cannot be resolved is skipped (or fails the tap).
       final resolved = <Track>[];
-      for (final t in items) {
-        if (t.source == Source.youtube) {
-          final url = await streams.resolve(t.id.substring('youtube:'.length));
-          if (url == null) {
-            if (t.id == tapped.id) {
-              // Keep the tapped track queued so the player shows a
-              // visible retry instead of silently doing nothing.
-              tracks = [t];
-              _failed();
-              return;
-            }
-            continue;
-          }
-          resolved.add(t.copyWith(url: url));
-        } else {
-          resolved.add(t);
+      if (hasYoutube) {
+        final tappedResolved = await _resolveTrack(tapped);
+        if (seq != _startSeq) return;
+        if (tappedResolved == null) {
+          tracks = [tapped];
+          failed = true;
+          _notify();
+          return;
         }
+        final rest = await Future.wait(
+          items
+              .where((t) => t.id != tapped.id)
+              .map((t) async => (await _resolveTrack(t))),
+        );
+        if (seq != _startSeq) return;
+        final byId = <String, Track>{
+          tappedResolved.id: tappedResolved,
+          for (final t in rest.whereType<Track>()) t.id: t,
+        };
+        resolved.addAll(items.map((t) => byId[t.id]).whereType<Track>());
+      } else {
+        resolved.addAll(items);
       }
       if (resolved.isEmpty) {
         _failed();
         return;
       }
+      await _cancelCrossfade();
+      if (seq != _startSeq) return;
+      _changing = true;
+      failed = false;
       final selected = resolved.any((t) => t.id == tapped.id)
           ? tapped
           : resolved.first;
@@ -327,15 +353,20 @@ class Conductor extends BaseAudioHandler with QueueHandler {
         initialPosition: Duration(milliseconds: resumeMs),
         preload: false,
       );
+      if (seq != _startSeq) return;
       _changing = false;
       _publish();
       if (!paused) await play();
       await _persist();
     } catch (_) {
-      _failed();
+      if (seq == _startSeq) _failed();
     } finally {
-      _changing = false;
-      _publish();
+      if (seq == _startSeq) {
+        _changing = false;
+        resolving = false;
+        resolvingId = null;
+        _publish();
+      }
     }
   }
 

@@ -162,8 +162,8 @@ class Home extends ConsumerWidget {
                                       ),
                                       Text(
                                         c.tr(
-                                          'Chopin on Deezer',
-                                          'شوبان على ديزر',
+                                          'Chopin in the Archive',
+                                          'شوبان في الأرشيف',
                                         ),
                                         style: c.type.bodyMedium?.copyWith(
                                           color: paper,
@@ -387,7 +387,7 @@ class Discover extends ConsumerStatefulWidget {
 
 class _DiscoverState extends ConsumerState<Discover> {
   late final _search = TextEditingController(text: widget.initial ?? '');
-  late Feed _feed = (query: widget.initial ?? '', provider: 'deezer');
+  late Feed _feed = (query: widget.initial ?? '', provider: 'archive');
   @override
   void dispose() {
     _search.dispose();
@@ -455,15 +455,14 @@ class _DiscoverState extends ConsumerState<Discover> {
                               'Search your server',
                               'ابحث في خادمك',
                             ),
-                            'itunes' => c.tr(
-                              'Search iTunes',
-                              'البحث في آيتيونز',
-                            ),
                             'archive' => c.tr(
                               'Search the Archive',
                               'البحث في الأرشيف',
                             ),
-                            _ => c.tr('Search Deezer', 'البحث في ديزر'),
+                            _ => c.tr(
+                              'Search YouTube Music',
+                              'البحث في يوتيوب ميوزيك',
+                            ),
                           },
                           prefixIcon: IconButton(
                             icon: const Icon(Icons.search),
@@ -483,8 +482,6 @@ class _DiscoverState extends ConsumerState<Discover> {
                         spacing: 8,
                         children: [
                           for (final p in [
-                            ('deezer', 'Deezer'),
-                            ('itunes', 'iTunes'),
                             ('archive', c.tr('Archive', 'الأرشيف')),
                             ('youtube', c.tr('YouTube Music', 'يوتيوب ميوزيك')),
                             ('server', c.tr('My server', 'خادمي')),
@@ -511,10 +508,6 @@ class _DiscoverState extends ConsumerState<Discover> {
                           ),
                           'server' => c.tr('On your server', 'على خادمك'),
                           'archive' => c.tr('From the Archive', 'من الأرشيف'),
-                          'itunes' => c.tr(
-                            'Classical music',
-                            'الموسيقى الكلاسيكية',
-                          ),
                           _ => c.tr('Top tracks', 'أفضل المقطوعات'),
                         }, style: c.type.titleLarge),
                     ],

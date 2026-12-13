@@ -251,6 +251,29 @@ void main() {
       expect(YoutubeStreams.pickAudioUrl(<String, dynamic>{}), isNull);
     });
 
+    test('pickVideoUrl prefers muxed, falls back to 720p video-only', () {
+      Map<String, dynamic> fmt(int itag, String mime, String url) =>
+          <String, dynamic>{'itag': itag, 'mimeType': mime, 'url': url};
+      final both = <String, dynamic>{
+        'streamingData': <String, dynamic>{
+          'adaptiveFormats': <dynamic>[
+            fmt(136, 'video/mp4', 'https://v.example/136'),
+            fmt(18, 'video/mp4', 'https://v.example/18'),
+          ],
+        },
+      };
+      expect(YoutubeStreams.pickVideoUrl(both), endsWith('/18'));
+      final dashOnly = <String, dynamic>{
+        'streamingData': <String, dynamic>{
+          'adaptiveFormats': <dynamic>[
+            fmt(137, 'video/mp4', 'https://v.example/137'),
+            fmt(136, 'video/mp4', 'https://v.example/136'),
+          ],
+        },
+      };
+      expect(YoutubeStreams.pickVideoUrl(dashOnly), endsWith('/136'));
+    });
+
     test('pickPipedAudio takes highest bitrate audio', () {
       final url = YoutubeStreams.pickPipedAudio(<String, dynamic>{
         'audioStreams': <dynamic>[
@@ -398,42 +421,57 @@ void main() {
   });
 
   group('Catalog pagination', () {
-    test('deezer chart: full page advances offset and reports more', () async {
-      final adapter = FakeAdapter({
-        'data': [for (var i = 1; i <= 20; i++) deezerRow(i)],
-        'total': 20,
-      });
-      final catalog = Catalog(Dio()..httpClientAdapter = adapter);
+    test(
+      'youtube search: full page advances offset and reports more',
+      () async {
+        final adapter = FakeAdapter([
+          for (var i = 1; i <= 20; i++)
+            <String, dynamic>{
+              'videoId': 'videoId${i.toString().padLeft(4, '0')}',
+              'title': 'Video $i',
+              'author': 'Channel',
+              'lengthSeconds': 200,
+              'videoThumbnails': <dynamic>[
+                <String, dynamic>{'url': 'https://i.ytimg.com/vi/x.jpg'},
+              ],
+            },
+        ]);
+        final catalog = Catalog(Dio()..httpClientAdapter = adapter);
 
-      final page = await catalog.browse((query: '', provider: 'deezer'), 0);
+        final page = await catalog.browse((query: '', provider: 'youtube'), 0);
 
-      expect(page.tracks, hasLength(20));
-      expect(page.next, 20);
-      expect(page.more, isTrue);
-      expect(page.tracks.first.isPreview, isTrue);
-      expect(adapter.lastUri!.path, contains('/chart/0/tracks'));
-    });
+        expect(page.tracks, hasLength(20));
+        expect(page.next, 20);
+        expect(page.more, isTrue);
+        expect(page.tracks.first.source, Source.youtube);
+        expect(adapter.lastUri!.path, contains('/api/v1/search'));
+      },
+    );
 
     test(
-      'deezer search: query forwarded, short page ends pagination',
+      'youtube search: query forwarded, short page ends pagination',
       () async {
-        final adapter = FakeAdapter({
-          'data': [deezerRow(1)],
-          'total': 41,
-        });
+        final adapter = FakeAdapter([
+          <String, dynamic>{
+            'videoId': 'dQw4w9WgXcQ',
+            'title': 'Only Song',
+            'author': 'Someone',
+            'lengthSeconds': 200,
+            'videoThumbnails': <dynamic>[],
+          },
+        ]);
         final catalog = Catalog(Dio()..httpClientAdapter = adapter);
 
         final page = await catalog.browse((
           query: 'chopin',
-          provider: 'deezer',
+          provider: 'youtube',
         ), 40);
 
-        expect(page.tracks.single.title, 'Track 1');
+        expect(page.tracks.single.title, 'Only Song');
         expect(page.more, isFalse);
         expect(page.next, 41);
-        expect(adapter.lastUri!.path, contains('/search'));
         expect(adapter.lastUri!.queryParameters['q'], 'chopin');
-        expect(adapter.lastUri!.queryParameters['index'], '40');
+        expect(adapter.lastUri!.queryParameters['page'], '3');
       },
     );
 
