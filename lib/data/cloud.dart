@@ -4,17 +4,29 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../firebase_options.dart';
 import '../domain/track.dart';
 import '../state.dart';
 import 'catalog.dart';
 
 class Cloud {
-  static const options = FirebaseOptions(
-    apiKey: String.fromEnvironment('FIREBASE_API_KEY'),
-    appId: String.fromEnvironment('FIREBASE_APP_ID'),
-    messagingSenderId: String.fromEnvironment('FIREBASE_SENDER_ID'),
-    projectId: String.fromEnvironment('FIREBASE_PROJECT_ID'),
-  );
+  /// Project `sonata-bf99d`, registered by FlutterFire CLI.
+  /// Falls back to build-time defines when no generated config exists.
+  static FirebaseOptions get options {
+    try {
+      final generated = DefaultFirebaseOptions.currentPlatform;
+      if (generated.projectId.isNotEmpty) return generated;
+    } catch (_) {
+      // No generated config for this platform — use the defines below.
+    }
+    return const FirebaseOptions(
+      apiKey: String.fromEnvironment('FIREBASE_API_KEY'),
+      appId: String.fromEnvironment('FIREBASE_APP_ID'),
+      messagingSenderId: String.fromEnvironment('FIREBASE_SENDER_ID'),
+      projectId: String.fromEnvironment('FIREBASE_PROJECT_ID'),
+    );
+  }
+
   static bool get enabled =>
       options.projectId.isNotEmpty &&
       options.appId.isNotEmpty &&

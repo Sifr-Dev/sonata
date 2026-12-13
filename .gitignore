@@ -50,6 +50,5 @@ android/.kotlin/
 *.jks
 *.keystore
 key.properties
-google-services.json
 config.local.json
 .env*

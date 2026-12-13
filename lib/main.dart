@@ -60,6 +60,50 @@ String? guard(bool ready, String path) => !ready && path != '/welcome'
     : ready && path == '/welcome'
     ? '/'
     : null;
+
+/// Brand motion (sifr tokens): fade with a short rise for pushed screens.
+CustomTransitionPage<void> _fade(GoRouterState s, Widget child) =>
+    CustomTransitionPage<void>(
+      key: s.pageKey,
+      transitionDuration: const Duration(milliseconds: 320),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      child: child,
+      transitionsBuilder: (c, anim, _, ch) {
+        final curved = CurvedAnimation(parent: anim, curve: sifrEaseOut);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.035),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ch,
+          ),
+        );
+      },
+    );
+
+/// The player rises from the mini-player like a lifted curtain.
+CustomTransitionPage<void> _rise(GoRouterState s, Widget child) =>
+    CustomTransitionPage<void>(
+      key: s.pageKey,
+      transitionDuration: const Duration(milliseconds: 420),
+      reverseTransitionDuration: const Duration(milliseconds: 300),
+      child: child,
+      transitionsBuilder: (c, anim, _, ch) {
+        final curved = CurvedAnimation(parent: anim, curve: sifrEaseOut);
+        return FadeTransition(
+          opacity: Tween<double>(begin: 0.4, end: 1).animate(curved),
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 1),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ch,
+          ),
+        );
+      },
+    );
 final routerProvider = Provider((ref) {
   final ready = ValueNotifier(ref.read(settings).name.isNotEmpty);
   ref.listen(settings, (_, v) => ready.value = v.name.isNotEmpty);
@@ -84,28 +128,43 @@ final routerProvider = Provider((ref) {
       ),
       GoRoute(
         path: '/edition',
-        builder: (_, s) => Discover(initial: s.extra as String?),
+        pageBuilder: (_, s) => _fade(s, Discover(initial: s.extra as String?)),
       ),
       GoRoute(
         path: '/recording',
-        builder: (_, s) =>
-            s.extra is Track ? Recording(s.extra as Track) : const Discover(),
+        pageBuilder: (_, s) => _fade(
+          s,
+          s.extra is Track ? Recording(s.extra as Track) : const Discover(),
+        ),
       ),
       GoRoute(
         path: '/shelf',
-        builder: (_, s) =>
-            s.extra is Shelf ? ShelfView(s.extra as Shelf) : const MyMusic(),
+        pageBuilder: (_, s) => _fade(
+          s,
+          s.extra is Shelf ? ShelfView(s.extra as Shelf) : const MyMusic(),
+        ),
       ),
-      GoRoute(path: '/player', builder: (_, _) => const Player()),
-      GoRoute(path: '/sound', builder: (_, _) => const Sound()),
+      GoRoute(path: '/player', pageBuilder: (_, s) => _rise(s, const Player())),
+      GoRoute(path: '/sound', pageBuilder: (_, s) => _fade(s, const Sound())),
       GoRoute(
         path: '/lyrics',
-        builder: (_, s) =>
-            s.extra is Track ? Lyrics(s.extra as Track) : const Player(),
+        pageBuilder: (_, s) => _fade(
+          s,
+          s.extra is Track ? Lyrics(s.extra as Track) : const Player(),
+        ),
       ),
-      GoRoute(path: '/queue', builder: (_, _) => const QueueView()),
-      GoRoute(path: '/stats', builder: (_, _) => const Statistics()),
-      GoRoute(path: '/settings', builder: (_, _) => const PreferencesView()),
+      GoRoute(
+        path: '/queue',
+        pageBuilder: (_, s) => _fade(s, const QueueView()),
+      ),
+      GoRoute(
+        path: '/stats',
+        pageBuilder: (_, s) => _fade(s, const Statistics()),
+      ),
+      GoRoute(
+        path: '/settings',
+        pageBuilder: (_, s) => _fade(s, const PreferencesView()),
+      ),
     ],
   );
   ref.onDispose(router.dispose);

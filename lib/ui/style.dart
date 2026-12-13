@@ -2,65 +2,109 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/catalog.dart' show Failure, problem;
 
-const midnight = Color(0xff102430),
-    paper = Color(0xfffbf5e8),
-    gold = Color(0xfff1cd89),
-    wine = Color(0xff8e3424);
+// Sifr brand tokens (sifr-brand-media-kit v1.0.0) — see tokens/sifr-tokens.json.
+const paper = Color(0xfff7f6f2),
+    midnight = Color(0xff0a0c12),
+    gold = Color(0xfff59e0b),
+    inkLight = Color(0xff0d0f17),
+    ultraLight = Color(0xff2346f5),
+    verdigrisLight = Color(0xff008484),
+    ultraDark = Color(0xff2b4cff),
+    verdigrisDark = Color(0xff00a3a3);
 const nocturne = 'assets/plates/nocturne.jpg',
     overture = 'assets/plates/overture.jpg',
     pastoral = 'assets/plates/pastoral.jpg';
+
+/// Brand motion: `--sifr-ease-out` / `--sifr-ease-in-out`.
+const sifrEaseOut = Cubic(0.23, 1, 0.32, 1),
+    sifrEaseInOut = Cubic(0.77, 0, 0.175, 1);
+const sifrPressDuration = Duration(milliseconds: 140);
+
 ThemeData theme(bool dark, {bool black = false}) {
-  final ground = dark ? (black ? Colors.black : midnight) : paper;
-  final accent = dark ? gold : wine;
-  final ink = dark ? paper : midnight;
-  final scheme =
-      ColorScheme.fromSeed(
-        seedColor: accent,
-        brightness: dark ? Brightness.dark : Brightness.light,
-      ).copyWith(
-        surface: ground,
-        onSurface: ink,
-        primary: accent,
-        onPrimary: dark ? midnight : paper,
-        onSurfaceVariant: ink.withValues(alpha: .74),
-        surfaceContainer: Color.alphaBlend(ink.withValues(alpha: .065), ground),
-        outlineVariant: ink.withValues(alpha: .2),
-      );
-  TextStyle display(double size) => TextStyle(
-    fontFamily: 'Folio',
-    fontFamilyFallback: const ['Naskh'],
-    height: 1.16,
+  final brightness = dark ? Brightness.dark : Brightness.light;
+  final scheme = ColorScheme(
+    brightness: brightness,
+    primary: dark ? ultraDark : ultraLight,
+    onPrimary: Colors.white,
+    secondary: dark ? verdigrisDark : verdigrisLight,
+    onSecondary: Colors.white,
+    tertiary: gold,
+    onTertiary: midnight,
+    error: const Color(0xffdc3522),
+    onError: Colors.white,
+    surface: dark
+        ? (black ? Colors.black : const Color(0xff11141e))
+        : Colors.white,
+    onSurface: dark ? const Color(0xfff5f4f0) : inkLight,
+    onSurfaceVariant: dark ? const Color(0xffb8bece) : const Color(0xff3b4050),
+    surfaceContainer: dark ? const Color(0xff181c2a) : const Color(0xffefece6),
+    surfaceContainerHighest: dark
+        ? const Color(0xff1e2333)
+        : const Color(0xffe9e5db),
+    outline: dark ? const Color(0xff323952) : const Color(0xffb5b0a3),
+    outlineVariant: dark ? const Color(0xff1e2333) : const Color(0xffd8d4ca),
+  );
+  final background = dark ? (black ? Colors.black : midnight) : paper;
+  final ink = scheme.onSurface;
+  TextStyle display(double size, FontWeight weight) => TextStyle(
+    fontFamily: 'Display',
+    fontFamilyFallback: const ['Kufi'],
     fontSize: size,
+    fontWeight: weight,
+    height: 1.14,
+    letterSpacing: -0.4,
     color: ink,
+  );
+  TextStyle text(
+    double size,
+    FontWeight weight, {
+    double height = 1.45,
+    Color? color,
+  }) => TextStyle(
+    fontFamily: 'Sans',
+    fontFamilyFallback: const ['Kufi'],
+    fontSize: size,
+    fontWeight: weight,
+    height: height,
+    color: color ?? ink,
   );
   return ThemeData(
     colorScheme: scheme,
-    scaffoldBackgroundColor: ground,
-    fontFamily: 'Text',
-    fontFamilyFallback: const ['Naskh'],
+    scaffoldBackgroundColor: background,
+    fontFamily: 'Sans',
+    fontFamilyFallback: const ['Kufi'],
     textTheme: TextTheme(
-      displayLarge: display(66),
-      headlineLarge: display(41),
-      headlineMedium: display(32),
-      titleLarge: display(24),
-      titleMedium: TextStyle(
-        fontWeight: FontWeight.w700,
-        fontSize: 15,
-        color: ink,
-      ),
-      labelSmall: TextStyle(
-        fontSize: 11,
-        letterSpacing: 1.8,
-        fontWeight: FontWeight.bold,
-        color: accent,
-      ),
+      displayLarge: display(52, FontWeight.w800),
+      headlineLarge: display(34, FontWeight.w700),
+      headlineMedium: display(27, FontWeight.w700),
+      titleLarge: display(21, FontWeight.w700),
+      titleMedium: text(15, FontWeight.w700, height: 1.3),
+      titleSmall: text(14, FontWeight.w600, height: 1.3),
+      bodyLarge: text(16, FontWeight.w400),
+      bodyMedium: text(14.5, FontWeight.w400),
+      bodySmall: text(12.5, FontWeight.w400),
+      labelLarge: text(14, FontWeight.w700, height: 1.2),
+      labelMedium: text(13, FontWeight.w600, height: 1.2),
+      labelSmall: const TextStyle(
+        fontFamily: 'Mono',
+        fontFamilyFallback: ['Kufi'],
+        fontSize: 10.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.6,
+      ).copyWith(color: scheme.primary),
     ),
     appBarTheme: AppBarTheme(
       centerTitle: false,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleTextStyle: display(27),
-      backgroundColor: ground,
+      titleTextStyle: display(24, FontWeight.w700),
+      backgroundColor: background,
+    ),
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: scheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      clipBehavior: Clip.antiAlias,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -69,27 +113,59 @@ ThemeData theme(bool dark, {bool black = false}) {
         borderRadius: BorderRadius.all(Radius.circular(10)),
         borderSide: BorderSide.none,
       ),
+      enabledBorder: const OutlineInputBorder(
+        borderRadius: BorderRadius.all(Radius.circular(10)),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(10)),
+        borderSide: BorderSide(color: scheme.primary, width: 1.6),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(48, 52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(
-          fontWeight: FontWeight.bold,
-          fontFamily: 'Text',
-          fontFamilyFallback: ['Naskh'],
+          fontFamily: 'Sans',
+          fontFamilyFallback: ['Kufi'],
+          fontWeight: FontWeight.w700,
         ),
       ),
     ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        textStyle: const TextStyle(
+          fontFamily: 'Sans',
+          fontFamilyFallback: ['Kufi'],
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      labelStyle: text(13, FontWeight.w600, height: 1.2),
+    ),
     navigationBarTheme: NavigationBarThemeData(
       height: 72,
-      backgroundColor: ground,
-      indicatorColor: accent.withValues(alpha: .14),
+      backgroundColor: dark ? scheme.surface : Colors.white,
+      indicatorColor: scheme.primary.withValues(alpha: 0.14),
+      labelTextStyle: WidgetStatePropertyAll(
+        text(12, FontWeight.w600, height: 1.2),
+      ),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: ground,
+      backgroundColor: scheme.surface,
       showDragHandle: true,
     ),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1),
+    sliderTheme: SliderThemeData(
+      trackHeight: 3,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+    ),
   );
 }
 
