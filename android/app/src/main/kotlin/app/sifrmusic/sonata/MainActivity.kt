@@ -10,7 +10,11 @@ import android.graphics.Bitmap
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
@@ -29,6 +33,21 @@ class MainActivity : AudioServiceActivity() {
                     pending = result
                     requestPermissions(arrayOf(permission), 711)
                 } else result.success(false)
+                "allFiles" -> {
+                    if (Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
+                        try {
+                            startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                ),
+                            )
+                        } catch (_: Exception) {
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
+                        result.success(false)
+                    } else result.success(true)
+                }
                 "scan", "cover" -> worker.execute {
                     try {
                         val data: Any? = if (call.method == "scan") scan() else cover(call.arguments as String)
@@ -39,6 +58,20 @@ class MainActivity : AudioServiceActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+        MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/tags").setMethodCallHandler { call, result ->
+            if (call.method == "writeMp3") {
+                @Suppress("UNCHECKED_CAST")
+                val args = call.arguments as Map<String, Any?>
+                worker.execute {
+                    try {
+                        val ok = writeMp3Tags(args)
+                        runOnUiThread { result.success(ok) }
+                    } catch (e: Exception) {
+                        runOnUiThread { result.error("tags", e.javaClass.simpleName, null) }
+                    }
+                }
+            } else result.notImplemented()
         }
     }
 
@@ -78,6 +111,112 @@ class MainActivity : AudioServiceActivity() {
             bmp.recycle()
             it.toByteArray()
         }
+    }
+
+    private fun resolvePath(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(Media.DATA), null, null, null)?.use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return null
+    }
+
+    private fun textFrame(id: String, value: String): ByteArray {
+        val body = value.toByteArray(Charsets.UTF_16LE)
+        val payload = ByteArray(body.size + 3)
+        payload[0] = 1 // UTF-16 with BOM
+        payload[1] = 0xFF.toByte()
+        payload[2] = 0xFE.toByte()
+        body.copyInto(payload, 3)
+        val frame = ByteArray(payload.size + 10)
+        id.toByteArray(Charsets.US_ASCII).copyInto(frame, 0)
+        frame[4] = (payload.size ushr 24).toByte()
+        frame[5] = (payload.size ushr 16).toByte()
+        frame[6] = (payload.size ushr 8).toByte()
+        frame[7] = payload.size.toByte()
+        payload.copyInto(frame, 10)
+        return frame
+    }
+
+    /** Rewrites ID3v2.3 text frames in place (keeps audio + other frames). */
+    private fun writeMp3Tags(args: Map<String, Any?>): Boolean {
+        val uri = Uri.parse(args["uri"] as String)
+        val path = resolvePath(uri)
+        val original = try {
+            if (path != null) File(path).readBytes()
+            else contentResolver.openInputStream(uri)?.readBytes() ?: return false
+        } catch (_: Exception) {
+            contentResolver.openInputStream(uri)?.readBytes() ?: return false
+        }
+
+        var headerTotal = 0
+        val kept = mutableListOf<ByteArray>()
+        val replaced = setOf("TIT2", "TPE1", "TALB", "TCON", "TYER")
+        if (original.size > 10 && original[0] == 'I'.code.toByte() &&
+            original[1] == 'D'.code.toByte() && original[2] == '3'.code.toByte()) {
+            val flags = original[5].toInt()
+            val size = ((original[6].toInt() and 0x7F) shl 21) or
+                ((original[7].toInt() and 0x7F) shl 14) or
+                ((original[8].toInt() and 0x7F) shl 7) or (original[9].toInt() and 0x7F)
+            headerTotal = 10 + size + if (flags and 0x10 != 0) 10 else 0
+            if (original.size >= headerTotal) {
+                var off = 10
+                val end = 10 + size
+                while (off + 10 <= end) {
+                    val fid = String(original, off, 4, Charsets.US_ASCII)
+                    if (fid.isBlank() || fid[0] == '\u0000') break
+                    val fsize = ((original[off + 4].toInt() and 0xFF) shl 24) or
+                        ((original[off + 5].toInt() and 0xFF) shl 16) or
+                        ((original[off + 6].toInt() and 0xFF) shl 8) or
+                        (original[off + 7].toInt() and 0xFF)
+                    if (fsize < 0 || off + 10 + fsize > end) break
+                    if (fid !in replaced) kept.add(original.copyOfRange(off, off + 10 + fsize))
+                    off += 10 + fsize
+                }
+            } else headerTotal = 0
+        }
+
+        val frames = mutableListOf<ByteArray>()
+        fun add(id: String, key: String) {
+            val v = (args[key] as? String)?.trim().orEmpty()
+            if (v.isNotEmpty()) frames.add(textFrame(id, v))
+        }
+        add("TIT2", "title"); add("TPE1", "artist"); add("TALB", "album"); add("TCON", "genre")
+        val year = (args["year"] as? Number)?.toInt() ?: 0
+        if (year > 0) frames.add(textFrame("TYER", year.toString()))
+        frames.addAll(kept)
+
+        val body = frames.fold(ByteArray(0)) { acc, f -> acc + f }
+        val header = ByteArray(10)
+        header[0] = 'I'.code.toByte(); header[1] = 'D'.code.toByte(); header[2] = '3'.code.toByte()
+        header[3] = 3
+        header[6] = ((body.size ushr 21) and 0x7F).toByte()
+        header[7] = ((body.size ushr 14) and 0x7F).toByte()
+        header[8] = ((body.size ushr 7) and 0x7F).toByte()
+        header[9] = (body.size and 0x7F).toByte()
+        val updated = header + body + original.copyOfRange(headerTotal, original.size)
+
+        var written = false
+        try {
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(updated) }
+            written = true
+        } catch (_: Exception) {
+            if (path != null) try { File(path).writeBytes(updated); written = true } catch (_: Exception) {}
+        }
+        if (!written) return false
+
+        try {
+            val values = ContentValues()
+            (args["title"] as? String)?.let { values.put(Media.TITLE, it) }
+            (args["artist"] as? String)?.let { values.put(Media.ARTIST, it) }
+            (args["album"] as? String)?.let { values.put(Media.ALBUM, it) }
+            (args["genre"] as? String)?.let { values.put(Media.GENRE, it) }
+            if (year > 0) values.put(Media.YEAR, year)
+            contentResolver.update(uri, values, null, null)
+        } catch (_: Exception) {}
+        if (path != null) {
+            try { sendBroadcast(Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(File(path)))) } catch (_: Exception) {}
+        }
+        return true
     }
 
     override fun onDestroy() {

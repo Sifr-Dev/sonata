@@ -447,6 +447,10 @@ class _DiscoverState extends ConsumerState<Discover> {
                         decoration: InputDecoration(
                           hintText: switch (_feed.provider) {
                             'radio' => c.tr('Station name', 'اسم المحطة'),
+                            'youtube' => c.tr(
+                              'Search YouTube Music',
+                              'البحث في يوتيوب ميوزيك',
+                            ),
                             'itunes' => c.tr(
                               'Search iTunes',
                               'البحث في آيتيونز',
@@ -478,6 +482,7 @@ class _DiscoverState extends ConsumerState<Discover> {
                             ('deezer', 'Deezer'),
                             ('itunes', 'iTunes'),
                             ('archive', c.tr('Archive', 'الأرشيف')),
+                            ('youtube', c.tr('YouTube Music', 'يوتيوب ميوزيك')),
                             ('radio', c.tr('Radio', 'الراديو')),
                           ])
                             ChoiceChip(
@@ -495,6 +500,10 @@ class _DiscoverState extends ConsumerState<Discover> {
                       if (_feed.query.isEmpty)
                         Text(switch (_feed.provider) {
                           'radio' => c.tr('Live stations', 'محطات مباشرة'),
+                          'youtube' => c.tr(
+                            'On YouTube Music',
+                            'على يوتيوب ميوزيك',
+                          ),
                           'archive' => c.tr('From the Archive', 'من الأرشيف'),
                           'itunes' => c.tr(
                             'Classical music',

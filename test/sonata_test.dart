@@ -181,6 +181,24 @@ void main() {
       expect(Track.station({...row, 'lastcheckok': 0}), isNull);
     });
 
+    test('youtube results are external handoffs, never extracted', () {
+      final track = Track.youtube({
+        'videoId': 'dQw4w9WgXcQ',
+        'title': 'Some Song',
+        'author': 'Some Artist',
+        'lengthSeconds': 200,
+        'videoThumbnails': [
+          {'url': '//i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'},
+        ],
+      });
+      expect(track!.source, Source.youtube);
+      expect(track.isExternal, isTrue);
+      expect(track.isFullLength, isFalse);
+      expect(track.art, startsWith('https://'));
+      expect(track.uri.host, 'music.youtube.com');
+      expect(Track.youtube({'videoId': 'bad id!'}), isNull);
+    });
+
     test('clock formats mm:ss and h:mm:ss', () {
       expect(clock(Duration.zero), '00:00');
       expect(clock(const Duration(seconds: 65)), '01:05');
@@ -341,7 +359,14 @@ void main() {
       final original = device('m1', 10);
       await library.index([original]);
       await library.updateMetadata(
-        Track(original.id, 'Renamed', 'New Artist', album: 'New Album', ms: original.ms, modified: original.modified),
+        Track(
+          original.id,
+          'Renamed',
+          'New Artist',
+          album: 'New Album',
+          ms: original.ms,
+          modified: original.modified,
+        ),
       );
       final songs = await library.device();
       final renamed = songs.singleWhere((t) => t.id == original.id);
@@ -391,7 +416,9 @@ void main() {
 
     test('local planner extracts terms, minutes and year cutoff', () {
       final arranger = Arranger(Dio());
-      final plan = arranger.localPlan('quiet piano music before 1950 for 45 minutes');
+      final plan = arranger.localPlan(
+        'quiet piano music before 1950 for 45 minutes',
+      );
       expect(plan.ai, isFalse);
       expect(plan.terms, containsAll(<String>['quiet', 'piano']));
       expect(plan.minutes, 45);

@@ -47,6 +47,14 @@ class _WelcomeState extends ConsumerState<Welcome> {
                     ],
                   ),
                   const Divider(),
+                  Center(
+                    child: Image.asset(
+                      'assets/plates/lyre-3d.png',
+                      height: 68,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
                   Text(
                     'Sonata',
                     textAlign: TextAlign.center,
@@ -60,9 +68,9 @@ class _WelcomeState extends ConsumerState<Welcome> {
                     child: Image.asset(
                       nocturne,
                       fit: BoxFit.cover,
-                      height: (MediaQuery.sizeOf(c).height * .33).clamp(
-                        170,
-                        320,
+                      height: (MediaQuery.sizeOf(c).height * .25).clamp(
+                        150,
+                        260,
                       ),
                     ),
                   ),

@@ -18,12 +18,12 @@ All artwork in this repository is original: the engraved landscape plates and th
 
 ## Why Sonata
 
-- **Your files, played properly.** Android MediaStore indexing with incremental updates, embedded cover art, album/artist/folder/year browsing, and full offline playback through a persistent background media session (notification + lock-screen controls verified with `dumpsys media_session`).
+- **Your files, played properly.** Android MediaStore indexing with incremental updates, embedded cover art, album/artist/folder/year browsing, in-app metadata editing that can write real ID3 tags back into MP3 files (with all-files access), and full offline playback through a persistent background media session (notification + lock-screen controls verified with `dumpsys media_session`).
 - **A queue you control.** Drag to reorder, play next, insert into the queue, remove, undo-free live editing without restarting the current song — and the queue, track and position are restored after a force-stop.
-- **Sound tools.** Android equalizer with per-band gains, speed and pitch control, skip-silence, shuffle, repeat-one/all, A–B loop points, and a sleep timer.
+- **Sound tools.** Android equalizer with per-band gains, loudness enhancer, speed and pitch control, skip-silence, shuffle, repeat-one/all, A–B loop points, fade on pause/resume, configurable crossfade on manual skips, and a sleep timer.
 - **Lyrics that keep time.** Synced/word-timed/plain lyrics from LRCLIB, cached on-device, tap any line to seek.
 - **A listening journal.** Listening time, play counts and most-played charts (7d / 30d / year / all time), recorded only after a real three-second session.
-- **Discovery beyond your folder.** Four providers behind one paginated interface: Deezer charts/search, iTunes Search, the Internet Archive's public-domain recordings (full-length, e.g. MusOpen classical), and live radio from Radio Browser. Previews are labelled as previews in the player.
+- **Discovery beyond your folder.** Five sources behind one paginated interface: Deezer charts/search, iTunes Search, the Internet Archive's public-domain recordings (full-length, e.g. MusOpen classical), YouTube Music search (results open in YouTube Music — Sonata never extracts streams), and live radio from Radio Browser. Previews are labelled as previews in the player.
 - **Studio (AI).** Describe a mood or duration ("45 minutes of quiet piano before 1950"). A layered planner turns it into search terms + constraints: your own OpenAI-compatible endpoint (Settings) → a developer key baked in at build time (NVIDIA NIM or Gemini) → an anonymous endpoint that needs no key → an on-device keyword planner. Matching and ordering always happen locally, so results are real playable tracks and only your prompt text ever leaves the phone.
 - **Bilingual by design.** Complete English/Arabic interface with RTL layouts and Arabic type (Naskh) bundled alongside the Latin text face.
 
@@ -98,7 +98,8 @@ flutter run --dart-define=NIM_API_KEY=...   # or --dart-define=GEMINI_API_KEY=..
 - Deezer/iTunes streams are 30-second previews (labelled in the player); full-length streaming comes from your files and public-domain Archive recordings.
 - Legacy Audius tracks already in saved queues still play, but Audius is no longer a browse provider.
 - Radio streams depend on third-party station uptime; HTTP-only stations are excluded for Android cleartext policy.
-- YouTube, video playback, desktop builds and Android Auto are roadmap items, not current features.
+- YouTube Music is a search-and-handoff source (no stream extraction); in-app video playback, desktop builds and Android Auto are roadmap items, not current features.
+- Native tag writing covers MP3 (ID3v2.3) and needs all-files access; other formats keep library-index edits.
 - The release APK is signed with the debug key for coursework distribution; a proper upload keystore is required for Play Store publication.
 
 ## License

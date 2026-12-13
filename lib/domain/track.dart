@@ -1,4 +1,4 @@
-enum Source { device, audius, radio, deezer, itunes, archive }
+enum Source { device, audius, radio, deezer, itunes, archive, youtube }
 
 class Track {
   const Track(
@@ -29,18 +29,24 @@ class Track {
       ? Source.itunes
       : id.startsWith('archive:')
       ? Source.archive
+      : id.startsWith('youtube:')
+      ? Source.youtube
       : Source.audius;
   bool get live => source == Source.radio;
 
   /// Deezer and iTunes expose 30-second previews, not full recordings.
   bool get isPreview => source == Source.deezer || source == Source.itunes;
-  bool get isFullLength => !live && !isPreview;
+
+  /// YouTube results open in YouTube Music; Sonata never extracts streams.
+  bool get isExternal => source == Source.youtube;
+  bool get isFullLength => !live && !isPreview && !isExternal;
   Uri get uri => switch (source) {
     Source.device => Uri.parse(id),
     Source.radio ||
     Source.deezer ||
     Source.itunes ||
-    Source.archive => Uri.parse(url),
+    Source.archive ||
+    Source.youtube => Uri.parse(url),
     Source.audius => Uri.https(
       'api.audius.co',
       '/v1/tracks/${id.substring(6)}/stream',
@@ -175,6 +181,25 @@ class Track {
       url: url,
       year: year,
       format: file.split('.').last.toUpperCase(),
+    );
+  }
+
+  static Track? youtube(Map<String, dynamic> j) {
+    final videoId = j['videoId'] as String? ?? '';
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return null;
+    final thumbnails = j['videoThumbnails'] as List? ?? const [];
+    final rawArt = thumbnails.isEmpty
+        ? ''
+        : ((thumbnails.last as Map?)?['url'] as String? ?? '');
+    final art = rawArt.startsWith('//') ? 'https:$rawArt' : rawArt;
+    return Track(
+      'youtube:$videoId',
+      j['title'] as String? ?? 'Unknown title',
+      j['author'] as String? ?? 'Unknown artist',
+      ms: ((j['lengthSeconds'] as num?)?.toInt() ?? 0) * 1000,
+      art: art,
+      url: 'https://music.youtube.com/watch?v=$videoId',
+      format: 'YouTube Music',
     );
   }
 

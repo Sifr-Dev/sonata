@@ -11,7 +11,7 @@ import '../domain/track.dart';
 class Conductor extends BaseAudioHandler with QueueHandler {
   Conductor(this.library, this.prefs) {
     engine = AudioPlayer(
-      audioPipeline: AudioPipeline(androidAudioEffects: [equalizer]),
+      audioPipeline: AudioPipeline(androidAudioEffects: [equalizer, loudness]),
     );
     _subscriptions.addAll([
       engine.playbackEventStream.listen((_) => _publish()),
@@ -25,6 +25,15 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   final Library library;
   final SharedPreferences prefs;
   final equalizer = AndroidEqualizer();
+  final loudness = AndroidLoudnessEnhancer();
+
+  /// Manual-skip crossfade length in seconds (0 = instant gapless skip).
+  int get crossfadeSeconds => prefs.getInt('crossfade') ?? 0;
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    await prefs.setInt('crossfade', seconds.clamp(0, 12));
+    _notify();
+  }
+
   late final AudioPlayer engine;
   final _subscriptions = <StreamSubscription>[];
   List<Track> tracks = const [];
@@ -163,8 +172,13 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     int resumeMs = 0,
     bool paused = false,
   }) async {
-    if (_changing || items.isEmpty) return;
-    final selected = items[initial];
+    final playable = items.where((t) => !t.isExternal).toList();
+    if (_changing || playable.isEmpty) return;
+    final tapped = items[initial.clamp(0, items.length - 1).toInt()];
+    final selected = playable.any((t) => t.id == tapped.id)
+        ? tapped
+        : playable.first;
+    items = playable;
     _changing = true;
     failed = false;
     try {
@@ -191,6 +205,15 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
   }
 
+  Future<void> _ramp(double target, Duration span) async {
+    final from = engine.volume;
+    const steps = 10;
+    for (var i = 1; i <= steps; i++) {
+      await engine.setVolume(from + (target - from) * i / steps);
+      await Future<void>.delayed(span ~/ steps);
+    }
+  }
+
   @override
   Future<void> play() async {
     if (current == null) return;
@@ -203,13 +226,44 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
     // just_audio's play future completes on pause/finish, not on start.
     unawaited(engine.play().catchError((Object e) => _failed()));
+    await engine.setVolume(0);
+    unawaited(_ramp(1, const Duration(milliseconds: 350)));
   }
 
   @override
   Future<void> pause() async {
+    if (engine.playing) {
+      await _ramp(0, const Duration(milliseconds: 250));
+    }
     await engine.pause();
+    await engine.setVolume(1);
     _savePosition();
     _flush();
+  }
+
+  /// Manual skip honoring the crossfade preference: fade the current
+  /// track down, change track, fade back in. Automatic advance stays
+  /// gapless (the engine concatenates sources).
+  Future<void> fadeNext() => _fadeSkip(true);
+  Future<void> fadePrevious() => _fadeSkip(false);
+
+  Future<void> _fadeSkip(bool next) async {
+    final seconds = crossfadeSeconds;
+    if (seconds <= 0) {
+      if (next) {
+        await skipToNext();
+      } else {
+        await skipToPrevious();
+      }
+      return;
+    }
+    await _ramp(0, Duration(seconds: seconds));
+    if (next) {
+      await skipToNext();
+    } else {
+      await skipToPrevious();
+    }
+    unawaited(_ramp(1, Duration(seconds: seconds > 3 ? 3 : seconds)));
   }
 
   @override
@@ -243,6 +297,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   }
 
   Future<void> enqueue(Track t, {bool next = false}) async {
+    if (t.isExternal) return;
     if (tracks.isEmpty) return start([t], 0, paused: true);
     final existing = tracks.indexWhere((item) => item.id == t.id);
     if (existing == index) return;

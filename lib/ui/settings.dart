@@ -58,6 +58,34 @@ class PreferencesView extends ConsumerWidget {
                 ),
             ],
           ),
+          const SizedBox(height: 18),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_open_outlined),
+            title: Text(c.tr('All-files access', 'وصول كامل للملفات')),
+            subtitle: Text(
+              c.tr(
+                'Lets Sonata write edited tags into MP3 files themselves.',
+                'يتيح لسونارا كتابة العلامات المعدلة داخل ملفات MP3 نفسها.',
+              ),
+            ),
+            trailing: TextButton(
+              onPressed: () async {
+                final held = await ref.read(device).requestAllFiles();
+                if (c.mounted) {
+                  c.notice(
+                    held
+                        ? c.tr('Access granted', 'تم منح الوصول')
+                        : c.tr(
+                            'Grant access, then return',
+                            'امنح الوصول ثم عد',
+                          ),
+                  );
+                }
+              },
+              child: Text(c.tr('Allow', 'السماح')),
+            ),
+          ),
           const Divider(height: 38),
           const _AiProvider(),
           if (Cloud.enabled) const _Backup(),

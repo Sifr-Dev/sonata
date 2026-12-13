@@ -8,6 +8,12 @@ import '../domain/track.dart';
 
 class DeviceMusic {
   static const channel = MethodChannel('sonata/library');
+
+  /// Opens the system all-files-access screen so MP3 tags can be written
+  /// into the files themselves. Returns whether access is already held.
+  Future<bool> requestAllFiles() async =>
+      await channel.invokeMethod<bool>('allFiles') ?? false;
+
   Future<List<Track>?> scan({required bool prompt}) async {
     if (await channel.invokeMethod<bool>('access', prompt) != true) return null;
     final rows = await channel.invokeListMethod<Map>('scan');
@@ -18,6 +24,26 @@ class DeviceMusic {
 
   Future<Uint8List?> artwork(String id) =>
       channel.invokeMethod<Uint8List>('cover', id);
+
+  static const _tagChannel = MethodChannel('sonata/tags');
+
+  /// Rewrites the file's own ID3 tags (MP3). Returns false when the file
+  /// is read-only for the app; the library-index edit still applies.
+  Future<bool> writeTags(Track track) async {
+    try {
+      return await _tagChannel.invokeMethod<bool>('writeMp3', {
+            'uri': track.id,
+            'title': track.title,
+            'artist': track.artist,
+            'album': track.album,
+            'genre': track.genre,
+            'year': track.year,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    }
+  }
 }
 
 typedef Playlists = Map<String, List<Track>>;

@@ -171,6 +171,7 @@ class _Controls extends StatelessWidget {
       Source.deezer => c.tr('DEEZER PREVIEW', 'معاينة ديزر'),
       Source.itunes => c.tr('ITUNES PREVIEW', 'معاينة آيتيونز'),
       Source.archive => c.tr('INTERNET ARCHIVE', 'الأرشيف الإنترنت'),
+      Source.youtube => 'YOUTUBE MUSIC',
       Source.audius => 'AUDIUS',
     };
     return Column(
@@ -217,12 +218,12 @@ class _Controls extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  onPressed: p.skipToPrevious,
+                  onPressed: p.fadePrevious,
                   icon: const Icon(Icons.skip_previous_rounded, size: 36),
                 ),
                 Transport(p),
                 IconButton(
-                  onPressed: p.skipToNext,
+                  onPressed: p.fadeNext,
                   icon: const Icon(Icons.skip_next_rounded, size: 36),
                 ),
                 IconButton(
@@ -453,6 +454,39 @@ class _SoundState extends ConsumerState<Sound> {
               setState(() {});
             },
           ),
+          Text(
+            c.tr('Crossfade on skip', 'تلاشي عند التخطي'),
+            style: c.type.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final s in [0, 3, 6, 12])
+                ChoiceChip(
+                  label: Text(s == 0 ? c.tr('Off', 'إيقاف') : '${s}s'),
+                  selected: p.crossfadeSeconds == s,
+                  onSelected: (_) => p.setCrossfadeSeconds(s),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            title: Text(c.tr('Loudness enhancer', 'معزز الجهارة')),
+            value: p.loudness.enabled,
+            onChanged: (v) {
+              p.loudness.setEnabled(v);
+              setState(() {});
+            },
+          ),
+          if (p.loudness.enabled)
+            slider(
+              '${c.tr('Gain', 'الكسب')} ${p.loudness.targetGain.toStringAsFixed(1)} dB',
+              p.loudness.targetGain,
+              p.loudness.setTargetGain,
+              min: -6,
+              max: 12,
+            ),
           FutureBuilder(
             future: bands,
             builder: (c, s) {
@@ -495,6 +529,9 @@ class _SoundState extends ConsumerState<Sound> {
               e.setSpeed(1);
               e.setSkipSilenceEnabled(false);
               p.equalizer.setEnabled(false);
+              p.loudness.setEnabled(false);
+              p.loudness.setTargetGain(0);
+              p.setCrossfadeSeconds(0);
               setState(() {});
             },
             child: Text(c.tr('Reset sound', 'إعادة ضبط الصوت')),

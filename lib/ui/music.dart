@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../state.dart';
 import '../domain/track.dart';
+import '../data/catalog.dart' show Failure;
 import '../data/library.dart';
 import 'style.dart';
 
@@ -119,7 +123,19 @@ class Song extends ConsumerWidget {
             onPressed: () => options(c, ref, t),
           ),
       onLongPress: () => options(c, ref, t),
-      onTap: onTap ?? () => ref.read(conductor).start(items, index),
+      onTap:
+          onTap ??
+          () async {
+            if (t.isExternal) {
+              final ok = await launchUrl(
+                t.uri,
+                mode: LaunchMode.externalApplication,
+              );
+              if (!ok && c.mounted) c.notice(c.error(Failure.missing));
+              return;
+            }
+            ref.read(conductor).start(items, index);
+          },
     );
   }
 }
@@ -280,13 +296,27 @@ class _RecordingState extends ConsumerState<Recording> {
       builder: (_) => _MetadataForm(_track),
     );
     if (updated == null || !mounted) return;
+    var writtenToFile = false;
+    if (updated.format.toLowerCase().contains('mpeg')) {
+      writtenToFile = await ref.read(device).writeTags(updated);
+    }
     await ref.read(library).updateMetadata(updated);
     ref.invalidate(collection);
     ref.invalidate(shelves);
     ref.invalidate(history(0));
+    if (writtenToFile) {
+      unawaited(ref.read(collection.notifier).scan(prompt: false));
+    }
     if (mounted) {
       setState(() => _track = updated);
-      context.notice(context.tr('Recording updated', 'تم تحديث التسجيل'));
+      context.notice(
+        writtenToFile
+            ? context.tr('Recording updated', 'تم تحديث التسجيل')
+            : context.tr(
+                'Saved in Sonata library (file is read-only)',
+                'حُفظ في مكتبة سونارا (الملف للقراءة فقط)',
+              ),
+      );
     }
   }
 

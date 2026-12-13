@@ -54,6 +54,7 @@ class Catalog {
         'itunes' => _itunes(feed.query, offset),
         'archive' => _archive(feed.query, offset),
         'radio' => _radio(feed.query, offset),
+        'youtube' => _youtube(feed.query, offset),
         _ => _deezer(feed.query, offset),
       };
     } on DioException catch (e) {
@@ -237,6 +238,49 @@ class Catalog {
     } on DioException {
       return const [];
     }
+  }
+
+  /// YouTube Music search via public Invidious instances (failover list).
+  /// Results open in YouTube Music — Sonata does not extract audio streams.
+  static const _invidiousBases = [
+    'https://inv.nadeko.net',
+    'https://yewtu.be',
+    'https://inv.tux.pizza',
+    'https://vid.puffyan.us',
+  ];
+
+  Future<Page> _youtube(String query, int offset) async {
+    final q = query.trim();
+    Object? lastError;
+    for (final base in _invidiousBases) {
+      try {
+        final response = await http.get(
+          '$base/api/v1/search',
+          queryParameters: {
+            'q': q.isEmpty ? 'classical music' : q,
+            'type': 'video',
+            'page': offset ~/ size + 1,
+            'fields': 'title,videoId,author,lengthSeconds,videoThumbnails',
+          },
+        );
+        final raw = response.data;
+        if (raw is! List) throw Failure.format;
+        final tracks = raw
+            .whereType<Map<String, dynamic>>()
+            .map(Track.youtube)
+            .whereType<Track>()
+            .toList();
+        return (
+          tracks: unique(tracks),
+          next: offset + raw.length,
+          more: raw.length == size,
+        );
+      } on DioException catch (e) {
+        lastError = e;
+        continue;
+      }
+    }
+    throw lastError is DioException ? problem(lastError) : Failure.server;
   }
 
   Future<Page> _radio(String query, int offset) async {
