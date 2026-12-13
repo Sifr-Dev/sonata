@@ -1,5 +1,29 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+
+typedef Segment = ({int start, int end, String uuid});
+
+/// Parses a SponsorBlock skipSegments response.
+List<Segment> parseSegments(dynamic json) {
+  if (json is! List) return const [];
+  final out = <Segment>[];
+  for (final row in json.whereType<Map<String, dynamic>>()) {
+    final seg = row['segment'];
+    final uuid = row['UUID']?.toString() ?? '';
+    if (seg is List && seg.length == 2 && uuid.isNotEmpty) {
+      out.add((
+        start: (((seg[0] as num?)?.toDouble() ?? 0) * 1000).round(),
+        end: (((seg[1] as num?)?.toDouble() ?? 0) * 1000).round(),
+        uuid: uuid,
+      ));
+    }
+  }
+  out.sort((a, b) => a.start.compareTo(b.start));
+  return out;
+}
 
 /// Resolves a YouTube videoId to a direct audio stream URL.
 ///
@@ -239,6 +263,45 @@ class YoutubeStreams {
         if (kDebugMode) debugPrint('YT piped $base failed: $e');
         continue;
       }
+    }
+    return null;
+  }
+
+  Future<List<Segment>> fetchSegments(String videoId) async {
+    final response = await http.get(
+      'https://sponsor.ajay.app/api/skipSegments',
+      queryParameters: {
+        'videoId': videoId,
+        'categories': jsonEncode([
+          'sponsor',
+          'selfpromo',
+          'interaction',
+          'intro',
+          'outro',
+          'preview',
+          'hook',
+          'filler',
+          'music_offtopic',
+        ]),
+      },
+      options: Options(receiveTimeout: const Duration(seconds: 8)),
+    );
+    return parseSegments(response.data);
+  }
+
+  Future<int?> fetchDislikes(String videoId) async {
+    try {
+      final response = await http.get(
+        'https://returnyoutubedislikeapi.com/votes',
+        queryParameters: {'videoId': videoId},
+        options: Options(receiveTimeout: const Duration(seconds: 8)),
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        return (data['dislikes'] as num?)?.toInt();
+      }
+    } catch (_) {
+      return null;
     }
     return null;
   }

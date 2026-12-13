@@ -48,9 +48,9 @@ class MainActivity : AudioServiceActivity() {
                         result.success(false)
                     } else result.success(true)
                 }
-                "scan", "scanVideos", "cover" -> worker.execute {
+                "scan", "scanVideos", "cover", "waveform" -> worker.execute {
                     try {
-                        val data: Any? = when (call.method) { "scan" -> scan(); "scanVideos" -> scanVideos(); else -> cover(call.arguments as String) }
+                        val data: Any? = when (call.method) { "scan" -> scan(); "scanVideos" -> scanVideos(); "waveform" -> waveform(call.arguments as String); else -> cover(call.arguments as String) }
                         runOnUiThread { result.success(data) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("media", e.javaClass.simpleName, null) }
@@ -86,7 +86,7 @@ class MainActivity : AudioServiceActivity() {
 
     private fun scan(): List<Map<String,Any>> {
         val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION,
-            Media.RELATIVE_PATH, Media.MIME_TYPE, Media.DATE_MODIFIED, Media.SIZE, Media.TRACK, Media.YEAR)
+            Media.RELATIVE_PATH, Media.MIME_TYPE, Media.DATE_MODIFIED, Media.SIZE, Media.TRACK, Media.YEAR, Media.GENRE, Media.DISPLAY_NAME)
         val rows = mutableListOf<Map<String,Any>>()
         val root = Media.EXTERNAL_CONTENT_URI
         val query = contentResolver.query(root, columns, "${Media.IS_MUSIC} != 0 AND ${Media.DURATION} > 0", null, "${Media.DATE_ADDED} DESC, ${Media._ID} DESC") ?: error("No cursor")
@@ -97,7 +97,7 @@ class MainActivity : AudioServiceActivity() {
                     "artist" to (c.getString(2) ?: "—"), "album" to (c.getString(3) ?: "—"),
                     "ms" to c.getLong(4), "folder" to (c.getString(5) ?: ""),
                     "format" to (c.getString(6) ?: ""), "modified" to c.getLong(7),
-                    "size" to c.getLong(8), "number" to c.getInt(9), "year" to c.getInt(10)))
+                    "size" to c.getLong(8), "number" to c.getInt(9), "year" to c.getInt(10), "genre" to (c.getString(11) ?: ""), "file" to (c.getString(12) ?: "")))
             }
         }
         return rows
@@ -111,6 +111,93 @@ class MainActivity : AudioServiceActivity() {
             bmp.compress(Bitmap.CompressFormat.JPEG, 90, it)
             bmp.recycle()
             it.toByteArray()
+        }
+    }
+
+
+    private fun waveform(id: String): List<Double> {
+        val buckets = 80
+        val sums = DoubleArray(buckets)
+        val counts = IntArray(buckets)
+        var extractor: android.media.MediaExtractor? = null
+        var codec: android.media.MediaCodec? = null
+        try {
+            val uri = Uri.parse(id)
+            extractor = android.media.MediaExtractor()
+            extractor.setDataSource(this, uri, null)
+            var trackIndex = -1
+            var format: android.media.MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (f.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    trackIndex = i; format = f; break
+                }
+            }
+            if (trackIndex < 0 || format == null) return emptyList()
+            val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: return emptyList()
+            val durationUs = try { format.getLong(android.media.MediaFormat.KEY_DURATION) } catch (_: Exception) { -1L }
+            val channels = try { format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) } catch (_: Exception) { 2 }
+            extractor.selectTrack(trackIndex)
+            codec = android.media.MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+            val info = android.media.MediaCodec.BufferInfo()
+            var sawInputEnd = false
+            var sawOutputEnd = false
+            val deadline = System.currentTimeMillis() + 60_000
+            while (!sawOutputEnd && System.currentTimeMillis() < deadline) {
+                if (!sawInputEnd) {
+                    val inIndex = codec.dequeueInputBuffer(10000)
+                    if (inIndex >= 0) {
+                        val inBuf = codec.getInputBuffer(inIndex)!!
+                        val size = extractor.readSampleData(inBuf, 0)
+                        if (size < 0) {
+                            codec.queueInputBuffer(inIndex, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            sawInputEnd = true
+                        } else {
+                            codec.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val outIndex = codec.dequeueOutputBuffer(info, 10000)
+                if (outIndex >= 0) {
+                    val outBuf = codec.getOutputBuffer(outIndex)!!
+                    val bytes = ByteArray(info.size)
+                    outBuf.position(info.offset); outBuf.limit(info.offset + info.size)
+                    outBuf.get(bytes)
+                    val frameBytes = 2 * channels.coerceIn(1, 8)
+                    val bucket = if (durationUs > 0) {
+                        ((info.presentationTimeUs.toDouble() / durationUs) * buckets).toInt().coerceIn(0, buckets - 1)
+                    } else 0
+                    var sumSq = 0.0; var frames = 0
+                    var i = 0
+                    while (i + frameBytes <= bytes.size) {
+                        var avg = 0.0
+                        for (ch in 0 until channels.coerceIn(1, 8)) {
+                            val o = i + ch * 2
+                            val sample = (bytes[o].toInt() and 0xFF) or (bytes[o + 1].toInt() shl 8)
+                            val signed = if (sample >= 32768) sample - 65536 else sample
+                            avg += signed / 32768.0
+                        }
+                        avg /= channels.coerceIn(1, 8)
+                        sumSq += avg * avg; frames++; i += frameBytes
+                    }
+                    if (frames > 0) {
+                        sums[bucket] += sumSq; counts[bucket] += frames
+                    }
+                    codec.releaseOutputBuffer(outIndex, false)
+                    if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawOutputEnd = true
+                }
+            }
+            return List(buckets) { b ->
+                if (counts[b] == 0) 0.0 else (kotlin.math.sqrt(sums[b] / counts[b]) * 2.6).coerceIn(0.0, 1.0)
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        } finally {
+            try { codec?.stop() } catch (_: Exception) {}
+            codec?.release(); extractor?.release()
         }
     }
 

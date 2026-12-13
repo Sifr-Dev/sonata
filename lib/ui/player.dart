@@ -307,47 +307,100 @@ class _Controls extends StatelessWidget {
   }
 }
 
-class _Seek extends StatefulWidget {
+class _Seek extends ConsumerStatefulWidget {
   const _Seek(this.p, {super.key});
   final Conductor p;
   @override
-  State<_Seek> createState() => _SeekState();
+  ConsumerState<_Seek> createState() => _SeekState();
 }
 
-class _SeekState extends State<_Seek> {
-  double? drag;
+class _SeekState extends ConsumerState<_Seek> {
+  double? _dragFrac;
+  late final List<double> _seeded = _seedBars(widget.p.current?.id ?? 'x');
+
+  static List<double> _seedBars(String seed) {
+    var state = seed.hashCode & 0x7fffffff;
+    int next() {
+      state = (state * 1103515245 + 12345) & 0x7fffffff;
+      return state;
+    }
+
+    return List<double>.generate(
+      56,
+      (_) => 0.25 + (next() % 1000) / 1000 * 0.75,
+    );
+  }
+
   @override
   Widget build(BuildContext c) {
     final engine = widget.p.engine;
+    final track = widget.p.current;
+    final real = track != null && track.source == Source.device
+        ? ref.watch(waveform(track.id)).value
+        : null;
+    final bars = (real != null && real.length >= 8) ? real : _seeded;
     return StreamBuilder(
       stream: engine.positionStream,
       initialData: engine.position,
       builder: (c, s) {
-        final ms = engine.duration?.inMilliseconds ?? widget.p.current?.ms ?? 0;
-        final v = (drag ?? s.data!.inMilliseconds.toDouble()).clamp(
-          0.0,
-          ms.toDouble(),
-        );
+        final ms = engine.duration?.inMilliseconds ?? track?.ms ?? 0;
+        final posMs = s.data?.inMilliseconds ?? 0;
+        final frac = (_dragFrac ?? (ms > 0 ? posMs / ms : 0.0))
+            .clamp(0.0, 1.0)
+            .toDouble();
+        final pos = Duration(milliseconds: (frac * ms).round());
         return Directionality(
           textDirection: TextDirection.ltr,
           child: Column(
             children: [
-              Slider(
-                value: v,
-                max: ms > 0 ? ms.toDouble() : 1,
-                secondaryTrackValue: engine.bufferedPosition.inMilliseconds
-                    .clamp(0, ms)
-                    .toDouble(),
-                onChanged: ms == 0 ? null : (d) => setState(() => drag = d),
-                onChangeEnd: (d) {
-                  widget.p.seek(Duration(milliseconds: d.round()));
-                  setState(() => drag = null);
+              LayoutBuilder(
+                builder: (c, box) {
+                  final width = box.maxWidth;
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: ms == 0
+                        ? null
+                        : (d) => setState(
+                            () => _dragFrac = (d.localPosition.dx / width)
+                                .clamp(0.0, 1.0),
+                          ),
+                    onHorizontalDragUpdate: ms == 0
+                        ? null
+                        : (d) => setState(
+                            () => _dragFrac = (d.localPosition.dx / width)
+                                .clamp(0.0, 1.0),
+                          ),
+                    onHorizontalDragEnd: ms == 0
+                        ? null
+                        : (_) {
+                            if (_dragFrac != null) {
+                              widget.p.seek(
+                                Duration(
+                                  milliseconds: (_dragFrac! * ms).round(),
+                                ),
+                              );
+                            }
+                            setState(() => _dragFrac = null);
+                          },
+                    child: SizedBox(
+                      height: 40,
+                      width: width,
+                      child: CustomPaint(
+                        painter: _BarsPainter(
+                          bars,
+                          frac,
+                          c.colors.primary,
+                          c.colors.onSurfaceVariant.withValues(alpha: 0.35),
+                        ),
+                      ),
+                    ),
+                  );
                 },
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(clock(Duration(milliseconds: v.round()))),
+                  Text(clock(pos)),
                   Text(clock(Duration(milliseconds: ms))),
                 ],
               ),
@@ -359,12 +412,48 @@ class _SeekState extends State<_Seek> {
   }
 }
 
+class _BarsPainter extends CustomPainter {
+  _BarsPainter(this.bars, this.progress, this.played, this.rest);
+  final List<double> bars;
+  final double progress;
+  final Color played, rest;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (bars.isEmpty) return;
+    final slot = size.width / bars.length;
+    final playedX = size.width * progress;
+    final paint = Paint();
+    for (var i = 0; i < bars.length; i++) {
+      final h = 4 + bars[i].clamp(0.0, 1.0) * (size.height - 8);
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          i * slot + 1,
+          (size.height - h) / 2,
+          (slot - 2).clamp(1.0, slot),
+          h,
+        ),
+        const Radius.circular(2),
+      );
+      paint.color = (i + 1) * slot <= playedX ? played : rest;
+      canvas.drawRRect(rect, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BarsPainter old) =>
+      old.progress != progress || !identical(old.bars, bars);
+}
+
 class QueueView extends ConsumerWidget {
   const QueueView({super.key});
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     ref.watch(playback);
     final p = ref.watch(conductor);
+    final remaining = p.tracks
+        .skip(p.index + 1)
+        .fold<int>(0, (sum, t) => sum + t.ms);
     return Scaffold(
       appBar: AppBar(
         title: Text(c.tr('Play queue', 'طابور التشغيل')),
@@ -378,33 +467,72 @@ class QueueView extends ConsumerWidget {
       ),
       body: p.tracks.isEmpty
           ? Message(c.tr('Your queue is empty', 'الطابور فارغ'))
-          : ReorderableListView.builder(
-              buildDefaultDragHandles: false,
-              itemCount: p.tracks.length,
-              onReorderItem: (from, to) =>
-                  p.move(from, to > from ? to + 1 : to),
-              itemBuilder: (c, i) => Song(
-                p.tracks,
-                i,
-                key: ValueKey(p.tracks[i].id),
-                onTap: () => p.skipToQueueItem(i),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      onPressed: () => p.remove(i),
-                      icon: const Icon(Icons.close),
-                    ),
-                    ReorderableDragStartListener(
-                      index: i,
-                      child: const Padding(
-                        padding: EdgeInsets.all(6),
-                        child: Icon(Icons.drag_handle),
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${p.index + 1} / ${p.tracks.length}  ·  ${clock(Duration(milliseconds: remaining))}',
+                          style: c.type.bodySmall,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: c.tr('Remove played', 'إزالة ما سُمع'),
+                        onPressed: p.index > 0 ? p.removePlayed : null,
+                        icon: const Icon(Icons.done_all),
+                      ),
+                      IconButton(
+                        tooltip: c.tr('Remove upcoming', 'إزالة القادم'),
+                        onPressed: p.index < p.tracks.length - 1
+                            ? p.removeUpcoming
+                            : null,
+                        icon: const Icon(Icons.playlist_remove),
+                      ),
+                      IconButton(
+                        tooltip: c.tr('Shuffle queue', 'خلط الطابور'),
+                        onPressed: p.tracks.length > 2 ? p.shuffleQueue : null,
+                        icon: const Icon(Icons.shuffle),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    itemCount: p.tracks.length,
+                    onReorderItem: (from, to) =>
+                        p.move(from, to > from ? to + 1 : to),
+                    itemBuilder: (c, i) => Opacity(
+                      opacity: i < p.index ? 0.35 : 1,
+                      child: Song(
+                        p.tracks,
+                        i,
+                        key: ValueKey(p.tracks[i].id),
+                        onTap: () => p.skipToQueueItem(i),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              onPressed: () => p.remove(i),
+                              icon: const Icon(Icons.close),
+                            ),
+                            ReorderableDragStartListener(
+                              index: i,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.drag_handle),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
     );
   }
@@ -495,6 +623,22 @@ class _SoundState extends ConsumerState<Sound> {
               min: -6,
               max: 12,
             ),
+          SwitchListTile(
+            title: Text(
+              c.tr('Skip sponsor segments', 'تخطي المقاطع الترويجية'),
+            ),
+            subtitle: Text(
+              c.tr(
+                'YouTube only, via SponsorBlock',
+                'يوتيوب فقط، عبر SponsorBlock',
+              ),
+            ),
+            value: p.prefs.getBool('sponsorblock') ?? true,
+            onChanged: (v) {
+              p.prefs.setBool('sponsorblock', v);
+              setState(() {});
+            },
+          ),
           FutureBuilder(
             future: bands,
             builder: (c, s) {
@@ -550,12 +694,55 @@ class _SoundState extends ConsumerState<Sound> {
   }
 }
 
-class Lyrics extends ConsumerWidget {
+class Lyrics extends ConsumerStatefulWidget {
   const Lyrics(this.t, {super.key});
   final Track t;
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
+  ConsumerState<Lyrics> createState() => _LyricsState();
+}
+
+class _LyricsState extends ConsumerState<Lyrics> {
+  final _controller = ScrollController();
+  StreamSubscription<Duration>? _posSub;
+  List<Verse> _lines = const [];
+  int _lastActive = -1;
+  DateTime _pauseFollowUntil = DateTime(2000);
+
+  @override
+  void initState() {
+    super.initState();
+    _posSub = ref.read(conductor).engine.positionStream.listen((pos) {
+      if (_lines.isEmpty) return;
+      final active = _lines.lastIndexWhere((l) => l.ms <= pos.inMilliseconds);
+      if (active == _lastActive || active < 0) return;
+      _lastActive = active;
+      if (DateTime.now().isBefore(_pauseFollowUntil)) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.hasClients) return;
+        final target =
+            (active * 58 - _controller.position.viewportDimension * 0.4)
+                .clamp(0.0, _controller.position.maxScrollExtent)
+                .toDouble();
+        _controller.animateTo(
+          target,
+          duration: const Duration(milliseconds: 300),
+          curve: sifrEaseOut,
+        );
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) {
     final p = ref.watch(conductor);
+    final t = widget.t;
     return Scaffold(
       appBar: AppBar(title: Text(t.title)),
       body: ref
@@ -577,34 +764,54 @@ class Lyrics extends ConsumerWidget {
                 );
               }
               final lines = parseLyrics(text);
+              _lines = lines;
               return StreamBuilder(
                 stream: p.engine.positionStream,
                 builder: (c, s) {
                   final active = lines.lastIndexWhere(
                     (l) => l.ms <= (s.data?.inMilliseconds ?? 0),
                   );
-                  return ListView.builder(
-                    padding: const EdgeInsets.all(20),
-                    itemCount: lines.length,
-                    itemBuilder: (c, i) => InkWell(
-                      onTap: lines[i].ms < 0
-                          ? null
-                          : () {
-                              if (t.id == p.current?.id) {
-                                p.seek(Duration(milliseconds: lines[i].ms));
-                              }
-                            },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(
-                          lines[i].text,
-                          style: c.type.titleLarge?.copyWith(
-                            color: i == active
-                                ? c.colors.primary
-                                : c.colors.onSurfaceVariant,
+                  return NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n is UserScrollNotification) {
+                        _pauseFollowUntil = DateTime.now().add(
+                          const Duration(seconds: 3),
+                        );
+                      }
+                      return false;
+                    },
+                    child: ListView.builder(
+                      controller: _controller,
+                      padding: const EdgeInsets.all(20),
+                      itemCount: lines.length,
+                      itemBuilder: (c, i) {
+                        final dist = (i - active).abs();
+                        final Color color = i == active
+                            ? c.colors.primary
+                            : c.colors.onSurfaceVariant.withValues(
+                                alpha: dist <= 1
+                                    ? 0.75
+                                    : dist == 2
+                                    ? 0.55
+                                    : 0.38,
+                              );
+                        return InkWell(
+                          onTap: lines[i].ms < 0
+                              ? null
+                              : () {
+                                  if (t.id == p.current?.id) {
+                                    p.seek(Duration(milliseconds: lines[i].ms));
+                                  }
+                                },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Text(
+                              lines[i].text,
+                              style: c.type.titleLarge?.copyWith(color: color),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   );
                 },

@@ -7,6 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../state.dart';
 import '../domain/track.dart';
 import '../data/library.dart';
+
+import 'package:intl/intl.dart';
+
 import 'style.dart';
 
 class Cover extends ConsumerWidget {
@@ -282,10 +285,17 @@ class Recording extends ConsumerStatefulWidget {
 
 class _RecordingState extends ConsumerState<Recording> {
   late Track _track;
+  late final Future<int?> _dislikes;
   @override
   void initState() {
     super.initState();
     _track = widget.track;
+    _dislikes = _track.source == Source.youtube
+        ? ref
+              .read(conductor)
+              .streams
+              .fetchDislikes(_track.id.substring('youtube:'.length))
+        : Future<int?>.value(null);
   }
 
   Future<void> _edit() async {
@@ -365,6 +375,23 @@ class _RecordingState extends ConsumerState<Recording> {
               label: Text(c.tr('Watch video', 'مشاهدة الفيديو')),
             ),
           ],
+          if (t.source == Source.youtube)
+            FutureBuilder<int?>(
+              future: _dislikes,
+              builder: (c, snap) {
+                final count = snap.data;
+                if (count == null) return const SizedBox.shrink();
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(c.tr('Dislikes', 'الاستياء')),
+                  subtitle: Text(
+                    NumberFormat.decimalPattern(
+                      Localizations.localeOf(c).languageCode,
+                    ).format(count),
+                  ),
+                );
+              },
+            ),
           for (final entry in {
             c.tr('Album', 'الألبوم'): t.album,
             c.tr('Genre', 'النوع'): t.genre,

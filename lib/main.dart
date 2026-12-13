@@ -199,11 +199,12 @@ class Sonata extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final p = ref.watch(settings);
+    final seed = p.dynamicColor ? ref.watch(artworkAccent).value : null;
     return MaterialApp.router(
       title: 'Sonata',
       debugShowCheckedModeBanner: false,
-      theme: theme(false),
-      darkTheme: theme(true, black: p.black),
+      theme: theme(false, seed: seed),
+      darkTheme: theme(true, black: p.black, seed: seed),
       themeMode: p.theme,
       locale: p.locale,
       supportedLocales: const [Locale('en'), Locale('ar')],

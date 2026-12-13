@@ -60,6 +60,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   String? resolvingId;
   int _startSeq = 0;
   AudioPlayer? _xf;
+  List<Segment> _segments = const [];
+  final Set<String> _skippedSeg = {};
   bool _xfRunning = false;
   int _checkpoint = -1;
   bool failed = false;
@@ -83,6 +85,13 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (b != null && pos >= b) {
       seek(pointA!);
       return;
+    }
+    for (final seg in _segments) {
+      final posMs = pos.inMilliseconds;
+      if (posMs >= seg.start && posMs < seg.end && _skippedSeg.add(seg.uuid)) {
+        seek(Duration(milliseconds: seg.end));
+        break;
+      }
     }
     if (_checkpoint != pos.inSeconds ~/ 5) {
       _checkpoint = pos.inSeconds ~/ 5;
@@ -122,6 +131,22 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       if (next != null && next.source == Source.youtube) {
         unawaited(streams.resolve(next.id.substring('youtube:'.length)));
       }
+      _segments = const [];
+      _skippedSeg.clear();
+      if (t != null &&
+          t.source == Source.youtube &&
+          (prefs.getBool('sponsorblock') ?? true)) {
+        final videoId = t.id.substring('youtube:'.length);
+        final trackId = t.id;
+        unawaited(() async {
+          try {
+            final segs = await streams.fetchSegments(videoId);
+            if (current?.id == trackId) _segments = segs;
+          } catch (_) {
+            // SponsorBlock is best-effort; playback continues regardless.
+          }
+        }());
+      }
     }
     final processing = engine.processingState;
     final active = engine.playing && processing != ProcessingState.completed;
@@ -133,7 +158,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (processing == ProcessingState.completed) _flush();
     if (t != null) mediaItem.add(_media(t, engine.duration));
     playbackState.add(
-      playbackState.value.copyWith(
+      PlaybackState(
         controls: [
           MediaControl.skipToPrevious,
           active ? MediaControl.pause : MediaControl.play,
@@ -147,6 +172,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
         speed: engine.speed,
         bufferedPosition: engine.bufferedPosition,
         updatePosition: engine.position,
+        updateTime: DateTime.now(),
+        repeatMode: playbackState.value.repeatMode,
+        shuffleMode: playbackState.value.shuffleMode,
         processingState: switch (processing) {
           ProcessingState.idle => AudioProcessingState.idle,
           ProcessingState.ready => AudioProcessingState.ready,
@@ -499,6 +527,32 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       () => engine.removeAudioSourceAt(at),
     );
     if (tracks.isEmpty) mediaItem.add(null);
+  }
+
+  Future<void> shuffleQueue() async {
+    if (tracks.length < 3 || current == null) return;
+    final cur = current!;
+    final rest = tracks.where((t) => t.id != cur.id).toList()..shuffle();
+    final pos = engine.position;
+    final wasPlaying = engine.playing;
+    await start(
+      [cur, ...rest],
+      0,
+      resumeMs: pos.inMilliseconds,
+      paused: !wasPlaying,
+    );
+  }
+
+  Future<void> removePlayed() async {
+    for (var i = index - 1; i >= 0; i--) {
+      await remove(i);
+    }
+  }
+
+  Future<void> removeUpcoming() async {
+    for (var i = tracks.length - 1; i > index; i--) {
+      await remove(i);
+    }
   }
 
   Future<void> _edit(

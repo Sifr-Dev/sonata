@@ -26,6 +26,12 @@ class DeviceMusic {
   Future<Uint8List?> artwork(String id) =>
       channel.invokeMethod<Uint8List>('cover', id);
 
+  /// RMS peaks (80 buckets, 0..1) decoded natively; empty on failure.
+  Future<List<double>> waveform(String id) async {
+    final raw = await channel.invokeListMethod<num>('waveform', id);
+    return raw?.map((n) => n.toDouble()).toList() ?? const <double>[];
+  }
+
   Future<List<Track>> scanVideos() async {
     if (await channel.invokeMethod<bool>('access', false) != true) {
       throw Failure.access;

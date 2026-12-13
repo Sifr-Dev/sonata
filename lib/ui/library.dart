@@ -3,6 +3,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/library.dart';
+
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+
+import '../domain/m3u.dart';
 import '../domain/track.dart';
 import '../state.dart';
 import 'browse.dart';
@@ -22,6 +28,19 @@ class MyMusic extends ConsumerStatefulWidget {
 class _MyMusicState extends ConsumerState<MyMusic> {
   String query = '';
   int tab = 0;
+  String sortKey = 'title';
+
+  @override
+  void initState() {
+    super.initState();
+    sortKey = ref.read(preferences).getString('sortKey') ?? 'title';
+  }
+
+  Future<void> _setSort(String key) async {
+    setState(() => sortKey = key);
+    await ref.read(preferences).setString('sortKey', key);
+  }
+
   @override
   Widget build(BuildContext c) {
     final data = ref.watch(collection);
@@ -34,7 +53,10 @@ class _MyMusicState extends ConsumerState<MyMusic> {
       c.tr('Years', 'سنوات'),
       c.tr('Videos', 'فيديو'),
     ];
-    final tracks = (data.value ?? []).where((t) => t.matches(query)).toList();
+    final tracks = sortTracks(
+      (data.value ?? []).where((t) => t.matches(query)).toList(),
+      sortKey,
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(c.tr('Library', 'المكتبة')),
@@ -43,6 +65,32 @@ class _MyMusicState extends ConsumerState<MyMusic> {
             tooltip: c.tr('New playlist', 'قائمة جديدة'),
             onPressed: () => pickPlaylist(c, ref, [], create: true),
             icon: const Icon(Icons.playlist_add),
+          ),
+          PopupMenuButton<String>(
+            tooltip: c.tr('Sort', 'فرز'),
+            icon: const Icon(Icons.sort),
+            onSelected: _setSort,
+            itemBuilder: (c) => [
+              for (final key in sortKeys)
+                PopupMenuItem(
+                  value: key,
+                  child: Row(
+                    children: [
+                      if (key == sortKey) const Icon(Icons.check, size: 18),
+                      const SizedBox(width: 8),
+                      Text(switch (key) {
+                        'artist' => c.tr('Artist', 'الفنان'),
+                        'album' => c.tr('Album', 'الألبوم'),
+                        'year' => c.tr('Year', 'السنة'),
+                        'recent' => c.tr('Recently added', 'الأحدث إضافة'),
+                        'duration' => c.tr('Duration', 'المدة'),
+                        'size' => c.tr('Size', 'الحجم'),
+                        _ => c.tr('Title', 'العنوان'),
+                      }),
+                    ],
+                  ),
+                ),
+            ],
           ),
           IconButton(
             tooltip: c.tr('Scan', 'بحث'),
@@ -139,6 +187,26 @@ class _VideosView extends ConsumerWidget {
       );
 }
 
+Future<void> _importM3u(BuildContext c, WidgetRef ref) async {
+  final picked = await FilePicker.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: ['m3u', 'm3u8'],
+  );
+  if (picked.isEmpty || !c.mounted) return;
+  final bytes = await picked.first.readAsBytes();
+  if (!c.mounted) return;
+  final doc = parseM3u(
+    utf8.decode(bytes),
+    ref.read(collection).value ?? const <Track>[],
+  );
+  await ref.read(shelves.notifier).save(doc.name, doc.tracks);
+  if (c.mounted) {
+    c.notice(
+      '${doc.tracks.length} ${c.tr('tracks', 'مقطع')} · ${doc.unresolved} ${c.tr('unresolved', 'دون حل')}',
+    );
+  }
+}
+
 class _Playlists extends ConsumerWidget {
   const _Playlists(this.query);
   final String query;
@@ -151,6 +219,11 @@ class _Playlists extends ConsumerWidget {
             Message(c.error(e), retry: () => ref.invalidate(shelves)),
         data: (lists) => ListView(
           children: [
+            ListTile(
+              leading: const Icon(Icons.file_download_outlined),
+              title: Text(c.tr('Import M3U playlist', 'استيراد قائمة M3U')),
+              onTap: () => _importM3u(c, ref),
+            ),
             for (final MapEntry(key: n, value: tracks) in lists.entries)
               if (label(c, n).toLowerCase().contains(query.toLowerCase()))
                 ListTile(
@@ -253,6 +326,25 @@ class ShelfView extends ConsumerWidget {
               tooltip: c.tr('Play all', 'تشغيل الكل'),
               onPressed: () => ref.read(conductor).start(tracks, 0),
               icon: const Icon(Icons.play_arrow),
+            ),
+          if (shelf.editable)
+            IconButton(
+              tooltip: c.tr('Export M3U', 'تصدير M3U'),
+              icon: const Icon(Icons.file_upload_outlined),
+              onPressed: () async {
+                try {
+                  final saved = await FilePicker.saveFile(
+                    dialogTitle: c.tr('Export playlist', 'تصدير القائمة'),
+                    fileName: '$n.m3u',
+                    bytes: utf8.encode(exportM3u(n, tracks)),
+                  );
+                  if (c.mounted && saved != null) {
+                    c.notice(c.tr('Playlist exported', 'تم تصدير القائمة'));
+                  }
+                } catch (_) {
+                  if (c.mounted) c.notice(c.tr('Export failed', 'فشل التصدير'));
+                }
+              },
             ),
           if (shelf.editable && n != Library.likes)
             IconButton(

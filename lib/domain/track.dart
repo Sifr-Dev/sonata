@@ -16,8 +16,9 @@ class Track {
     this.size = 0,
     this.url = '',
     this.genre = '',
+    this.file = '',
   });
-  final String id, title, artist, album, art, folder, format, url, genre;
+  final String id, title, artist, album, art, folder, format, url, genre, file;
   final int ms, year, number, modified, size;
   Source get source => id.startsWith('content://')
       ? Source.device
@@ -57,6 +58,7 @@ class Track {
         size: size,
         url: url ?? this.url,
         genre: genre,
+        file: file,
       );
   Uri get uri => switch (source) {
     Source.device => Uri.parse(id),
@@ -95,6 +97,7 @@ class Track {
     size: j['size'] ?? 0,
     url: j['url'] ?? '',
     genre: j['genre'] ?? '',
+    file: j['file'] as String? ?? '',
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -111,6 +114,7 @@ class Track {
     'size': size,
     'url': url,
     'genre': genre,
+    'file': file,
   };
   static Track? audius(Map<String, dynamic> j) {
     final id = j['id'];
@@ -250,4 +254,76 @@ String clock(Duration time) {
 List<Track> unique(Iterable<Track> tracks) {
   final ids = <String>{};
   return tracks.where((t) => ids.add(t.id)).toList();
+}
+
+String _normKeyPart(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+/// Duplicate groups: same normalized title+artist and durations within
+/// two seconds (unknown durations always match). Pure heuristic —
+/// copies are surfaced for the user to review, never auto-deleted.
+List<List<Track>> duplicateGroups(List<Track> tracks) {
+  final byKey = <String, List<Track>>{};
+  for (final t in tracks) {
+    if (t.title.trim().isEmpty) continue;
+    final key = '${_normKeyPart(t.title)}|${_normKeyPart(t.artist)}';
+    byKey.putIfAbsent(key, () => []).add(t);
+  }
+  final groups = <List<Track>>[];
+  for (final group in byKey.values) {
+    if (group.length < 2) continue;
+    final sorted = [...group]..sort((a, b) => a.ms.compareTo(b.ms));
+    var cluster = <Track>[sorted.first];
+    for (final t in sorted.skip(1)) {
+      final firstMs = cluster.first.ms;
+      if (firstMs == 0 || t.ms == 0 || (t.ms - firstMs).abs() <= 2000) {
+        cluster.add(t);
+      } else {
+        if (cluster.length > 1) groups.add(cluster);
+        cluster = [t];
+      }
+    }
+    if (cluster.length > 1) groups.add(cluster);
+  }
+  groups.sort((a, b) => a.first.title.compareTo(b.first.title));
+  return groups;
+}
+
+/// Library sort orders (persisted by key name in preferences).
+const sortKeys = [
+  'title',
+  'artist',
+  'album',
+  'year',
+  'recent',
+  'duration',
+  'size',
+];
+
+List<Track> sortTracks(List<Track> tracks, String key) {
+  final sorted = [...tracks];
+  int byText(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
+  switch (key) {
+    case 'artist':
+      sorted.sort((a, b) {
+        final c = byText(a.artist, b.artist);
+        return c != 0 ? c : byText(a.title, b.title);
+      });
+    case 'album':
+      sorted.sort((a, b) {
+        final c = byText(a.album, b.album);
+        return c != 0 ? c : a.number.compareTo(b.number);
+      });
+    case 'year':
+      sorted.sort((a, b) => a.year.compareTo(b.year));
+    case 'recent':
+      sorted.sort((a, b) => b.modified.compareTo(a.modified));
+    case 'duration':
+      sorted.sort((a, b) => a.ms.compareTo(b.ms));
+    case 'size':
+      sorted.sort((a, b) => a.size.compareTo(b.size));
+    default:
+      sorted.sort((a, b) => byText(a.title, b.title));
+  }
+  return sorted;
 }

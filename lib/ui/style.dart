@@ -20,32 +20,38 @@ const sifrEaseOut = Cubic(0.23, 1, 0.32, 1),
     sifrEaseInOut = Cubic(0.77, 0, 0.175, 1);
 const sifrPressDuration = Duration(milliseconds: 140);
 
-ThemeData theme(bool dark, {bool black = false}) {
+ThemeData theme(bool dark, {bool black = false, Color? seed}) {
   final brightness = dark ? Brightness.dark : Brightness.light;
-  final scheme = ColorScheme(
-    brightness: brightness,
-    primary: dark ? ultraDark : ultraLight,
-    onPrimary: Colors.white,
-    secondary: dark ? verdigrisDark : verdigrisLight,
-    onSecondary: Colors.white,
-    tertiary: gold,
-    onTertiary: midnight,
-    error: const Color(0xffdc3522),
-    onError: Colors.white,
-    surface: dark
-        ? (black ? Colors.black : const Color(0xff11141e))
-        : Colors.white,
-    onSurface: dark ? const Color(0xfff5f4f0) : inkLight,
-    onSurfaceVariant: dark ? const Color(0xffb8bece) : const Color(0xff3b4050),
-    surfaceContainer: dark ? const Color(0xff181c2a) : const Color(0xffefece6),
-    surfaceContainerHighest: dark
-        ? const Color(0xff1e2333)
-        : const Color(0xffe9e5db),
-    outline: dark ? const Color(0xff323952) : const Color(0xffb5b0a3),
-    outlineVariant: dark ? const Color(0xff1e2333) : const Color(0xffd8d4ca),
-  );
-  final background = dark ? (black ? Colors.black : midnight) : paper;
-  final ink = scheme.onSurface;
+  final ground = dark ? (black ? Colors.black : midnight) : paper;
+  final accent = dark ? ultraDark : ultraLight;
+  final ink = dark ? paper : inkLight;
+  final scheme = seed == null
+      ? ColorScheme.fromSeed(
+          seedColor: accent,
+          brightness: brightness,
+        ).copyWith(
+          surface: ground,
+          onSurface: ink,
+          primary: accent,
+          onPrimary: dark ? midnight : paper,
+          onSurfaceVariant: ink.withValues(alpha: .74),
+          surfaceContainer: Color.alphaBlend(
+            ink.withValues(alpha: .065),
+            ground,
+          ),
+          outlineVariant: ink.withValues(alpha: .2),
+        )
+      : ColorScheme.fromSeed(seedColor: seed, brightness: brightness).copyWith(
+          surface: ground,
+          onSurface: ink,
+          onSurfaceVariant: ink.withValues(alpha: .74),
+          surfaceContainer: Color.alphaBlend(
+            ink.withValues(alpha: .065),
+            ground,
+          ),
+          outlineVariant: ink.withValues(alpha: .2),
+        );
+  final background = ground;
   TextStyle display(double size, FontWeight weight) => TextStyle(
     fontFamily: 'Display',
     fontFamilyFallback: const ['Kufi'],

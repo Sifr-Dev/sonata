@@ -1,13 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart' show Locale, ThemeMode;
+import 'package:material_ui/material_ui.dart'
+    show Color, ImageProvider, Locale, MemoryImage, NetworkImage, ThemeMode;
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'audio/conductor.dart';
 import 'data/catalog.dart';
 import 'data/library.dart';
+import 'data/color_util.dart';
 import 'data/server.dart';
 import 'domain/track.dart';
 
@@ -39,6 +41,30 @@ final serverStore = Provider((_) => ServerStore());
 final videos = FutureProvider.autoDispose<List<Track>>(
   (ref) => ref.watch(device).scanVideos(),
 );
+
+/// Dominant artwork color of the current track (delightened for theming).
+final artworkAccent = FutureProvider.autoDispose<Color?>((ref) async {
+  ref.watch(playback);
+  final track = ref.watch(conductor).current;
+  if (track == null) return null;
+  ImageProvider? provider;
+  if (track.source == Source.device) {
+    final bytes = await ref.watch(artwork(track.id).future);
+    if (bytes == null) return null;
+    provider = MemoryImage(bytes);
+  } else if (track.art.startsWith('https://')) {
+    provider = NetworkImage(track.art);
+  }
+  if (provider == null) return null;
+  final color = await dominantColorOf(provider);
+  return color == null ? null : delighten(color);
+});
+
+/// Real RMS waveform peaks for device tracks (empty = use fallback bars).
+final waveform = FutureProvider.autoDispose.family<List<double>, String>(
+  (ref, id) => ref.watch(device).waveform(id),
+);
+
 final artwork = FutureProvider.autoDispose.family<Uint8List?, String>(
   (ref, id) => ref.watch(device).artwork(id),
 );
@@ -63,6 +89,10 @@ typedef Preferences = ({
   Locale? locale,
   ThemeMode theme,
   bool black,
+  String excluded,
+  int minMs,
+  int minKb,
+  bool dynamicColor,
 });
 
 class Settings extends Notifier<Preferences> {
@@ -76,6 +106,10 @@ class Settings extends Notifier<Preferences> {
           : null,
       theme: ThemeMode.values[p.getInt('theme') ?? 0],
       black: p.getBool('black') ?? false,
+      excluded: p.getString('excludeFolders') ?? '',
+      minMs: p.getInt('minMs') ?? 0,
+      minKb: p.getInt('minKb') ?? 0,
+      dynamicColor: p.getBool('dynamicColor') ?? true,
     );
   }
 
@@ -84,12 +118,20 @@ class Settings extends Notifier<Preferences> {
     String? language,
     ThemeMode? theme,
     bool? black,
+    String? excluded,
+    int? minMs,
+    int? minKb,
+    bool? dynamicColor,
   }) async {
     final p = ref.read(preferences);
     if (name != null) await p.setString('name', name.trim());
     if (language != null) await p.setString('language', language);
     if (theme != null) await p.setInt('theme', theme.index);
     if (black != null) await p.setBool('black', black);
+    if (excluded != null) await p.setString('excludeFolders', excluded);
+    if (minMs != null) await p.setInt('minMs', minMs);
+    if (minKb != null) await p.setInt('minKb', minKb);
+    if (dynamicColor != null) await p.setBool('dynamicColor', dynamicColor);
     ref.invalidateSelf();
   }
 }
@@ -110,7 +152,23 @@ class Collection extends AsyncNotifier<List<Track>> {
         if (prompt) throw Failure.access;
         return db.device();
       }
-      await db.index(rows);
+      final f = ref.read(settings);
+      final excluded = f.excluded
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .map(
+            (e) => e.startsWith('/storage/emulated/0/')
+                ? e.substring('/storage/emulated/0/'.length)
+                : e,
+          )
+          .toList();
+      final filtered = rows.where((t) {
+        if (t.ms > 0 && t.ms < f.minMs) return false;
+        if (t.size > 0 && t.size < f.minKb * 1024) return false;
+        return !excluded.any((e) => t.folder.startsWith(e));
+      }).toList();
+      await db.index(filtered);
       return db.device();
     });
   }

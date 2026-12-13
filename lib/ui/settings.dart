@@ -47,6 +47,14 @@ class PreferencesView extends ConsumerWidget {
             value: p.black,
             onChanged: (v) => change.update(black: v),
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              c.tr('Dynamic color from artwork', 'لون ديناميكي من الغلاف'),
+            ),
+            value: p.dynamicColor,
+            onChanged: (v) => change.update(dynamicColor: v),
+          ),
           Text(c.tr('Language', 'اللغة'), style: c.type.titleLarge),
           Wrap(
             spacing: 10,
@@ -60,6 +68,7 @@ class PreferencesView extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 18),
+          const _Filters(),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.folder_open_outlined),
@@ -239,6 +248,101 @@ class _ServerBoxState extends ConsumerState<_ServerBox> {
           ],
         ),
         if (_busy) const LinearProgressIndicator(),
+      ],
+    );
+  }
+}
+
+class _Filters extends ConsumerStatefulWidget {
+  const _Filters();
+  @override
+  ConsumerState<_Filters> createState() => _FiltersState();
+}
+
+class _FiltersState extends ConsumerState<_Filters> {
+  final _excluded = TextEditingController();
+  @override
+  void initState() {
+    super.initState();
+    _excluded.text = ref.read(settings).excluded;
+  }
+
+  @override
+  void dispose() {
+    _excluded.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final p = ref.watch(settings);
+    final change = ref.read(settings.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          c.tr('Library filters', 'مرشحات المكتبة'),
+          style: c.type.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _excluded,
+          decoration: InputDecoration(
+            labelText: c.tr(
+              'Excluded folders (comma separated)',
+              'مجلدات مستبعدة (مفصولة بفواصل)',
+            ),
+            hintText: '/storage/emulated/0/Music/Secret',
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(c.tr('Minimum duration', 'أدنى مدة'), style: c.type.titleSmall),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final sec in [0, 30, 60])
+              ChoiceChip(
+                label: Text(sec == 0 ? c.tr('Any', 'الكل') : '${sec}s'),
+                selected: p.minMs == sec * 1000,
+                onSelected: (_) => change.update(minMs: sec * 1000),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          c.tr('Minimum file size', 'أدنى حجم ملف'),
+          style: c.type.titleSmall,
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final kb in [0, 100, 1024])
+              ChoiceChip(
+                label: Text(
+                  kb == 0
+                      ? c.tr('Any', 'الكل')
+                      : kb == 1024
+                      ? '1 MB'
+                      : '$kb KB',
+                ),
+                selected: p.minKb == kb,
+                onSelected: (_) => change.update(minKb: kb),
+              ),
+          ],
+        ),
+        TextButton(
+          onPressed: () async {
+            await change.update(excluded: _excluded.text.trim());
+            if (c.mounted) {
+              await ref.read(collection.notifier).scan();
+              if (c.mounted) {
+                c.notice(c.tr('Filters applied', 'طُبقت المرشحات'));
+              }
+            }
+          },
+          child: Text(c.tr('Apply filters', 'تطبيق المرشحات')),
+        ),
+        const SizedBox(height: 10),
       ],
     );
   }

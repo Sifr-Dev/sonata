@@ -50,6 +50,12 @@ class Home extends ConsumerWidget {
               .take(12)
               .toList(),
         ),
+      if (duplicateGroups(local).isNotEmpty)
+        (
+          c.tr('Possible duplicates', 'تكرارات محتملة'),
+          c.tr('Possible duplicates', 'تكرارات محتملة'),
+          duplicateGroups(local).expand((g) => g).take(24).toList(),
+        ),
       if (local.isNotEmpty)
         (
           c.tr('Fresh in library', 'جديد في المكتبة'),

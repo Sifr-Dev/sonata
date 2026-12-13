@@ -13,6 +13,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:sonata/audio/conductor.dart';
 import 'package:sonata/data/server.dart';
 import 'package:sonata/data/youtube.dart';
+import 'package:sonata/domain/m3u.dart';
 import 'package:sonata/main.dart' show guard;
 
 Map<String, dynamic> audiusRow(String id, {Object? extra}) => <String, dynamic>{
@@ -209,6 +210,80 @@ void main() {
         clock(const Duration(hours: 1, minutes: 2, seconds: 3)),
         '1:02:03',
       );
+    });
+  });
+
+  group('Library tools (duplicates, sort, M3U, SponsorBlock)', () {
+    Track t(
+      String id,
+      String title,
+      String artist, {
+      int ms = 60000,
+      int year = 2020,
+      int size = 1000,
+      String file = '',
+    }) => Track(
+      id,
+      title,
+      artist,
+      ms: ms,
+      year: year,
+      size: size,
+      file: file,
+      folder: 'Music/',
+    );
+
+    test('duplicates group by normalized title+artist within 2s', () {
+      final groups = duplicateGroups([
+        t('a', 'Song (Live)', 'The Band', ms: 200000),
+        t('b', 'song live', 'the band!', ms: 201500),
+        t('c', 'Song (Live)', 'The Band', ms: 300000),
+        t('d', 'Other', 'Someone'),
+      ]);
+      expect(groups, hasLength(1));
+      expect(groups.single.map((e) => e.id), ['a', 'b']);
+    });
+
+    test('sortTracks orders by key', () {
+      final tracks = [
+        t('1', 'Beta', 'X', year: 2001),
+        t('2', 'alpha', 'Y', year: 1999),
+      ];
+      expect(sortTracks(tracks, 'title').first.id, '2');
+      expect(sortTracks(tracks, 'year').first.id, '2');
+      expect(tracks.first.id, '1'); // input not mutated
+    });
+
+    test('m3u round-trips through parse with suffix matching', () {
+      final library = [
+        t('a', 'Alpha', 'One', file: 'alpha.mp3'),
+        t('b', 'Beta', 'Two', file: 'beta.flac'),
+      ];
+      final text = exportM3u('Mix', library);
+      expect(text, contains('#PLAYLIST:Mix'));
+      final doc = parseM3u(text, library);
+      expect(doc.name, 'Mix');
+      expect(doc.tracks.map((e) => e.id), ['a', 'b']);
+      expect(doc.unresolved, 0);
+      final missing = parseM3u('#EXTM3U\nMusic/not-there.mp3\n', library);
+      expect(missing.unresolved, 1);
+    });
+
+    test('sponsorblock segments parse and sort', () {
+      final segs = parseSegments(<dynamic>[
+        <String, dynamic>{
+          'segment': <dynamic>[30.5, 45.0],
+          'UUID': 'u2',
+        },
+        <String, dynamic>{
+          'segment': <dynamic>[5, 9],
+          'UUID': 'u1',
+        },
+        <String, dynamic>{'segment': 'bad'},
+      ]);
+      expect(segs.map((s) => s.uuid), ['u1', 'u2']);
+      expect(segs.first.start, 5000);
+      expect(segs.first.end, 9000);
     });
   });
 

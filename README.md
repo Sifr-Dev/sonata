@@ -99,7 +99,7 @@ flutter run --dart-define=NIM_API_KEY=...   # or --dart-define=GEMINI_API_KEY=..
 - Deezer/iTunes streams are 30-second previews (labelled in the player); full-length streaming comes from your files and public-domain Archive recordings.
 - Legacy Audius tracks already in saved queues still play, but Audius is no longer a browse provider.
 - Radio streams depend on third-party station uptime; HTTP-only stations are excluded for Android cleartext policy.
-- YouTube audio resolves via public InnerTube/Piped/Invidious routes; networks that bot-wall those endpoints (some VPNs/emulator NATs) show a retry state instead of playing. In-app video covers device video files; YouTube video playback and desktop builds are roadmap items.
+- YouTube audio resolves via public InnerTube/Piped/Invidious routes; networks that bot-wall those endpoints (some VPNs/emulator NATs) show a retry state instead of playing. In-app video covers device video files and YouTube (video stream paired with resolved audio); desktop builds beyond Linux are roadmap items.
 - Native tag writing covers MP3 (ID3v2.3) and needs all-files access; other formats keep library-index edits.
 - The release APK is signed with the debug key for coursework distribution; a proper upload keystore is required for Play Store publication.
 

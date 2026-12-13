@@ -33,6 +33,10 @@ android {
 
     buildTypes {
         release {
+            // audio_service's platform channel loses playback-state updates
+            // under R8 minification on release builds; keep release full.
+            isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
         }
     }

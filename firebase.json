@@ -2,5 +2,24 @@
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "sonata-bf99d",
+          "appId": "1:1065396181291:android:00a5cf68e5e97586a78d6e",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "sonata-bf99d",
+          "configurations": {
+            "android": "1:1065396181291:android:00a5cf68e5e97586a78d6e"
+          }
+        }
+      }
+    }
   }
 }

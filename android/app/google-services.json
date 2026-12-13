@@ -12,7 +12,12 @@
           "package_name": "app.sifrmusic.sonata"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "1065396181291-157oq2vgjkr30eg3lhidq2ukp55seoi7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyC7QnsYAQb0_syMayHFE5-zlF0_BnQu4go"
@@ -20,7 +25,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1065396181291-157oq2vgjkr30eg3lhidq2ukp55seoi7.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
