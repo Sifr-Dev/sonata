@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../domain/track.dart';
+import 'youtube.dart';
 import 'server.dart';
 
 enum Failure {
@@ -181,8 +182,9 @@ class Catalog {
     }
   }
 
-  /// YouTube Music search via public Invidious instances (failover list).
-  /// Results open in YouTube Music — Sonata does not extract audio streams.
+  /// YouTube Music search: InnerTube (VR client) first, then public
+  /// Invidious instances as fallbacks. Tapping a result resolves and
+  /// plays its audio stream in-app.
   static const _invidiousBases = [
     'https://inv.nadeko.net',
     'https://yewtu.be',
@@ -192,6 +194,20 @@ class Catalog {
 
   Future<Page> _youtube(String query, int offset) async {
     final q = query.trim();
+    if (offset == 0) {
+      try {
+        final tracks = await YoutubeStreams(http).searchVideos(q);
+        if (tracks.isNotEmpty) {
+          return (
+            tracks: unique(tracks),
+            next: offset + tracks.length,
+            more: false,
+          );
+        }
+      } catch (_) {
+        // Fall through to instance search.
+      }
+    }
     Object? lastError;
     for (final base in _invidiousBases) {
       try {

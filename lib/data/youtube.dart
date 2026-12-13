@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
+import '../domain/track.dart';
+
 typedef Segment = ({int start, int end, String uuid});
 
 /// Parses a SponsorBlock skipSegments response.
@@ -193,32 +195,54 @@ class YoutubeStreams {
     return null;
   }
 
+  static const _vrClient = {
+    'clientName': 'ANDROID_VR',
+    'clientVersion': '1.65.10',
+    'deviceMake': 'Oculus',
+    'deviceModel': 'Quest 3',
+    'osName': 'Android',
+    'osVersion': '12L',
+    'androidSdkVersion': 32,
+    'hl': 'en',
+    'gl': 'US',
+  };
+
+  static const _vrHeaders = {
+    'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; en_US) gzip',
+    'X-YouTube-Client-Name': '67',
+    'X-YouTube-Client-Version': '1.65.10',
+    'Origin': 'https://music.youtube.com',
+    'Referer': 'https://music.youtube.com/',
+  };
+
+  /// Video search through the InnerTube player API itself — no reliance
+  /// on third-party Invidious/Piped instances, which frequently die.
+  /// Falls back to instance search in the catalog if this fails.
+  Future<List<Track>> searchVideos(String query) async {
+    final response = await http.post(
+      'https://music.youtube.com/youtubei/v1/search?key=$_apiKey',
+      options: Options(headers: _vrHeaders),
+      data: {
+        'context': {'client': _vrClient},
+        'query': query.trim().isEmpty ? 'classical music' : query,
+        // Videos-only filter group.
+        'params': 'EgWKAQIIAw%3D%3D',
+      },
+    );
+    final data = response.data;
+    if (data is! Map<String, dynamic>) return const [];
+    return parseInnerTubeSearch(data)
+        .map(Track.youtube)
+        .whereType<Track>()
+        .toList();
+  }
+
   Future<Map<String, dynamic>?> _player(String videoId) async {
     final response = await http.post(
       'https://music.youtube.com/youtubei/v1/player?key=$_apiKey',
-      options: Options(
-        headers: {
-          'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; en_US) gzip',
-          'X-YouTube-Client-Name': '67',
-          'X-YouTube-Client-Version': '1.65.10',
-          'Origin': 'https://music.youtube.com',
-          'Referer': 'https://music.youtube.com/',
-        },
-      ),
+      options: Options(headers: _vrHeaders),
       data: {
-        'context': {
-          'client': {
-            'clientName': 'ANDROID_VR',
-            'clientVersion': '1.65.10',
-            'deviceMake': 'Oculus',
-            'deviceModel': 'Quest 3',
-            'osName': 'Android',
-            'osVersion': '12L',
-            'androidSdkVersion': 32,
-            'hl': 'en',
-            'gl': 'US',
-          },
-        },
+        'context': {'client': _vrClient},
         'videoId': videoId,
         'playbackContext': {
           'contentPlaybackContext': {'vis': 0, 'splay': false},
@@ -229,7 +253,8 @@ class YoutubeStreams {
     if (data is! Map<String, dynamic>) return null;
     if (kDebugMode) {
       debugPrint(
-        'YT innerTube status=${(data['playabilityStatus'] as Map?)?['status']} '
+        'YT innerTube id=$videoId status=${(data['playabilityStatus'] as Map?)?['status']} '
+        'reason=${(data['playabilityStatus'] as Map?)?['reason']} '
         'formats=${((data['streamingData'] as Map?)?['adaptiveFormats'] as List?)?.length}',
       );
     }
@@ -333,4 +358,72 @@ class YoutubeStreams {
     }
     return null;
   }
+}
+
+/// Parses an InnerTube search response into Invidious-shaped rows
+/// (`videoId/title/author/lengthSeconds`) that [Track.youtube] accepts.
+/// Walks the renderer tree for compact/video renderer nodes.
+List<Map<String, dynamic>> parseInnerTubeSearch(Map<String, dynamic> json) {
+  final out = <Map<String, dynamic>>[];
+  final seen = <String>{};
+
+  void visit(dynamic node) {
+    if (node is Map) {
+      for (final key in const ['compactVideoRenderer', 'videoRenderer']) {
+        final renderer = node[key];
+        if (renderer is Map) {
+          final videoId = renderer['videoId'] as String? ?? '';
+          if (videoId.isNotEmpty && seen.add(videoId)) {
+            out.add({
+              'videoId': videoId,
+              'title': _runsText(renderer['title']),
+              'author': _runsText(
+                renderer['shortBylineText'] ?? renderer['longBylineText'],
+              ),
+              'lengthSeconds': ytLengthSeconds(
+                _runsText(renderer['lengthText']),
+              ),
+            });
+          }
+        }
+      }
+      for (final value in node.values) {
+        visit(value);
+      }
+    } else if (node is List) {
+      for (final value in node) {
+        visit(value);
+      }
+    }
+  }
+
+  visit(json);
+  return out;
+}
+
+String _runsText(dynamic node) {
+  if (node is String) return node;
+  if (node is Map) {
+    final simple = node['simpleText'];
+    if (simple is String) return simple;
+    final runs = node['runs'];
+    if (runs is List) {
+      return runs
+          .whereType<Map>()
+          .map((r) => r['text'] as String? ?? '')
+          .join();
+    }
+  }
+  return '';
+}
+
+/// Parses a YouTube length label (`4:11:04`, `12:34`) to seconds.
+int ytLengthSeconds(String label) {
+  var total = 0;
+  for (final part in label.trim().split(':')) {
+    final value = int.tryParse(part.trim());
+    if (value == null) return 0;
+    total = total * 60 + value;
+  }
+  return total;
 }
