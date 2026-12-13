@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
-import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:flutter/foundation.dart' show kReleaseMode, debugPrint;
 
 import '../domain/track.dart';
 
@@ -41,13 +41,23 @@ class YoutubeStreams {
 
   final Map<String, String> _cache = {};
 
+  // Warm YouTube session (visitorData + cookies from a watch-page fetch).
+  // Stateless player requests are bot-walled for many videos; a warmed
+  // session is not. Reset and re-warm when the wall reappears.
+  String? _visitorData;
+  String? _sessionCookies;
+
   static const _apiKey = 'AIzaSyC9XL3jjL6WR8ghlx0YqKQVvGJUXhKgB4';
   static const _pipedBases = [
     'https://pipedapi.kavin.rocks',
     'https://pipedapi.adminforge.de',
     'https://pipedapi.leptons.xyz',
   ];
-  static const _invidiousBases = ['https://inv.nadeko.net', 'https://yewtu.be'];
+  static const _invidiousBases = [
+    'https://yt.chocolatemoo53.com',
+    'https://inv.nadeko.net',
+    'https://yewtu.be',
+  ];
 
   /// Picks the best audio format URL from an InnerTube player response:
   /// itag 251 (Opus) or 140 (AAC) preferred, then highest bitrate.
@@ -99,19 +109,19 @@ class YoutubeStreams {
     if (cached != null) return cached;
     final attempts = <(String, Future<String?> Function(String))>[
       ('innerTube', _innerTube),
-      ('piped', _piped),
       ('invidious', _invidious),
+      ('piped', _piped),
     ];
     for (final (label, attempt) in attempts) {
       try {
         final url = await attempt(videoId);
-        if (kDebugMode) debugPrint('YT resolve $label: $url');
+        if (!kReleaseMode) debugPrint('YT resolve $label: $url');
         if (url != null && url.isNotEmpty) {
           _cache[videoId] = url;
           return url;
         }
       } catch (e) {
-        if (kDebugMode) debugPrint('YT resolve $label failed: $e');
+        if (!kReleaseMode) debugPrint('YT resolve $label failed: $e');
         continue;
       }
     }
@@ -215,6 +225,27 @@ class YoutubeStreams {
     'Referer': 'https://music.youtube.com/',
   };
 
+  static const _visionosClient = {
+    'clientName': 'VISIONOS',
+    'clientVersion': '1.02',
+    'deviceMake': 'Apple',
+    'deviceModel': 'RealityDevice17,1',
+    'userAgent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+    'osName': 'visionOS',
+    'osVersion': '26.5.23O471',
+    'hl': 'en',
+    'gl': 'US',
+  };
+
+  static const _visionosHeaders = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+    'X-YouTube-Client-Name': '101',
+    'X-YouTube-Client-Version': '1.02',
+  };
+
+  static const _browserUa =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)';
+
   /// Video search through the InnerTube player API itself — no reliance
   /// on third-party Invidious/Piped instances, which frequently die.
   /// Falls back to instance search in the catalog if this fails.
@@ -237,28 +268,106 @@ class YoutubeStreams {
         .toList();
   }
 
-  Future<Map<String, dynamic>?> _player(String videoId) async {
-    final response = await http.post(
-      'https://music.youtube.com/youtubei/v1/player?key=$_apiKey',
-      options: Options(headers: _vrHeaders),
-      data: {
-        'context': {'client': _vrClient},
-        'videoId': videoId,
-        'playbackContext': {
-          'contentPlaybackContext': {'vis': 0, 'splay': false},
-        },
-      },
-    );
-    final data = response.data;
-    if (data is! Map<String, dynamic>) return null;
-    if (kDebugMode) {
-      debugPrint(
-        'YT innerTube id=$videoId status=${(data['playabilityStatus'] as Map?)?['status']} '
-        'reason=${(data['playabilityStatus'] as Map?)?['reason']} '
-        'formats=${((data['streamingData'] as Map?)?['adaptiveFormats'] as List?)?.length}',
+  /// Fetches a watch page once to establish a warmed session:
+  /// visitorData (echoed in player contexts) plus response cookies.
+  Future<void> _ensureSession(String videoId) async {
+    if (_visitorData != null) return;
+    try {
+      final response = await http.get(
+        'https://www.youtube.com/watch?v=$videoId',
+        options: Options(
+          headers: {'User-Agent': _browserUa},
+          responseType: ResponseType.plain,
+          receiveTimeout: const Duration(seconds: 10),
+        ),
       );
+      final html = response.data as String? ?? '';
+      _visitorData = extractVisitorData(html);
+      _sessionCookies = sessionCookieHeader(
+        response.headers['set-cookie'] ?? const [],
+      );
+      if (!kReleaseMode) {
+        debugPrint(
+          'YT session warm visitor=${_visitorData != null} '
+          'cookies=${_sessionCookies?.split(';').length ?? 0}',
+        );
+      }
+    } catch (_) {
+      // Unwarmed requests still go out (previous behaviour).
     }
-    return data;
+  }
+
+  void _resetSession() {
+    _visitorData = null;
+    _sessionCookies = null;
+  }
+
+  Future<Map<String, dynamic>?> _playerOnce(
+    String videoId,
+    Map<String, Object?> client,
+    Map<String, String> headers,
+    String host,
+  ) async {
+    final contextClient = <String, Object?>{...client};
+    if (_visitorData != null) contextClient['visitorData'] = _visitorData;
+    final requestHeaders = <String, String>{...headers};
+    if (_sessionCookies != null) requestHeaders['Cookie'] = _sessionCookies!;
+    try {
+      final response = await http.post(
+        'https://$host/youtubei/v1/player?key=$_apiKey',
+        options: Options(headers: requestHeaders),
+        data: {
+          'context': {'client': contextClient},
+          'videoId': videoId,
+          'playbackContext': {
+            'contentPlaybackContext': {'vis': 0, 'splay': false},
+          },
+          'racyCheckOk': true,
+          'contentCheckOk': true,
+        },
+      );
+      final data = response.data;
+      if (data is! Map<String, dynamic>) return null;
+      if (!kReleaseMode) {
+        debugPrint(
+          'YT innerTube id=$videoId client=${client['clientName']} '
+          'status=${(data['playabilityStatus'] as Map?)?['status']} '
+          'reason=${(data['playabilityStatus'] as Map?)?['reason']} '
+          'formats=${((data['streamingData'] as Map?)?['adaptiveFormats'] as List?)?.length}',
+        );
+      }
+      return data;
+    } catch (e) {
+      if (!kReleaseMode) {
+        debugPrint('YT player ${client['clientName']} failed: $e');
+      }
+      return null;
+    }
+  }
+
+  /// Player request with client rotation and session reset:
+  /// VisionOS → VR on a warmed session; if every client is bot-walled,
+  /// reset the session, re-warm, and run the rotation once more.
+  /// VisionOS leads because its stream URLs accept range-less GETs
+  /// (ExoPlayer's first request); VR URLs require a Range header,
+  /// which YouTube sources carry via the header proxy (see Conductor).
+  Future<Map<String, dynamic>?> _player(String videoId) async {
+    Map<String, dynamic>? last;
+    for (var generation = 0; generation < 2; generation++) {
+      await _ensureSession(videoId);
+      for (final (client, headers, host) in [
+        (_visionosClient, _visionosHeaders, 'www.youtube.com'),
+        (_vrClient, _vrHeaders, 'music.youtube.com'),
+      ]) {
+        final data = await _playerOnce(videoId, client, headers, host);
+        if (data == null) continue;
+        last = data;
+        final status = (data['playabilityStatus'] as Map?)?['status'];
+        if (status != 'LOGIN_REQUIRED') return data;
+      }
+      _resetSession();
+    }
+    return last;
   }
 
   Future<String?> _innerTube(String videoId) async {
@@ -274,7 +383,7 @@ class YoutubeStreams {
           options: Options(receiveTimeout: const Duration(seconds: 8)),
         );
         final data = response.data;
-        if (kDebugMode) {
+        if (!kReleaseMode) {
           debugPrint(
             'YT piped $base status=${response.statusCode} '
             'audio=${(data is Map<String, dynamic> ? (data['audioStreams'] as List?)?.length : null)}',
@@ -285,7 +394,7 @@ class YoutubeStreams {
           if (url != null) return url;
         }
       } catch (e) {
-        if (kDebugMode) debugPrint('YT piped $base failed: $e');
+        if (!kReleaseMode) debugPrint('YT piped $base failed: $e');
         continue;
       }
     }
@@ -340,7 +449,7 @@ class YoutubeStreams {
           options: Options(receiveTimeout: const Duration(seconds: 8)),
         );
         final data = response.data;
-        if (kDebugMode) {
+        if (!kReleaseMode) {
           debugPrint(
             'YT invidious $base status=${response.statusCode} '
             'keys=${data is Map<String, dynamic> ? data.keys.take(12).join(',') : data} '
@@ -352,7 +461,7 @@ class YoutubeStreams {
           if (url != null) return url;
         }
       } catch (e) {
-        if (kDebugMode) debugPrint('YT invidious $base failed: $e');
+        if (!kReleaseMode) debugPrint('YT invidious $base failed: $e');
         continue;
       }
     }
@@ -426,4 +535,19 @@ int ytLengthSeconds(String label) {
     total = total * 60 + value;
   }
   return total;
+}
+
+/// Extracts the visitorData token from a watch/embed page HTML.
+String? extractVisitorData(String html) =>
+    RegExp(r'"visitorData":"([^"]+)"').firstMatch(html)?.group(1);
+
+/// Builds a Cookie header value from raw Set-Cookie header strings
+/// (name=value pairs only, attributes dropped).
+String? sessionCookieHeader(List<String> setCookies) {
+  final pairs = <String>[];
+  for (final raw in setCookies) {
+    final pair = raw.split(';').first.trim();
+    if (pair.contains('=')) pairs.add(pair);
+  }
+  return pairs.isEmpty ? null : pairs.join('; ');
 }

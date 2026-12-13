@@ -347,7 +347,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
   }
 
-  AudioVideoSource _source(Track t) => AudioVideoSource.uri(t.uri, tag: t);
+  AudioVideoSource _source(Track t) => AudioVideoSource.uri(
+    t.uri,
+    tag: t,
+    // googlevideo serves VR-client URLs only to range requests, and
+    // ExoPlayer omits Range at position 0. The preset range rides the
+    // fork's header proxy and yields to ExoPlayer's own Range on seeks.
+    headers: t.source == Source.youtube ? const {'Range': 'bytes=0-'} : null,
+  );
 
   ConcatenatingSource? _concat;
 

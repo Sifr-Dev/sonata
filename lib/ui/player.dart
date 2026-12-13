@@ -933,7 +933,12 @@ class _WatchState extends ConsumerState<Watch> {
       if (!mounted) return;
       await player.engine.setVideo(
         VideoSourceOptions(
-          source: AudioVideoSource.uri(videoUri),
+          source: AudioVideoSource.uri(
+            videoUri,
+            headers: track.source == Source.youtube
+                ? const {'Range': 'bytes=0-'}
+                : null,
+          ),
           videoOnly: track.source == Source.youtube,
           loop: false,
         ),

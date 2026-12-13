@@ -175,6 +175,7 @@ class Library {
     );
     return rows.isEmpty ? null : _read(rows.first);
   }
+
   static void _cache(Batch b, Track t) {
     b.insert('songs', {
       'id': t.id,

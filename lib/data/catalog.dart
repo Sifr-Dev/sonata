@@ -186,6 +186,7 @@ class Catalog {
   /// Invidious instances as fallbacks. Tapping a result resolves and
   /// plays its audio stream in-app.
   static const _invidiousBases = [
+    'https://yt.chocolatemoo53.com',
     'https://inv.nadeko.net',
     'https://yewtu.be',
     'https://inv.tux.pizza',

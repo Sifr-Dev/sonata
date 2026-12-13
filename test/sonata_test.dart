@@ -214,6 +214,28 @@ void main() {
     });
   });
 
+  group('YouTube session warming', () {
+    test('visitorData is extracted from watch page HTML', () {
+      expect(
+        extractVisitorData('{"visitorData":"Cgtabc123XYZ"}'),
+        'Cgtabc123XYZ',
+      );
+      expect(extractVisitorData('no token here'), isNull);
+    });
+
+    test('set-cookie headers collapse to a Cookie header value', () {
+      expect(
+        sessionCookieHeader([
+          'VISITOR_INFO1_LIVE=abc; expires=Thu, 01 Jan 2026; path=/; domain=.youtube.com',
+          'YSC=xyz; path=/',
+          'no-equals-here',
+        ]),
+        'VISITOR_INFO1_LIVE=abc; YSC=xyz',
+      );
+      expect(sessionCookieHeader(const []), isNull);
+    });
+  });
+
   group('InnerTube search parsing', () {
     test('parses compactVideoRenderer rows into Track.youtube shape', () {
       final rows = parseInnerTubeSearch({
@@ -814,10 +836,7 @@ void main() {
       await library.save('AutoLookup', [yt]);
       await library.delete('AutoLookup');
       // Cached stream tracks are not device-indexed...
-      expect(
-        (await library.device()).map((t) => t.id),
-        isNot(contains(yt.id)),
-      );
+      expect((await library.device()).map((t) => t.id), isNot(contains(yt.id)));
       // ...but are resolvable by id (Auto Recently-played → play).
       expect((await library.song(yt.id))?.title, 'Never Gonna Give You Up');
       expect((await findTrack(library, yt.id))?.artist, 'Rick Astley');
