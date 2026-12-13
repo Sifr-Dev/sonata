@@ -82,7 +82,7 @@ flutter run --dart-define=NIM_API_KEY=...   # or --dart-define=GEMINI_API_KEY=..
 
 - Legacy Audius tracks already in saved queues still play, but Audius is no longer a browse provider.
 - Radio streams depend on third-party station uptime; HTTP-only stations are excluded for Android cleartext policy.
-- Some YouTube videos are restricted by YouTube itself and cannot be played in-app; Sonata shows a retry/error state for those instead of failing silently. In-app video covers device video files and YouTube (video stream paired with resolved audio). Sonata is Android-first; desktop builds are not currently shipped.
+- YouTube playback uses a warmed Innertube session (visitor data + cookies) with automatic client rotation (VisionOS → Android VR), session reset on bot-wall responses, and instance fallbacks. A minority of videos may still be restricted by YouTube and show a retry state. In-app video covers device video files and YouTube (video stream paired with resolved audio). Sonata is Android-first; desktop builds are not currently shipped.
 - Native tag writing covers MP3 (ID3v2.3) and FLAC (Vorbis comments: composer, BPM, track/disc, ReplayGain) and needs all-files access for MP3s; other formats keep library-index edits.
 - The release APK is signed with the debug key; use your own upload keystore for store publication.
 
