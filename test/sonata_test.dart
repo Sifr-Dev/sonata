@@ -376,6 +376,15 @@ void main() {
       expect(() => Arranger.parse('no json here'), throwsA(Failure.format));
     });
 
+    test('local planner extracts terms, minutes and year cutoff', () {
+      final arranger = Arranger(Dio());
+      final plan = arranger.localPlan('quiet piano music before 1950 for 45 minutes');
+      expect(plan.ai, isFalse);
+      expect(plan.terms, containsAll(<String>['quiet', 'piano']));
+      expect(plan.minutes, 45);
+      expect(plan.before, 1950);
+    });
+
     test('arrange respects duration budget and alternates artists', () {
       Track t(String id, String artist, int ms, {int year = 2020}) =>
           Track(id, id, artist, ms: ms, year: year, format: 'audio/mpeg');
@@ -389,6 +398,7 @@ void main() {
         terms: const [],
         minutes: 4,
         before: 0,
+        ai: false,
       ), pool);
       // 10-minute A track exceeds the 4-minute budget; remaining
       // A/B tracks alternate artists and fit inside 4 minutes.
@@ -398,6 +408,7 @@ void main() {
         terms: const [],
         minutes: 0,
         before: 1950,
+        ai: false,
       ), pool);
       expect(historic.map((e) => e.id), ['old']);
     });

@@ -31,7 +31,7 @@ class _StudioState extends ConsumerState<Studio> {
 
   @override
   Widget build(BuildContext c) {
-    final ai = ref.watch(hasKey).value ?? false;
+    final ai = ref.watch(aiReady).value ?? true;
     final mix = arrangement((text: submitted, online: online));
     return Scaffold(
       appBar: AppBar(
@@ -66,12 +66,12 @@ class _StudioState extends ConsumerState<Studio> {
                 Text(
                   ai
                       ? c.tr(
-                          'Only your prompt goes to NVIDIA. Track matching happens on your phone.',
-                          'يُرسل طلبك فقط إلى NVIDIA. يجري اختيار الأغاني على هاتفك.',
+                          'Only your prompt leaves this phone. Track matching happens locally, so every result can really play.',
+                          'يغادر طلبك الهاتف فقط. يجري اختيار المقطوعات محلياً لتعمل النتائج كلها.',
                         )
                       : c.tr(
-                          'Enter an artist, title or genre. Add a NIM key in Settings for mood and duration requests.',
-                          'أدخل فناناً أو عنواناً أو نوعاً. أضف مفتاح NIM في الإعدادات لاختيار المزاج والمدة.',
+                          'Enter an artist, title or genre. Add an AI provider in Settings for mood and duration requests.',
+                          'أدخل فناناً أو عنواناً أو نوعاً. أضف موفر ذكاء اصطناعي في الإعدادات لطلبات المزاج والمدة.',
                         ),
                 ),
                 const SizedBox(height: 18),
@@ -94,7 +94,7 @@ class _StudioState extends ConsumerState<Studio> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(
-                    c.tr('Include Deezer results', 'تضمين نتائج ديزر'),
+                    c.tr('Include online results', 'تضمين نتائج الإنترنت'),
                   ),
                   value: online,
                   onChanged: (v) => setState(() {
@@ -119,8 +119,8 @@ class _StudioState extends ConsumerState<Studio> {
                   data: (items) => items.isEmpty
                       ? Message(
                           c.tr(
-                            'No matches. Try another artist or include Deezer.',
-                            'لا نتائج. جرّب فناناً آخر أو فعّل ديزر.',
+                            'No matches. Try another artist or include online results.',
+                            'لا نتائج. جرّب فناناً آخر أو فعّل نتائج الإنترنت.',
                           ),
                         )
                       : Column(

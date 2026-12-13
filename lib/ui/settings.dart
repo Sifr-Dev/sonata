@@ -59,7 +59,7 @@ class PreferencesView extends ConsumerWidget {
             ],
           ),
           const Divider(height: 38),
-          const _NimKey(),
+          const _AiProvider(),
           if (Cloud.enabled) const _Backup(),
           const Divider(height: 36),
           ListTile(
@@ -77,26 +77,68 @@ class PreferencesView extends ConsumerWidget {
   }
 }
 
-class _NimKey extends ConsumerStatefulWidget {
-  const _NimKey();
+class _AiProvider extends ConsumerStatefulWidget {
+  const _AiProvider();
   @override
-  ConsumerState<_NimKey> createState() => _NimKeyState();
+  ConsumerState<_AiProvider> createState() => _AiProviderState();
 }
 
-class _NimKeyState extends ConsumerState<_NimKey> {
-  final _value = TextEditingController();
+class _AiProviderState extends ConsumerState<_AiProvider> {
+  final _endpoint = TextEditingController();
+  final _model = TextEditingController();
+  final _key = TextEditingController();
+  bool _hasCustom = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final config = await ref.read(keys).read();
+    if (!mounted) return;
+    setState(() {
+      _endpoint.text = config.endpoint;
+      _model.text = config.model;
+      _hasCustom = config.endpoint.isNotEmpty;
+      if (config.key.isNotEmpty) _key.text = config.key;
+    });
+  }
+
   @override
   void dispose() {
-    _value.dispose();
+    _endpoint.dispose();
+    _model.dispose();
+    _key.dispose();
     super.dispose();
   }
 
-  Future<void> save(String key) async {
+  Future<void> _save() async {
+    final endpoint = _endpoint.text.trim();
+    final model = _model.text.trim();
+    if (endpoint.isNotEmpty && !endpoint.startsWith('https://')) {
+      context.notice(
+        context.tr(
+          'Endpoint must start with https://',
+          'يجب أن يبدأ العنوان بـ https://',
+        ),
+      );
+      return;
+    }
+    if (endpoint.isNotEmpty && model.isEmpty) {
+      context.notice(context.tr('Enter a model name', 'أدخل اسم النموذج'));
+      return;
+    }
     try {
-      await ref.read(keys).put(key);
+      await ref.read(keys).put((
+        endpoint: endpoint,
+        model: model,
+        key: _key.text.trim(),
+      ));
       if (!mounted) return;
-      _value.clear();
-      ref.invalidate(hasKey);
+      setState(() => _hasCustom = endpoint.isNotEmpty);
+      ref.invalidate(aiReady);
       ref.invalidate(arrangement);
       context.notice(context.tr('Settings saved', 'حُفظت الإعدادات'));
     } catch (_) {
@@ -108,46 +150,103 @@ class _NimKeyState extends ConsumerState<_NimKey> {
     }
   }
 
+  void _preset(String endpoint, String model) => setState(() {
+    _endpoint.text = endpoint;
+    _model.text = model;
+  });
+
   @override
   Widget build(BuildContext c) {
-    final present = ref.watch(hasKey).value ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('NVIDIA NIM', style: c.type.titleLarge),
+        Text(
+          c.tr('AI provider', 'موفر الذكاء الاصطناعي'),
+          style: c.type.titleLarge,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          c.tr(
+            'Studio works out of the box. Add your own OpenAI-compatible endpoint to override it — stored only on this device.',
+            'يعمل الاستوديو مباشرة. أضف عنوان أي موفر متوافق مع OpenAI لتجاوزه — يُحفظ على هذا الجهاز فقط.',
+          ),
+          style: c.type.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final preset in [
+              (
+                'Pollinations',
+                'https://text.pollinations.ai/openai',
+                'openai-fast',
+              ),
+              (
+                'NVIDIA NIM',
+                'https://integrate.api.nvidia.com/v1',
+                'meta/llama-3.3-70b-instruct',
+              ),
+              ('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
+              (
+                'Gemini',
+                'https://generativelanguage.googleapis.com/v1beta/openai',
+                'gemini-2.5-flash',
+              ),
+            ])
+              ActionChip(
+                label: Text(preset.$1),
+                onPressed: () => _preset(preset.$2, preset.$3),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _endpoint,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: c.tr('Endpoint', 'العنوان'),
+            hintText: 'https://api.openai.com/v1',
+          ),
+        ),
         const SizedBox(height: 10),
         TextField(
-          controller: _value,
+          controller: _model,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: c.tr('Model', 'النموذج'),
+            hintText: 'gpt-4o-mini',
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _key,
           obscureText: true,
           autocorrect: false,
           enableSuggestions: false,
           decoration: InputDecoration(
-            hintText: present
-                ? c.tr('Replace saved key', 'تغيير المفتاح')
-                : 'nvapi-…',
+            labelText: c.tr('API key (optional)', 'مفتاح API (اختياري)'),
+            hintText: _hasCustom
+                ? c.tr('Saved on this device', 'محفوظ على الجهاز')
+                : 'sk-…',
           ),
         ),
         Wrap(
           children: [
             TextButton(
-              onPressed: () {
-                final key = _value.text.trim();
-                if (!key.startsWith('nvapi-') || key.length < 12) {
-                  c.notice(
-                    c.tr(
-                      'Enter a valid NVIDIA API key',
-                      'أدخل مفتاح NVIDIA صالحاً',
-                    ),
-                  );
-                  return;
-                }
-                save(key);
-              },
-              child: Text(c.tr('Save key', 'حفظ المفتاح')),
+              onPressed: _save,
+              child: Text(c.tr('Save provider', 'حفظ الموفر')),
             ),
-            if (present)
+            if (_hasCustom)
               TextButton(
-                onPressed: () => save(''),
+                onPressed: () async {
+                  _endpoint.clear();
+                  _model.clear();
+                  _key.clear();
+                  await _save();
+                },
                 child: Text(c.tr('Remove', 'إزالة')),
               ),
           ],
