@@ -12,7 +12,6 @@ import 'package:sonata/domain/verse.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:sonata/audio/conductor.dart';
 import 'package:sonata/data/server.dart';
-import 'package:sonata/audio/conductor.dart' show smartFadeMs;
 import 'package:sonata/audio/eq_presets.dart';
 import 'package:sonata/data/youtube.dart';
 import 'package:sonata/domain/m3u.dart';
@@ -215,6 +214,72 @@ void main() {
     });
   });
 
+  group('InnerTube search parsing', () {
+    test('parses compactVideoRenderer rows into Track.youtube shape', () {
+      final rows = parseInnerTubeSearch({
+        'contents': {
+          'sectionListRenderer': {
+            'contents': [
+              {
+                'itemSectionRenderer': {
+                  'contents': [
+                    {
+                      'compactVideoRenderer': {
+                        'videoId': 'ZKFwQFBwQFU',
+                        'title': {
+                          'runs': [
+                            {
+                              'text':
+                                  '50 Most Famous Pieces of Classical Music',
+                            },
+                          ],
+                        },
+                        'shortBylineText': {
+                          'runs': [
+                            {'text': 'HALIDONMUSIC'},
+                          ],
+                        },
+                        'lengthText': {
+                          'runs': [
+                            {'text': '4:11:04'},
+                          ],
+                        },
+                      },
+                    },
+                    {
+                      'compactVideoRenderer': {
+                        'videoId': 'ZKFwQFBwQFU',
+                        'title': {
+                          'runs': [
+                            {'text': 'duplicate must be dropped'},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(rows, hasLength(1));
+      expect(rows.single['videoId'], 'ZKFwQFBwQFU');
+      expect(rows.single['author'], 'HALIDONMUSIC');
+      expect(rows.single['lengthSeconds'], 15064);
+      final track = Track.youtube(rows.single);
+      expect(track?.id, 'youtube:ZKFwQFBwQFU');
+      expect(track?.ms, 15064000);
+    });
+
+    test('length labels parse to seconds', () {
+      expect(ytLengthSeconds('4:11:04'), 15064);
+      expect(ytLengthSeconds('12:34'), 754);
+      expect(ytLengthSeconds('45'), 45);
+      expect(ytLengthSeconds(''), 0);
+      expect(ytLengthSeconds('LIVE'), 0);
+    });
+  });
 
   group('Smart crossfade + EQ presets + scoring', () {
     test('smart fade quantizes to whole bars when tempos align', () {

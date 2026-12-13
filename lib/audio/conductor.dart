@@ -213,13 +213,48 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   ]) => browseChildren(library, parentMediaId);
 
   @override
-  Future<void> playMediaItem(MediaItem mediaItem) async {
-    final queued = tracks.indexWhere((t) => t.id == mediaItem.id);
+  Future<void> playMediaItem(MediaItem mediaItem) => _playById(mediaItem.id);
+
+  /// Android Auto/head-units dispatch playFromMediaId (not playMediaItem)
+  /// when a browsed track is tapped; without this override the default
+  /// handler is a no-op and Auto playback silently does nothing.
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) => _playById(mediaId);
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty) return;
+    final matches = (await library.device()).where(
+      (t) =>
+          t.title.toLowerCase().contains(needle) ||
+          t.artist.toLowerCase().contains(needle) ||
+          t.album.toLowerCase().contains(needle),
+    );
+    if (matches.isNotEmpty) await start(matches.toList(), 0);
+  }
+
+  @override
+  Future<void> playFromUri(Uri uri, [Map<String, dynamic>? extras]) =>
+      _playById(uri.toString());
+
+  Future<void> _playById(String id) async {
+    final queued = tracks.indexWhere((t) => t.id == id);
     if (queued >= 0) {
       await skipToQueueItem(queued);
       return;
     }
-    final found = await findTrack(library, mediaItem.id);
+    var found = await findTrack(library, id);
+    found ??= (await library.device())
+        .where((t) => t.uri.toString() == id)
+        .cast<Track?>()
+        .firstOrNull;
     if (found != null) await start([found], 0);
   }
 
