@@ -281,6 +281,30 @@ class AppDatabase extends _$AppDatabase {
       await m.createAll();
       await _createFts();
     },
+    // Drift routes both directions through onUpgrade. A downgrade
+    // here means a pre-scrap WIP build wrote this same file
+    // (`sonata.sqlite`) at user_version 2 with a different schema.
+    // That data was orphaned by the rebuild (tracks re-index from
+    // MediaStore on first scan); the default downgrade throws and
+    // the app cannot start, so drop everything and recreate at v1.
+    onUpgrade: (m, from, to) async {
+      if (from < to) return;
+      await customStatement('DROP TABLE IF EXISTS tracks_fts');
+      for (final table in const [
+        'list_entries',
+        'bookmarks',
+        'listens',
+        'lyrics',
+        'transitions',
+        'color_memory',
+        'lists',
+        'tracks',
+      ]) {
+        await m.deleteTable(table);
+      }
+      await m.createAll();
+      await _createFts();
+    },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
