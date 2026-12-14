@@ -1,0 +1,1569 @@
+/// Now-playing screen in every profile layout, plus the mini player.
+///
+/// Layouts follow `profile.layout.nowPlaying` (classic / immersive /
+/// lyricsFirst / videoFirst / minimal / driving); the immersive
+/// layout and the profile's player-background setting share the
+/// blurred-artwork backdrop (skipped when animations are disabled).
+/// Transport and the action row (bookmark, lyrics, queue, sound,
+/// sleep, A–B loop) are shared across layouts; driving mode keeps
+/// only prev/play/next/like at ≥72dp targets.
+///
+/// Navigation targets the go_router locations `/player`, `/queue`
+/// and `/lyrics` when a router is present, falling back to imperative
+/// pushes (the `/sound` route does not exist in the shell router yet,
+/// so Sound always pushes imperatively — see [_openRoute]).
+library;
+
+// Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
+// ignore_for_file: deprecated_member_use
+
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../audio/conductor.dart';
+import '../../audio/engine.dart';
+import '../../core/providers.dart';
+import '../../core/theme/sonata_tokens.dart';
+import '../../data/youtube/youtube_client.dart' show Chapter;
+import '../../domain/track.dart';
+import '../profile/sonata_profile.dart';
+import '../widgets/cover.dart';
+import 'lyrics_view.dart';
+import 'queue_view.dart';
+import 'seekbar.dart';
+import 'sound_screen.dart';
+
+// ---------------------------------------------------------------------------
+// Providers + pure helpers
+// ---------------------------------------------------------------------------
+
+/// Whether [track] is currently in the likes list. Errors degrade to
+/// false (the heart simply renders unfilled).
+final trackLikedProvider = FutureProvider.autoDispose.family<bool, String>((
+  ref,
+  trackId,
+) async {
+  try {
+    final entries = await ref
+        .watch(playlistRepositoryProvider)
+        .entries(kLikesList);
+    return entries.any((t) => t.id == trackId);
+  } catch (_) {
+    return false;
+  }
+});
+
+/// Chapters for a track id: YouTube tracks fetch description chapters
+/// through the conductor's client; anything else yields an empty list
+/// (no seekbar ticks, no chapters button).
+final trackChaptersProvider = FutureProvider.autoDispose
+    .family<List<Chapter>, String>((ref, trackId) async {
+      final conductor = ref.watch(conductorProvider);
+      Track? track;
+      for (final candidate in conductor.tracks) {
+        if (candidate.id == trackId) {
+          track = candidate;
+          break;
+        }
+      }
+      if (track == null || track.source != TrackSource.youtube) {
+        return const [];
+      }
+      final videoId = youtubeVideoIdFor(track);
+      if (videoId.isEmpty) return const [];
+      try {
+        final chapters = await conductor.youtube.fetchChapters(videoId);
+        return [...chapters]..sort((a, b) => a.startMs.compareTo(b.startMs));
+      } catch (_) {
+        return const [];
+      }
+    });
+
+/// Whether [track] can render as video in the video-first layout:
+/// YouTube tracks (video-only stream paired with the playing audio)
+/// and device video files (video MIME format or a `/video/` media
+/// URI).
+bool trackHasVideo(Track track) =>
+    track.source == TrackSource.youtube ||
+    (track.source == TrackSource.device &&
+        (track.format.toLowerCase().startsWith('video/') ||
+            track.id.contains('/video/')));
+
+SonataProfile _profileOf(WidgetRef ref) =>
+    ref.watch(settingsProvider).value?.profile ?? const SonataProfile();
+
+String? _gestureAction(SonataProfile profile, String key) =>
+    profile.gestures[key];
+
+/// Pushes [path] through go_router when one is present (and
+/// [useRouter] is set), otherwise pushes [fallback] imperatively so
+/// the surfaces also work under a plain [MaterialApp] in tests.
+void _openRoute(
+  BuildContext context,
+  String path,
+  WidgetBuilder fallback, {
+  Object? extra,
+  bool useRouter = true,
+}) {
+  if (useRouter && GoRouter.maybeOf(context) != null) {
+    context.push(path, extra: extra);
+    return;
+  }
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: fallback));
+}
+
+void _notice(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Toggles [track] in the likes list through the playlist repository,
+/// then refreshes [trackLikedProvider].
+Future<void> _toggleLike(
+  BuildContext context,
+  WidgetRef ref,
+  Track track,
+) async {
+  final repository = ref.read(playlistRepositoryProvider);
+  try {
+    final entries = await repository.entries(kLikesList);
+    final updated = entries.any((t) => t.id == track.id)
+        ? [
+            for (final t in entries)
+              if (t.id != track.id) t,
+          ]
+        : [...entries, track];
+    await repository.replaceEntries(kLikesList, updated);
+  } catch (_) {
+    if (context.mounted) _notice(context, 'Could not update favourites');
+    return;
+  }
+  ref.invalidate(trackLikedProvider(track.id));
+}
+
+String _sourceLabel(Track track) {
+  return switch (track.source) {
+    TrackSource.device => track.format.toUpperCase().replaceFirst('AUDIO/', ''),
+    TrackSource.radio => 'LIVE RADIO',
+    TrackSource.youtube => 'YOUTUBE MUSIC',
+    TrackSource.server => 'YOUR SERVER',
+    TrackSource.archive => 'INTERNET ARCHIVE',
+  };
+}
+
+/// Honest audio facts for the controls info line (DESIGN: bit-rate /
+/// sample-rate / format always visible): format, bitrate, sample
+/// rate and ReplayGain when known.
+String _trackInfoLine(Track track) {
+  final parts = <String>[];
+  if (track.format.isNotEmpty) parts.add(track.format.toUpperCase());
+  if (track.bitrate > 0) parts.add('${track.bitrate} kbps');
+  if (track.sampleRate > 0) parts.add('${track.sampleRate} Hz');
+  if (track.replayGainDb != 0) {
+    final sign = track.replayGainDb > 0 ? '+' : '';
+    parts.add('RG $sign${track.replayGainDb.toStringAsFixed(1)} dB');
+  }
+  return parts.join(' · ');
+}
+
+// ---------------------------------------------------------------------------
+// Player screen
+// ---------------------------------------------------------------------------
+
+class PlayerScreen extends ConsumerWidget {
+  const PlayerScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(playbackProvider);
+    final conductor = ref.watch(conductorProvider);
+    final profile = _profileOf(ref);
+    final track = conductor.current;
+    final layout = profile.layout.nowPlaying;
+
+    Widget withBackground(Widget child) {
+      final background = _playerBackground(context, track, profile, layout);
+      if (background == null) return child;
+      return Stack(
+        children: [
+          Positioned.fill(child: background),
+          child,
+        ],
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Now playing'),
+        actions: [
+          IconButton(
+            tooltip: 'Sound',
+            onPressed: () => _openRoute(
+              context,
+              '/sound',
+              (_) => const SoundScreen(),
+              // No /sound GoRoute exists in the shell router yet;
+              // push imperatively until integration adds one.
+              useRouter: false,
+            ),
+            icon: const Icon(Icons.equalizer),
+          ),
+          IconButton(
+            tooltip: 'Queue',
+            onPressed: () =>
+                _openRoute(context, '/queue', (_) => const QueueView()),
+            icon: const Icon(Icons.queue_music),
+          ),
+        ],
+      ),
+      body: track == null
+          ? const _EmptyQueue()
+          : SafeArea(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final wide =
+                      box.maxWidth > 640 && box.maxWidth > box.maxHeight;
+                  final controls = _Controls(conductor, track);
+
+                  Widget artwork(
+                    double size, {
+                    bool gestures = true,
+                    double? radius,
+                  }) => _Artwork(
+                    conductor: conductor,
+                    track: track,
+                    profile: profile,
+                    size: size,
+                    gestures: gestures,
+                    radius: radius,
+                  );
+
+                  if (layout == SonataNowPlayingLayout.driving) {
+                    return withBackground(
+                      _DrivingLayout(conductor: conductor, track: track),
+                    );
+                  }
+
+                  if (layout == SonataNowPlayingLayout.minimal) {
+                    return withBackground(
+                      ListView(
+                        padding: const EdgeInsets.all(22),
+                        children: [
+                          Row(
+                            children: [
+                              artwork(56, gestures: false, radius: 8),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      track.title,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      track.artist,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyLarge,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (conductor.failed) ...[
+                            const SizedBox(height: 16),
+                            _FailedBanner(onRetry: conductor.play),
+                          ],
+                          if (!track.isLive) ...[
+                            const SizedBox(height: 16),
+                            _Seek(conductor, track),
+                          ],
+                          const SizedBox(height: 14),
+                          _TransportRow(conductor),
+                        ],
+                      ),
+                    );
+                  }
+
+                  if (layout == SonataNowPlayingLayout.lyricsFirst &&
+                      !track.isLive) {
+                    final lower = ListView(
+                      padding: const EdgeInsets.fromLTRB(22, 12, 22, 22),
+                      children: [
+                        Row(
+                          children: [
+                            artwork(56, radius: 8),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    track.title,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    track.artist,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            _LikeButton(track),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        if (conductor.failed)
+                          _FailedBanner(onRetry: conductor.play),
+                        _Seek(conductor, track),
+                        const SizedBox(height: 8),
+                        _TransportRow(conductor),
+                        const SizedBox(height: 14),
+                        _ActionRow(conductor, track),
+                      ],
+                    );
+                    return withBackground(
+                      wide
+                          ? Row(
+                              children: [
+                                Expanded(child: LyricsBody(track)),
+                                Expanded(child: lower),
+                              ],
+                            )
+                          : Column(
+                              children: [
+                                Expanded(flex: 55, child: LyricsBody(track)),
+                                Expanded(flex: 45, child: lower),
+                              ],
+                            ),
+                    );
+                  }
+
+                  if (layout == SonataNowPlayingLayout.videoFirst &&
+                      trackHasVideo(track)) {
+                    return withBackground(
+                      ListView(
+                        padding: const EdgeInsets.all(22),
+                        children: [
+                          _EmbeddedVideo(
+                            conductor,
+                            track,
+                            key: ValueKey('video-${track.id}'),
+                          ),
+                          const SizedBox(height: 16),
+                          controls,
+                        ],
+                      ),
+                    );
+                  }
+
+                  if (layout == SonataNowPlayingLayout.immersive) {
+                    final size =
+                        (wide ? box.maxWidth * 0.32 : box.maxWidth - 56)
+                            .clamp(120.0, 280.0)
+                            .toDouble();
+                    return withBackground(
+                      ListView(
+                        padding: const EdgeInsets.all(22),
+                        children: [
+                          Center(child: artwork(size)),
+                          const SizedBox(height: 24),
+                          _GlassControls(child: controls),
+                        ],
+                      ),
+                    );
+                  }
+
+                  // Classic, plus the lyricsFirst (live) and
+                  // videoFirst (no video) fallbacks.
+                  final size = (wide ? box.maxWidth * 0.39 : box.maxWidth - 56)
+                      .clamp(100.0, 430.0)
+                      .toDouble();
+                  return withBackground(
+                    ListView(
+                      padding: const EdgeInsets.all(22),
+                      children: [
+                        if (wide)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              artwork(size),
+                              const SizedBox(width: 26),
+                              Expanded(child: controls),
+                            ],
+                          )
+                        else ...[
+                          Center(child: artwork(size)),
+                          const SizedBox(height: 24),
+                          controls,
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+    );
+  }
+}
+
+class _EmptyQueue extends StatelessWidget {
+  const _EmptyQueue();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.queue_music_outlined,
+              size: 56,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            Text('Your queue is empty', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              'Play something and it will show up here.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-bleed backdrop for the immersive layout (always blurred art)
+/// and for the classic-family layouts when the profile asks for
+/// artworkBlur/gradient. Null means no backdrop. With animations
+/// disabled the blur is skipped (static dim artwork only).
+Widget? _playerBackground(
+  BuildContext context,
+  Track? track,
+  SonataProfile profile,
+  SonataNowPlayingLayout layout,
+) {
+  if (track == null) return null;
+  final kind = layout == SonataNowPlayingLayout.immersive
+      ? SonataPlayerBackground.artworkBlur
+      : profile.layout.playerBackground;
+  switch (kind) {
+    case SonataPlayerBackground.none:
+      return null;
+    case SonataPlayerBackground.gradient:
+      final scheme = Theme.of(context).colorScheme;
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              scheme.primaryContainer.withValues(alpha: 0.55),
+              scheme.surface,
+            ],
+          ),
+        ),
+      );
+    case SonataPlayerBackground.artworkBlur:
+      final blur = !MediaQuery.of(context).disableAnimations;
+      final scheme = Theme.of(context).colorScheme;
+      final overlay =
+          (Theme.of(context).brightness == Brightness.dark
+                  ? Colors.black
+                  : scheme.surface)
+              .withValues(alpha: 0.45);
+      return LayoutBuilder(
+        builder: (context, box) {
+          final side = box.maxWidth > box.maxHeight
+              ? box.maxWidth
+              : box.maxHeight;
+          Widget art = Cover(track: track, size: side, radius: 0);
+          if (blur) {
+            art = ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: art,
+            );
+          }
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: ClipRect(
+                  child: Align(
+                    alignment: Alignment.center,
+                    child: OverflowBox(
+                      minWidth: side,
+                      maxWidth: side,
+                      minHeight: side,
+                      maxHeight: side,
+                      child: art,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned.fill(child: Container(color: overlay)),
+            ],
+          );
+        },
+      );
+  }
+}
+
+/// Frosted-glass wrapper for the immersive controls (plain translucent
+/// surface when animations/transparency reduction are on).
+class _GlassControls extends StatelessWidget {
+  const _GlassControls({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tokens =
+        Theme.of(context).extension<SonataTokens>() ?? SonataTokens.standard;
+    final glassy =
+        !MediaQuery.of(context).disableAnimations &&
+        !MediaQuery.of(context).accessibleNavigation;
+    final surface = Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer.withValues(alpha: glassy ? 0.55 : 0.85),
+        borderRadius: BorderRadius.circular(tokens.radiusXl),
+      ),
+      child: child,
+    );
+    if (!glassy) return surface;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(tokens.radiusXl),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: surface,
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Artwork + profile gesture dispatch
+// ---------------------------------------------------------------------------
+
+/// Hero artwork with the profile gesture table attached. Thresholds:
+/// horizontal velocity beyond ±120 for swipeLeft/swipeRight, vertical
+/// beyond 160 (down) for swipeDown. The seekbar owns its own
+/// horizontal drags; artwork drags only fire on release velocity, so
+/// the two never fight over the same gesture.
+class _Artwork extends ConsumerWidget {
+  const _Artwork({
+    required this.conductor,
+    required this.track,
+    required this.profile,
+    required this.size,
+    this.gestures = true,
+    this.radius,
+  });
+
+  final Conductor conductor;
+  final Track track;
+  final SonataProfile profile;
+  final double size;
+  final bool gestures;
+  final double? radius;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cover = Hero(
+      tag: 'cover',
+      child: Cover(track: track, size: size, radius: radius),
+    );
+    if (!gestures) return cover;
+    return GestureDetector(
+      onHorizontalDragEnd: (details) {
+        final velocity = details.primaryVelocity ?? 0;
+        if (velocity < -120) {
+          _dispatch(context, ref, 'swipeLeft');
+        } else if (velocity > 120) {
+          _dispatch(context, ref, 'swipeRight');
+        }
+      },
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) > 160) {
+          _dispatch(context, ref, 'swipeDown');
+        }
+      },
+      onDoubleTap: () => _dispatch(context, ref, 'doubleTap'),
+      onLongPress: () => _dispatch(context, ref, 'longPress'),
+      child: cover,
+    );
+  }
+
+  void _dispatch(BuildContext context, WidgetRef ref, String gestureKey) {
+    final action = _gestureAction(profile, gestureKey);
+    _runGestureAction(context, ref, conductor, track, action);
+  }
+}
+
+/// Runs one profile gesture action id. Unknown/`none` actions are
+/// no-ops; legacy aliases from the pre-rebuild profile vocabulary are
+/// accepted alongside the current ids.
+void _runGestureAction(
+  BuildContext context,
+  WidgetRef ref,
+  Conductor conductor,
+  Track track,
+  String? action,
+) {
+  switch (action) {
+    case 'nextTrack':
+    case 'next':
+      conductor.skipToNext();
+    case 'previousTrack':
+    case 'previous':
+      conductor.skipToPrevious();
+    case 'playPause':
+      if (conductor.playing) {
+        conductor.pause();
+      } else {
+        conductor.play();
+      }
+    case 'toggleLyrics':
+      if (!track.isLive) {
+        _openRoute(
+          context,
+          '/lyrics',
+          (_) => LyricsView(track: track),
+          extra: track,
+        );
+      }
+    case 'like':
+    case 'toggleFavorite':
+      _toggleLike(context, ref, track);
+    case 'bookmark':
+      () async {
+        await conductor.bookmark();
+        if (context.mounted) {
+          _notice(context, 'Bookmark · ${clock(conductor.engine.position)}');
+        }
+      }();
+    case 'openQueue':
+      _openRoute(context, '/queue', (_) => const QueueView());
+    case 'seekForward10':
+      conductor.seek(conductor.engine.position + const Duration(seconds: 10));
+    case 'seekBack10':
+      final back = conductor.engine.position - const Duration(seconds: 10);
+      conductor.seek(back.isNegative ? Duration.zero : back);
+    case 'pop':
+    case 'minimizePlayer':
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    case 'open':
+      _openRoute(context, '/player', (_) => const PlayerScreen());
+    case 'showTrackMenu':
+      _showTrackMenu(context, conductor, track);
+    case 'expandArtwork':
+      _showExpandedArtwork(context, track);
+    default:
+      break;
+  }
+}
+
+void _showTrackMenu(BuildContext context, Conductor conductor, Track track) {
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (sheetContext) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(title: Text(track.title), subtitle: Text(track.artist)),
+          if (!track.isLive)
+            ListTile(
+              leading: const Icon(Icons.lyrics_outlined),
+              title: const Text('Lyrics'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _openRoute(
+                  context,
+                  '/lyrics',
+                  (_) => LyricsView(track: track),
+                  extra: track,
+                );
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.queue_music),
+            title: const Text('Queue'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              _openRoute(context, '/queue', (_) => const QueueView());
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.equalizer),
+            title: const Text('Sound'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              _openRoute(
+                context,
+                '/sound',
+                (_) => const SoundScreen(),
+                useRouter: false,
+              );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.bookmark_add_outlined),
+            title: const Text('Bookmark here'),
+            onTap: () async {
+              Navigator.pop(sheetContext);
+              await conductor.bookmark();
+              if (context.mounted) {
+                _notice(
+                  context,
+                  'Bookmark · ${clock(conductor.engine.position)}',
+                );
+              }
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+void _showExpandedArtwork(BuildContext context, Track track) {
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(16),
+      child: GestureDetector(
+        onTap: () => Navigator.pop(dialogContext),
+        child: InteractiveViewer(child: Cover(track: track, size: 320)),
+      ),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Controls, transport, action row
+// ---------------------------------------------------------------------------
+
+/// Title/artist/info + seek + transport + action row shared by the
+/// classic, immersive and video layouts.
+class _Controls extends ConsumerWidget {
+  const _Controls(this.conductor, this.track);
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final info = _trackInfoLine(track);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${_sourceLabel(track)}     •     '
+          '${conductor.index + 1} / ${conductor.tracks.length}',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                track.title,
+                style: theme.textTheme.headlineMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            _LikeButton(track),
+          ],
+        ),
+        Text(
+          track.artist.isNotEmpty ? track.artist : 'Unknown artist',
+          style: theme.textTheme.bodyLarge,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (info.isNotEmpty)
+          Text(
+            info,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        const SizedBox(height: 10),
+        if (conductor.failed) _FailedBanner(onRetry: conductor.play),
+        if (!track.isLive) _Seek(conductor, track),
+        const SizedBox(height: 14),
+        _TransportRow(conductor),
+        const SizedBox(height: 14),
+        _ActionRow(conductor, track),
+      ],
+    );
+  }
+}
+
+/// Waveform seekbar wired to the conductor, with chapter ticks from
+/// [trackChaptersProvider].
+class _Seek extends ConsumerWidget {
+  const _Seek(this.conductor, this.track);
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final totalMs = conductor.engine.duration?.inMilliseconds ?? track.ms;
+    final chapters = track.isLive
+        ? const <Chapter>[]
+        : ref.watch(trackChaptersProvider(track.id)).value ?? const <Chapter>[];
+    return WaveformSeekbar(
+      key: ValueKey(track.id),
+      trackId: track.id,
+      positionStream: conductor.positionStream,
+      initialPosition: conductor.engine.position,
+      totalMs: totalMs,
+      onSeek: conductor.seek,
+      chapterFractions: chapterTickFractions([
+        for (final chapter in chapters) chapter.startMs,
+      ], totalMs),
+    );
+  }
+}
+
+class _FailedBanner extends StatelessWidget {
+  const _FailedBanner({required this.onRetry});
+
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.error_outline,
+            color: theme.colorScheme.onErrorContainer,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Playback failed',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onErrorContainer,
+              ),
+            ),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
+    );
+  }
+}
+
+class _LikeButton extends ConsumerWidget {
+  const _LikeButton(this.track);
+
+  final Track track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final liked = ref.watch(trackLikedProvider(track.id)).value ?? false;
+    final primary = Theme.of(context).colorScheme.primary;
+    return IconButton(
+      tooltip: liked ? 'Remove from favourites' : 'Add to favourites',
+      onPressed: () => _toggleLike(context, ref, track),
+      icon: Icon(
+        liked ? Icons.favorite : Icons.favorite_border,
+        color: liked ? primary : null,
+      ),
+    );
+  }
+}
+
+/// Circular play/pause transport button; shows a spinner while the
+/// conductor resolves a stream and a retry affordance after failure.
+class _PlayPauseButton extends StatelessWidget {
+  const _PlayPauseButton(this.conductor, {this.compact = false});
+
+  final Conductor conductor;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final failed = conductor.failed;
+    final active = conductor.playing;
+    final busy = conductor.resolving && !failed;
+    final Widget icon;
+    if (failed) {
+      icon = Icon(Icons.refresh, size: compact ? 22 : 34);
+    } else if (busy) {
+      icon = SizedBox.square(
+        dimension: compact ? 20 : 36,
+        child: CircularProgressIndicator(
+          color: scheme.onPrimary,
+          strokeWidth: 2,
+        ),
+      );
+    } else {
+      icon = Icon(
+        active ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        size: compact ? 23 : 42,
+      );
+    }
+    return IconButton.filled(
+      tooltip: failed
+          ? 'Retry'
+          : active
+          ? 'Pause'
+          : 'Play',
+      onPressed: failed || !active ? conductor.play : conductor.pause,
+      icon: icon,
+    );
+  }
+}
+
+/// Shuffle / previous / play-pause / next / repeat row.
+class _TransportRow extends StatelessWidget {
+  const _TransportRow(this.conductor);
+
+  final Conductor conductor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final loop = conductor.loopModeIndex;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              tooltip: 'Shuffle',
+              onPressed: conductor.shuffle,
+              icon: Icon(
+                Icons.shuffle,
+                color: conductor.shuffleOn ? scheme.primary : scheme.outline,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Previous',
+              onPressed: conductor.skipToPrevious,
+              icon: const Icon(Icons.skip_previous_rounded, size: 36),
+            ),
+            _PlayPauseButton(conductor),
+            IconButton(
+              tooltip: 'Next',
+              onPressed: conductor.skipToNext,
+              icon: const Icon(Icons.skip_next_rounded, size: 36),
+            ),
+            IconButton(
+              tooltip: loop == 2
+                  ? 'Repeat one'
+                  : loop == 1
+                  ? 'Repeat all'
+                  : 'Repeat off',
+              onPressed: conductor.cycleRepeat,
+              icon: Icon(
+                loop == 2 ? Icons.repeat_one : Icons.repeat,
+                color: loop == 0 ? scheme.outline : scheme.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bookmark / lyrics / chapters / A–B loop / queue / sound / sleep.
+class _ActionRow extends ConsumerWidget {
+  const _ActionRow(this.conductor, this.track);
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chapters = track.isLive
+        ? const <Chapter>[]
+        : ref.watch(trackChaptersProvider(track.id)).value ?? const <Chapter>[];
+    final sleepLabel = conductor.sleepActive
+        ? conductor.sleepDuration != null
+              ? clock(conductor.sleepDuration!)
+              : '${conductor.sleepTracksRemaining ?? 0} trk'
+        : 'Sleep';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Divider(),
+        Wrap(
+          alignment: WrapAlignment.spaceEvenly,
+          children: [
+            IconButton(
+              tooltip: 'Bookmark',
+              icon: const Icon(Icons.bookmark_add_outlined),
+              onPressed: () async {
+                await conductor.bookmark();
+                if (context.mounted) {
+                  _notice(
+                    context,
+                    'Bookmark · ${clock(conductor.engine.position)}',
+                  );
+                }
+              },
+            ),
+            if (!track.isLive)
+              TextButton.icon(
+                onPressed: () => _openRoute(
+                  context,
+                  '/lyrics',
+                  (_) => LyricsView(track: track),
+                  extra: track,
+                ),
+                icon: const Icon(Icons.lyrics_outlined),
+                label: const Text('Lyrics'),
+              ),
+            if (!track.isLive && chapters.isNotEmpty)
+              TextButton.icon(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  builder: (_) => _ChaptersSheet(conductor, chapters),
+                ),
+                icon: const Icon(Icons.list),
+                label: const Text('Chapters'),
+              ),
+            if (!track.isLive)
+              TextButton(
+                onPressed: conductor.loopPoints,
+                child: Text(
+                  conductor.pointA == null
+                      ? 'A – B'
+                      : conductor.pointB == null
+                      ? '${clock(conductor.pointA!)} – B'
+                      : '${clock(conductor.pointA!)} – '
+                            '${clock(conductor.pointB!)} ×',
+                ),
+              ),
+            TextButton.icon(
+              onPressed: () =>
+                  _openRoute(context, '/queue', (_) => const QueueView()),
+              icon: const Icon(Icons.queue_music),
+              label: const Text('Queue'),
+            ),
+            TextButton.icon(
+              onPressed: () => _openRoute(
+                context,
+                '/sound',
+                (_) => const SoundScreen(),
+                useRouter: false,
+              ),
+              icon: const Icon(Icons.equalizer),
+              label: const Text('Sound'),
+            ),
+            TextButton.icon(
+              onPressed: () => _showSleepSheet(context, conductor),
+              icon: const Icon(Icons.bedtime_outlined),
+              label: Text(sleepLabel),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+void _showSleepSheet(BuildContext context, Conductor conductor) {
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (sheetContext) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          for (final minutes in const [15, 30, 45, 60, 90])
+            ListTile(
+              title: Text('$minutes minutes'),
+              onTap: () {
+                conductor.sleep(Duration(minutes: minutes));
+                Navigator.pop(sheetContext);
+              },
+            ),
+          ListTile(
+            title: const Text('After this track'),
+            onTap: () {
+              conductor.sleepAfterTracks(1);
+              Navigator.pop(sheetContext);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.timer_off_outlined),
+            title: const Text('Cancel timer'),
+            onTap: () {
+              // Cancels the timed sleep; the conductor has no API to
+              // clear a track-count sleep (see integration notes).
+              conductor.sleep(null);
+              Navigator.pop(sheetContext);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Chapters list: tap seeks and closes.
+class _ChaptersSheet extends StatelessWidget {
+  const _ChaptersSheet(this.conductor, this.chapters);
+
+  final Conductor conductor;
+  final List<Chapter> chapters;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                'Chapters',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: chapters.length,
+              itemBuilder: (context, index) {
+                final chapter = chapters[index];
+                return ListTile(
+                  leading: const Icon(Icons.list),
+                  title: Text(chapter.title),
+                  subtitle: Text(
+                    clock(Duration(milliseconds: chapter.startMs)),
+                  ),
+                  onTap: () {
+                    conductor.seek(Duration(milliseconds: chapter.startMs));
+                    Navigator.pop(context);
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Driving layout
+// ---------------------------------------------------------------------------
+
+/// Driving mode: oversized targets only — title/artist at 28sp+,
+/// seekbar, and prev/play/next/like at ≥72dp.
+class _DrivingLayout extends StatelessWidget {
+  const _DrivingLayout({required this.conductor, required this.track});
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget bigButton({
+      required IconData icon,
+      required VoidCallback? onPressed,
+      required String tooltip,
+      double dimension = 72,
+      bool filled = false,
+    }) {
+      final iconWidget = Icon(icon, size: dimension * 0.55);
+      final button = filled
+          ? IconButton.filled(
+              tooltip: tooltip,
+              onPressed: onPressed,
+              style: IconButton.styleFrom(minimumSize: Size.square(dimension)),
+              icon: iconWidget,
+            )
+          : IconButton(
+              tooltip: tooltip,
+              onPressed: onPressed,
+              iconSize: dimension * 0.55,
+              style: IconButton.styleFrom(minimumSize: Size.square(dimension)),
+              icon: iconWidget,
+            );
+      return button;
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const SizedBox(height: 24),
+        Text(
+          track.title,
+          style: theme.textTheme.headlineLarge?.copyWith(
+            fontSize: 32,
+            fontWeight: FontWeight.w800,
+          ),
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          track.artist,
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontSize: 24,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 32),
+        if (conductor.failed) _FailedBanner(onRetry: conductor.play),
+        if (!track.isLive)
+          WaveformSeekbar(
+            trackId: track.id,
+            positionStream: conductor.positionStream,
+            initialPosition: conductor.engine.position,
+            totalMs: conductor.engine.duration?.inMilliseconds ?? track.ms,
+            onSeek: conductor.seek,
+            height: 64,
+          ),
+        const SizedBox(height: 32),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            bigButton(
+              icon: Icons.skip_previous_rounded,
+              onPressed: conductor.skipToPrevious,
+              tooltip: 'Previous',
+            ),
+            bigButton(
+              icon: conductor.playing
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+              onPressed: conductor.playing ? conductor.pause : conductor.play,
+              tooltip: conductor.playing ? 'Pause' : 'Play',
+              dimension: 88,
+              filled: true,
+            ),
+            bigButton(
+              icon: Icons.skip_next_rounded,
+              onPressed: conductor.skipToNext,
+              tooltip: 'Next',
+            ),
+            _DrivingLikeButton(track, dimension: 72),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _DrivingLikeButton extends ConsumerWidget {
+  const _DrivingLikeButton(this.track, {required this.dimension});
+
+  final Track track;
+  final double dimension;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final liked = ref.watch(trackLikedProvider(track.id)).value ?? false;
+    return IconButton(
+      tooltip: liked ? 'Remove from favourites' : 'Add to favourites',
+      onPressed: () => _toggleLike(context, ref, track),
+      style: IconButton.styleFrom(minimumSize: Size.square(dimension)),
+      icon: Icon(
+        liked ? Icons.favorite : Icons.favorite_border,
+        size: dimension * 0.55,
+        color: liked ? Theme.of(context).colorScheme.primary : null,
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Embedded video (video-first layout)
+// ---------------------------------------------------------------------------
+
+/// Embedded video surface for the video-first layout. Attaching the
+/// video source must never restart or pause the playing audio, and
+/// clearing it on unmount must leave audio running — only the fork's
+/// video surface is touched ([PlaybackEngine.setVideoSource]).
+class _EmbeddedVideo extends ConsumerStatefulWidget {
+  const _EmbeddedVideo(this.conductor, this.track, {super.key});
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  ConsumerState<_EmbeddedVideo> createState() => _EmbeddedVideoState();
+}
+
+class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  @override
+  void didUpdateWidget(_EmbeddedVideo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id) {
+      unawaited(_restart());
+    }
+  }
+
+  Future<void> _restart() async {
+    if (mounted) setState(() => _error = null);
+    await widget.conductor.engine.setVideoSource(null);
+    await _start();
+  }
+
+  Future<void> _start() async {
+    final track = widget.track;
+    final conductor = widget.conductor;
+    try {
+      final ({Uri uri, bool videoOnly, Map<String, String>? headers}) source;
+      if (track.source == TrackSource.youtube) {
+        final videoId = youtubeVideoIdFor(track);
+        final resolved = videoId.isEmpty
+            ? null
+            : await conductor.youtube.resolveVideo(videoId);
+        if (!mounted) return;
+        if (resolved == null) {
+          setState(() => _error = StateError('No video stream'));
+          return;
+        }
+        source = (
+          uri: Uri.parse(resolved),
+          videoOnly: true,
+          headers: const {'Range': 'bytes=0-'},
+        );
+      } else {
+        source = (uri: track.uri, videoOnly: false, headers: null);
+      }
+      await conductor.engine.setVideoSource(
+        EngineSource(uri: source.uri, headers: source.headers),
+        videoOnly: source.videoOnly,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(widget.conductor.engine.setVideoSource(null));
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (_error != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Cover(track: widget.track, size: 200),
+          const SizedBox(height: 16),
+          Text(
+            'Video unavailable for this track.',
+            style: theme.textTheme.bodyMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () {
+              setState(() => _error = null);
+              unawaited(_start());
+            },
+            child: const Text('Retry'),
+          ),
+        ],
+      );
+    }
+    return StreamBuilder<VideoInfo?>(
+      stream: widget.conductor.engine.videoInfoStream,
+      builder: (context, snapshot) {
+        final info = snapshot.data;
+        if (info == null || !info.initialized) {
+          return AspectRatio(
+            aspectRatio: 16 / 9,
+            child: ColoredBox(
+              color: theme.colorScheme.surfaceContainer,
+              child: const Center(child: CircularProgressIndicator()),
+            ),
+          );
+        }
+        return AspectRatio(
+          aspectRatio: info.aspectRatio,
+          child: Texture(textureId: info.textureId),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Mini player
+// ---------------------------------------------------------------------------
+
+/// Compact now-playing bar for the shell: artwork thumb, title/artist,
+/// play/pause, next and a thin progress line. Tap opens the full
+/// player (`/player` via go_router when present, an imperative push
+/// otherwise); swipe-up runs the profile's swipeUp gesture (open
+/// queue by default).
+class MiniPlayer extends ConsumerWidget {
+  const MiniPlayer({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(playbackProvider);
+    final conductor = ref.watch(conductorProvider);
+    final profile = _profileOf(ref);
+    final track = conductor.current;
+    if (track == null) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final tokens = theme.extension<SonataTokens>() ?? SonataTokens.standard;
+    final scheme = theme.colorScheme;
+
+    return Material(
+      color: scheme.surfaceContainer,
+      child: GestureDetector(
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -100) {
+            _runGestureAction(
+              context,
+              ref,
+              conductor,
+              track,
+              _gestureAction(profile, 'swipeUp'),
+            );
+          }
+        },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: () =>
+                  _openRoute(context, '/player', (_) => const PlayerScreen()),
+              child: SizedBox(
+                height: tokens.miniPlayerHeight,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    Hero(
+                      tag: 'cover',
+                      child: Cover(track: track, size: 46),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            track.title,
+                            style: theme.textTheme.titleSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            conductor.failed
+                                ? 'Playback failed — tap play to retry'
+                                : track.artist,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    _PlayPauseButton(conductor, compact: true),
+                    IconButton(
+                      tooltip: 'Next',
+                      onPressed: conductor.skipToNext,
+                      icon: const Icon(Icons.skip_next),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+              ),
+            ),
+            StreamBuilder<Duration>(
+              stream: conductor.positionStream,
+              initialData: conductor.engine.position,
+              builder: (context, snapshot) {
+                final totalMs =
+                    conductor.engine.duration?.inMilliseconds ?? track.ms;
+                final positionMs = snapshot.data?.inMilliseconds ?? 0;
+                return LinearProgressIndicator(
+                  value: totalMs > 0
+                      ? playbackFraction(positionMs, totalMs)
+                      : null,
+                  minHeight: 2,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

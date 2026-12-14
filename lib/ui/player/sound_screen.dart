@@ -1,0 +1,788 @@
+/// Sound screen: device EQ, loudness, speed/pitch/volume, per-track
+/// overrides, presets, crossfade, ReplayGain and SponsorBlock.
+///
+/// Bound to the conductor's sound model (`lib/audio/sound_control.dart`
+/// as landed): [SoundSettings] carries `volume`, `speed`, `pitch`,
+/// `skipSilence`, `eqEnabled`, `eqGains` (per-band dB; empty = the
+/// band layout is unknown yet), `loudnessEnabled` and
+/// `loudnessGainDb` (−20..20). The global section edits the global
+/// profile via `setGlobalSound`; the this-track section edits sparse
+/// [SoundOverrides] merged onto the stored per-track override, so
+/// untouched fields keep inheriting the global.
+///
+/// Device EQ preset chips use the local canonical 10-band curves
+/// below, mapped onto the device bands by nearest log band
+/// ([gainsForPreset]); the conductor's own preset list (built-ins +
+/// user presets) applies full settings via `applySoundPreset`.
+///
+/// Sliders are controlled widgets with local drag state: commits fire
+/// on change-end only, so the thumb never snaps back mid-drag while
+/// the conductor persists asynchronously.
+library;
+
+// Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../audio/conductor.dart' show Conductor, kReplayGainEnabledKey;
+import '../../audio/engine.dart';
+import '../../audio/sound_control.dart';
+import '../../core/providers.dart';
+
+// ---------------------------------------------------------------------------
+// Device EQ presets + pure mapping helpers (unit-tested)
+// ---------------------------------------------------------------------------
+
+/// A named 10-band EQ preset (gains in dB at the canonical bands).
+typedef DeviceEqPreset = ({String name, List<double> gains});
+
+/// Canonical band center frequencies (Hz) for [kDeviceEqPresets].
+const List<double> kCanonicalEqFrequencies = [
+  31,
+  62,
+  125,
+  250,
+  500,
+  1000,
+  2000,
+  4000,
+  8000,
+  16000,
+];
+
+/// Built-in device EQ presets over the canonical 10 bands. Mapped
+/// onto whatever bands the device exposes via [gainsForPreset].
+const List<DeviceEqPreset> kDeviceEqPresets = [
+  (name: 'Flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+  (name: 'Rock', gains: [5, 4, 3, 1, -1, -1, 1, 3, 4, 5]),
+  (name: 'Pop', gains: [-1, 2, 4, 5, 5, 4, 2, 1, 2, 2]),
+  (name: 'Jazz', gains: [3, 2, 1, 2, -1, -1, 0, 2, 3, 4]),
+  (name: 'Classical', gains: [4, 3, 2, 1, -1, -1, 0, 2, 4, 4]),
+  (name: 'Electronic', gains: [5, 6, 2, 0, -1, 1, 0, 2, 6, 7]),
+  (name: 'Bass', gains: [7, 9, 6, 3, 0, 0, 0, 0, 0, 0]),
+  (name: 'Treble', gains: [0, 0, 0, 0, 0, 1, 3, 6, 8, 9]),
+  (name: 'Vocal', gains: [-3, -2, -1, 2, 5, 6, 5, 3, 1, 0]),
+];
+
+double _clampDb(double v, double lo, double hi) {
+  final low = lo <= hi ? lo : hi;
+  final high = lo <= hi ? hi : lo;
+  if (!v.isFinite) return 0.0.clamp(low, high).toDouble();
+  return v.clamp(low, high).toDouble();
+}
+
+/// Maps [preset] onto device [bandFrequenciesHz] by nearest log band,
+/// clamped to [[minDb], [maxDb]]. A 10-gain preset maps through the
+/// canonical table; any other length maps proportionally by index.
+/// An empty frequency list yields an empty result.
+List<double> gainsForPreset(
+  DeviceEqPreset preset,
+  List<double> bandFrequenciesHz, {
+  required double minDb,
+  required double maxDb,
+}) {
+  if (bandFrequenciesHz.isEmpty || preset.gains.isEmpty) return const [];
+  int nearestCanonical(double freq) {
+    var best = 0;
+    var bestDist = double.infinity;
+    for (var i = 0; i < kCanonicalEqFrequencies.length; i++) {
+      final ratio = freq / kCanonicalEqFrequencies[i];
+      final dist = ratio >= 1 ? ratio : 1 / ratio;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  final mapped = <double>[];
+  for (var i = 0; i < bandFrequenciesHz.length; i++) {
+    final gainsIndex = preset.gains.length == kCanonicalEqFrequencies.length
+        ? nearestCanonical(bandFrequenciesHz[i])
+        : (i * preset.gains.length / bandFrequenciesHz.length)
+              .round()
+              .clamp(0, preset.gains.length - 1)
+              .toInt();
+    mapped.add(_clampDb(preset.gains[gainsIndex], minDb, maxDb));
+  }
+  return mapped;
+}
+
+/// Maps stored per-band gains onto the device bands for display:
+/// same length applies 1:1, the canonical 10 gains map by nearest
+/// log band, any other length maps proportionally. All clamped.
+List<double> mapStoredGainsToDeviceBands(
+  List<double> storedGains,
+  List<double> bandFrequenciesHz, {
+  required double minDb,
+  required double maxDb,
+}) {
+  if (bandFrequenciesHz.isEmpty || storedGains.isEmpty) return const [];
+  if (storedGains.length == bandFrequenciesHz.length) {
+    return [for (final g in storedGains) _clampDb(g, minDb, maxDb)];
+  }
+  return gainsForPreset(
+    (name: '', gains: storedGains),
+    bandFrequenciesHz,
+    minDb: minDb,
+    maxDb: maxDb,
+  );
+}
+
+/// Gains to display for one editor section: the stored gains mapped
+/// onto the device bands, falling back to the live device gains while
+/// nothing is stored, else zeros. Empty device bands → empty display.
+List<double> soundBandGainsForDisplay({
+  required List<double> storedGains,
+  required List<double> liveGains,
+  required List<double> bandFrequenciesHz,
+  required double minDb,
+  required double maxDb,
+}) {
+  if (bandFrequenciesHz.isEmpty) return const [];
+  if (storedGains.isNotEmpty) {
+    return mapStoredGainsToDeviceBands(
+      storedGains,
+      bandFrequenciesHz,
+      minDb: minDb,
+      maxDb: maxDb,
+    );
+  }
+  if (liveGains.isNotEmpty) {
+    return mapStoredGainsToDeviceBands(
+      liveGains,
+      bandFrequenciesHz,
+      minDb: minDb,
+      maxDb: maxDb,
+    );
+  }
+  return [for (var i = 0; i < bandFrequenciesHz.length; i++) 0.0];
+}
+
+/// [displayGains] with band [index] replaced by [gainDb] clamped to
+/// the device range. Out-of-range indices return a copy unchanged.
+List<double> soundBandGainsWithBand(
+  List<double> displayGains,
+  int index,
+  double gainDb, {
+  required double minDb,
+  required double maxDb,
+}) {
+  if (displayGains.isEmpty) return const [];
+  final next = [...displayGains];
+  if (index >= 0 && index < next.length) {
+    next[index] = _clampDb(gainDb, minDb, maxDb);
+  }
+  return next;
+}
+
+/// Sparse per-track patch helpers: merge one field over the stored
+/// override (null = none yet) so untouched fields stay unset and keep
+/// inheriting the global profile.
+SoundOverrides _patch(SoundOverrides? current, SoundOverrides patch) =>
+    (current ?? const SoundOverrides()).merge(patch);
+
+SoundOverrides soundOverrideWithVolume(SoundOverrides? current, double v) =>
+    _patch(current, SoundOverrides(volume: v));
+
+SoundOverrides soundOverrideWithSpeed(SoundOverrides? current, double v) =>
+    _patch(current, SoundOverrides(speed: v));
+
+SoundOverrides soundOverrideWithPitch(SoundOverrides? current, double v) =>
+    _patch(current, SoundOverrides(pitch: v));
+
+SoundOverrides soundOverrideWithSkipSilence(SoundOverrides? current, bool v) =>
+    _patch(current, SoundOverrides(skipSilence: v));
+
+SoundOverrides soundOverrideWithEqEnabled(SoundOverrides? current, bool v) =>
+    _patch(current, SoundOverrides(eqEnabled: v));
+
+SoundOverrides soundOverrideWithEqGains(
+  SoundOverrides? current,
+  List<double> v,
+) => _patch(current, SoundOverrides(eqGains: v));
+
+SoundOverrides soundOverrideWithLoudnessEnabled(
+  SoundOverrides? current,
+  bool v,
+) => _patch(current, SoundOverrides(loudnessEnabled: v));
+
+SoundOverrides soundOverrideWithLoudnessGainDb(
+  SoundOverrides? current,
+  double v,
+) => _patch(current, SoundOverrides(loudnessGainDb: v));
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
+
+/// Prefs key for the SponsorBlock switch. The conductor loads segment
+/// data best-effort today; the switch persists the preference here
+/// for the skipper to honor.
+const String kSponsorBlockPrefsKey = 'sponsorblock';
+
+class SoundScreen extends ConsumerStatefulWidget {
+  const SoundScreen({super.key});
+
+  @override
+  ConsumerState<SoundScreen> createState() => _SoundScreenState();
+}
+
+class _SoundScreenState extends ConsumerState<SoundScreen> {
+  /// In-progress slider drags by control key (`g.speed`, `t.bands`, …).
+  final _dragValues = <String, double>{};
+  final _dragBands = <String, List<double>>{};
+
+  bool _replayGain = true;
+  bool _sponsorBlock = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final prefs = ref.read(prefsProvider);
+    _replayGain = prefs.getBool(kReplayGainEnabledKey) ?? true;
+    _sponsorBlock = prefs.getBool(kSponsorBlockPrefsKey) ?? true;
+  }
+
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _slider({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required ValueChanged<double> onChanged,
+    required ValueChanged<double> onChangeEnd,
+  }) => Column(
+    children: [
+      Text(label),
+      Slider(
+        min: min,
+        max: max,
+        divisions: divisions,
+        value: value.clamp(min, max).toDouble(),
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
+      ),
+    ],
+  );
+
+  /// Scalar slider bound to a drag key; [commit] runs on change-end
+  /// only. The conductor updates its in-memory settings synchronously
+  /// when a commit starts, so clearing the drag right after invoking
+  /// [commit] shows the committed value without waiting on storage.
+  Widget _boundSlider(
+    String dragKey,
+    String Function(double shown) label,
+    double value, {
+    required double min,
+    required double max,
+    required int divisions,
+    required Future<void> Function(double value) commit,
+  }) {
+    final shown = (_dragValues[dragKey] ?? value).clamp(min, max).toDouble();
+    return _slider(
+      label: label(shown),
+      value: shown,
+      min: min,
+      max: max,
+      divisions: divisions,
+      onChanged: (v) => setState(() => _dragValues[dragKey] = v),
+      onChangeEnd: (v) {
+        final pending = commit(v);
+        setState(() => _dragValues.remove(dragKey));
+        pending.catchError((_) {});
+      },
+    );
+  }
+
+  Widget _boundBandSlider(
+    String dragKey,
+    int index,
+    List<double> displayGains, {
+    required String title,
+    required double min,
+    required double max,
+    required Future<void> Function(List<double> gains) commit,
+  }) {
+    final gains = _dragBands[dragKey] ?? displayGains;
+    if (index >= gains.length) return const SizedBox.shrink();
+    final shown = gains[index].clamp(min, max).toDouble();
+    return _slider(
+      label: '$title   ${shown.toStringAsFixed(1)} dB',
+      value: shown,
+      min: min,
+      max: max,
+      divisions: 30,
+      onChanged: (v) => setState(() {
+        final next = [...(_dragBands[dragKey] ?? displayGains)];
+        if (index < next.length) next[index] = v;
+        _dragBands[dragKey] = next;
+      }),
+      onChangeEnd: (v) {
+        final edited = soundBandGainsWithBand(
+          _dragBands[dragKey] ?? displayGains,
+          index,
+          v,
+          minDb: min,
+          maxDb: max,
+        );
+        final pending = commit(edited);
+        setState(() => _dragBands.remove(dragKey));
+        pending.catchError((_) {});
+      },
+    );
+  }
+
+  /// EQ switch + band sliders for one section. [bands] is the latest
+  /// device snapshot; while it is empty (player not activated yet)
+  /// only the [showStatus] section explains the wait.
+  Widget _eqControls(
+    BuildContext context, {
+    required bool showStatus,
+    required String bandDragKey,
+    required List<BandHandle> bands,
+    required bool enabled,
+    required List<double> displayGains,
+    required ValueChanged<bool> onEqChanged,
+    required Future<void> Function(List<double> gains) onBandsCommit,
+  }) {
+    if (bands.isEmpty) {
+      return showStatus
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Equalizer bands appear once playback starts. '
+                'Start a track and reopen Sound.',
+              ),
+            )
+          : const SizedBox.shrink();
+    }
+    final minDb = bands.first.minDb;
+    final maxDb = bands.first.maxDb;
+    return Column(
+      children: [
+        SwitchListTile(
+          title: const Text('Equalizer'),
+          value: enabled,
+          onChanged: onEqChanged,
+        ),
+        if (enabled)
+          for (var i = 0; i < bands.length; i++)
+            _boundBandSlider(
+              bandDragKey,
+              i,
+              displayGains,
+              title: '${bands[i].centerFrequency.round()} Hz',
+              min: minDb,
+              max: maxDb,
+              commit: onBandsCommit,
+            ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader(BuildContext context, String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
+    child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+  );
+
+  Future<void> _savePresetDialog(Conductor conductor) async {
+    final controller = TextEditingController();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Save current as preset'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(labelText: 'Preset name'),
+          onSubmitted: (v) => Navigator.pop(dialogContext, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || picked == null) return;
+    final name = picked.trim();
+    if (name.isEmpty) {
+      _notice('Enter a preset name');
+      return;
+    }
+    try {
+      await conductor.savePreset(name, conductor.globalSound);
+    } on ArgumentError {
+      _notice('Invalid preset name');
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _confirmDeletePreset(Conductor conductor, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete preset?'),
+        content: Text(name),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await conductor.deletePreset(name);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final conductor = ref.watch(conductorProvider);
+    // Rebuild on conductor revisions so bound values track external
+    // applies (preset taps, track changes), not just local drags.
+    ref.watch(playbackProvider);
+    final global = conductor.globalSound;
+    final track = conductor.current;
+    final trackId = track?.id ?? '';
+    final effective = conductor.effectiveSoundFor(track);
+    final trackOverride = trackId.isEmpty
+        ? null
+        : conductor.itemSoundFor(trackId);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sound')),
+      body: StreamBuilder<List<BandHandle>>(
+        stream: conductor.equalizer.bandsStream,
+        initialData: conductor.eqBands,
+        builder: (context, snapshot) {
+          final bands = snapshot.data ?? conductor.eqBands;
+          final frequencies = [for (final b in bands) b.centerFrequency];
+          final liveGains = [for (final b in bands) b.gainDb];
+          final minDb = bands.isEmpty ? -12.0 : bands.first.minDb;
+          final maxDb = bands.isEmpty ? 12.0 : bands.first.maxDb;
+          final globalDisplay = soundBandGainsForDisplay(
+            storedGains: global.eqGains,
+            liveGains: liveGains,
+            bandFrequenciesHz: frequencies,
+            minDb: minDb,
+            maxDb: maxDb,
+          );
+          final trackDisplay = soundBandGainsForDisplay(
+            storedGains: effective.eqGains,
+            liveGains: liveGains,
+            bandFrequenciesHz: frequencies,
+            minDb: minDb,
+            maxDb: maxDb,
+          );
+
+          Future<void> setGlobal(SoundSettings sound) =>
+              conductor.setGlobalSound(sound);
+          Future<void> setTrack(SoundOverrides patch) =>
+              conductor.setItemSound(trackId, patch);
+
+          return ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              // --- All tracks (global profile) ---
+              _sectionHeader(context, 'All tracks'),
+              _boundSlider(
+                'g.volume',
+                (v) => 'Volume   ${(v * 100).round()}%',
+                global.volume,
+                min: 0,
+                max: 1,
+                divisions: 20,
+                commit: (v) => setGlobal(global.copyWith(volume: v)),
+              ),
+              _boundSlider(
+                'g.speed',
+                (v) => 'Speed   ${v.toStringAsFixed(2)}×',
+                global.speed,
+                min: 0.5,
+                max: 2,
+                divisions: 30,
+                commit: (v) => setGlobal(global.copyWith(speed: v)),
+              ),
+              _boundSlider(
+                'g.pitch',
+                (v) => 'Pitch   ${v.toStringAsFixed(2)}×',
+                global.pitch,
+                min: 0.5,
+                max: 2,
+                divisions: 30,
+                commit: (v) => setGlobal(global.copyWith(pitch: v)),
+              ),
+              SwitchListTile(
+                title: const Text('Skip silence'),
+                value: global.skipSilence,
+                onChanged: (v) => setGlobal(global.copyWith(skipSilence: v)),
+              ),
+              SwitchListTile(
+                title: const Text('Loudness enhancer'),
+                subtitle: const Text('Dynamic range compression'),
+                value: global.loudnessEnabled,
+                onChanged: (v) =>
+                    setGlobal(global.copyWith(loudnessEnabled: v)),
+              ),
+              if (global.loudnessEnabled)
+                _boundSlider(
+                  'g.loudness',
+                  (v) => 'Loudness   ${v.toStringAsFixed(1)} dB',
+                  global.loudnessGainDb,
+                  min: -20,
+                  max: 20,
+                  divisions: 40,
+                  commit: (v) => setGlobal(global.copyWith(loudnessGainDb: v)),
+                ),
+              _eqControls(
+                context,
+                showStatus: true,
+                bandDragKey: 'g.bands',
+                bands: bands,
+                enabled: global.eqEnabled,
+                displayGains: globalDisplay,
+                onEqChanged: (v) => setGlobal(global.copyWith(eqEnabled: v)),
+                onBandsCommit: (gains) =>
+                    setGlobal(global.copyWith(eqGains: gains)),
+              ),
+
+              // --- This track (sparse override over the global) ---
+              if (track != null) ...[
+                _sectionHeader(context, 'This track'),
+                Text(
+                  track.title,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                if (trackOverride != null && !trackOverride.isEmpty)
+                  Text(
+                    'Has custom settings for this track',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                _boundSlider(
+                  't.volume',
+                  (v) => 'Volume   ${(v * 100).round()}%',
+                  effective.volume,
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  commit: (v) =>
+                      setTrack(soundOverrideWithVolume(trackOverride, v)),
+                ),
+                _boundSlider(
+                  't.speed',
+                  (v) => 'Speed   ${v.toStringAsFixed(2)}×',
+                  effective.speed,
+                  min: 0.5,
+                  max: 2,
+                  divisions: 30,
+                  commit: (v) =>
+                      setTrack(soundOverrideWithSpeed(trackOverride, v)),
+                ),
+                _boundSlider(
+                  't.pitch',
+                  (v) => 'Pitch   ${v.toStringAsFixed(2)}×',
+                  effective.pitch,
+                  min: 0.5,
+                  max: 2,
+                  divisions: 30,
+                  commit: (v) =>
+                      setTrack(soundOverrideWithPitch(trackOverride, v)),
+                ),
+                SwitchListTile(
+                  title: const Text('Skip silence'),
+                  value: effective.skipSilence,
+                  onChanged: (v) =>
+                      setTrack(soundOverrideWithSkipSilence(trackOverride, v)),
+                ),
+                SwitchListTile(
+                  title: const Text('Loudness enhancer'),
+                  value: effective.loudnessEnabled,
+                  onChanged: (v) => setTrack(
+                    soundOverrideWithLoudnessEnabled(trackOverride, v),
+                  ),
+                ),
+                if (effective.loudnessEnabled)
+                  _boundSlider(
+                    't.loudness',
+                    (v) => 'Loudness   ${v.toStringAsFixed(1)} dB',
+                    effective.loudnessGainDb,
+                    min: -20,
+                    max: 20,
+                    divisions: 40,
+                    commit: (v) => setTrack(
+                      soundOverrideWithLoudnessGainDb(trackOverride, v),
+                    ),
+                  ),
+                _eqControls(
+                  context,
+                  showStatus: false,
+                  bandDragKey: 't.bands',
+                  bands: bands,
+                  enabled: effective.eqEnabled,
+                  displayGains: trackDisplay,
+                  onEqChanged: (v) =>
+                      setTrack(soundOverrideWithEqEnabled(trackOverride, v)),
+                  onBandsCommit: (gains) =>
+                      setTrack(soundOverrideWithEqGains(trackOverride, gains)),
+                ),
+                TextButton(
+                  onPressed: () {
+                    conductor.clearItemSound(trackId);
+                    setState(() {
+                      _dragValues.removeWhere((k, _) => k.startsWith('t.'));
+                      _dragBands.remove('t.bands');
+                    });
+                  },
+                  child: const Text('Clear this track settings'),
+                ),
+              ],
+
+              // --- Presets ---
+              _sectionHeader(context, 'Presets'),
+              Text('EQ presets', style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in kDeviceEqPresets)
+                    ActionChip(
+                      label: Text(preset.name),
+                      onPressed: bands.isEmpty
+                          ? null
+                          : () {
+                              final gains = gainsForPreset(
+                                preset,
+                                frequencies,
+                                minDb: minDb,
+                                maxDb: maxDb,
+                              );
+                              conductor.setGlobalSound(
+                                global.copyWith(
+                                  eqEnabled: true,
+                                  eqGains: gains,
+                                ),
+                              );
+                            },
+                    ),
+                ],
+              ),
+              if (bands.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'EQ presets need the device bands — start a track first.',
+                  ),
+                ),
+              const SizedBox(height: 16),
+              Text(
+                'Saved presets',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in conductor.presets)
+                    GestureDetector(
+                      onLongPress: () =>
+                          _confirmDeletePreset(conductor, preset.name),
+                      child: ActionChip(
+                        label: Text(preset.name),
+                        onPressed: () =>
+                            conductor.applySoundPreset(preset.name),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => _savePresetDialog(conductor),
+                child: const Text('Save current as preset'),
+              ),
+              Text(
+                'Long-press a saved preset to delete it.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+
+              // --- Playback behaviour ---
+              _sectionHeader(context, 'Playback'),
+              const Text('Crossfade on skip'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final s in const [0, 3, 6, 12])
+                    ChoiceChip(
+                      label: Text(s == 0 ? 'Off' : '${s}s'),
+                      selected: conductor.crossfadeSeconds == s,
+                      onSelected: (_) => conductor.setCrossfadeSeconds(s),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                title: const Text('ReplayGain'),
+                subtitle: const Text('Match loudness between tracks'),
+                value: _replayGain,
+                onChanged: (v) async {
+                  setState(() => _replayGain = v);
+                  await ref
+                      .read(prefsProvider)
+                      .setBool(kReplayGainEnabledKey, v);
+                  // Re-apply the current track's volume so the change
+                  // is audible immediately, not at the next track.
+                  await conductor.refreshSoundForCurrent();
+                },
+              ),
+              SwitchListTile(
+                title: const Text('Skip sponsor segments'),
+                subtitle: const Text('YouTube only, via SponsorBlock'),
+                value: _sponsorBlock,
+                onChanged: (v) {
+                  setState(() => _sponsorBlock = v);
+                  ref.read(prefsProvider).setBool(kSponsorBlockPrefsKey, v);
+                },
+              ),
+              TextButton(
+                onPressed: () {
+                  conductor.setGlobalSound(const SoundSettings());
+                  conductor.setCrossfadeSeconds(0);
+                  setState(() {
+                    _dragValues.clear();
+                    _dragBands.clear();
+                  });
+                },
+                child: const Text('Reset sound'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
