@@ -7,10 +7,17 @@ import 'package:material_ui/material_ui.dart';
 import '../state.dart';
 import '../domain/track.dart';
 import '../data/library.dart';
+import '../data/musicbrainz.dart';
 
 import 'package:intl/intl.dart';
 
 import 'style.dart';
+
+/// Shared MusicBrainz client (device tracks, Recording screen): one
+/// instance per container so its 1 req/s limiter spans lookups.
+final musicBrainz = Provider<MusicBrainz>(
+  (ref) => MusicBrainz(ref.watch(http)),
+);
 
 class Cover extends ConsumerWidget {
   const Cover(this.track, {super.key, this.size = 54, this.radius = 6});
@@ -289,6 +296,7 @@ class Recording extends ConsumerStatefulWidget {
 class _RecordingState extends ConsumerState<Recording> {
   late Track _track;
   late final Future<int?> _dislikes;
+  bool _mbSearching = false;
   @override
   void initState() {
     super.initState();
@@ -307,6 +315,15 @@ class _RecordingState extends ConsumerState<Recording> {
       builder: (_) => _MetadataForm(_track),
     );
     if (updated == null || !mounted) return;
+    await _persistUpdated(updated);
+  }
+
+  /// The one save path for metadata edits (form and MusicBrainz fill
+  /// alike): rewrite MP3/FLAC tags when writable, persist via
+  /// [Library.updateMetadata], invalidate the same providers the form
+  /// always invalidated, rescan after a file write, then swap the
+  /// on-screen track and notice. Keep both callers on this sequence.
+  Future<void> _persistUpdated(Track updated) async {
     var writtenToFile = false;
     if (updated.format.toLowerCase().contains('mpeg') ||
         updated.format.toLowerCase().contains('flac')) {
@@ -329,6 +346,134 @@ class _RecordingState extends ConsumerState<Recording> {
                 'حُفظ في مكتبة سونارا (الملف للقراءة فقط)',
               ),
       );
+    }
+  }
+
+  /// MusicBrainz lookup assist: search by the current title/artist,
+  /// let the user pick a candidate, preview only the missing fields it
+  /// would fill, then persist through [_persistUpdated] exactly like a
+  /// form edit. Nothing is overwritten (see [applyMbFillMissing]) and
+  /// MBIDs are not stored in v1.
+  Future<void> _lookupMusicBrainz() async {
+    if (_mbSearching) return;
+    setState(() => _mbSearching = true);
+    try {
+      final results = await ref
+          .read(musicBrainz)
+          .searchRecording(title: _track.title, artist: _track.artist);
+      if (!mounted) return;
+      setState(() => _mbSearching = false);
+      if (results.isEmpty) {
+        context.notice(
+          context.tr(
+            'No MusicBrainz matches found',
+            'لم يتم العثور على نتائج في MusicBrainz',
+          ),
+        );
+        return;
+      }
+      final chosen = await showDialog<MbRecording>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(c.tr('MusicBrainz matches', 'نتائج MusicBrainz')),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final r in results)
+                  ListTile(
+                    title: Text(
+                      '${r.title} — ${r.artistDisplay}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      [
+                        if (r.album != null && r.album!.isNotEmpty) r.album!,
+                        if (r.year != null) '${r.year}',
+                        '${r.score.round()}%',
+                      ].join(' • '),
+                    ),
+                    trailing: Text('${r.score.round()}%'),
+                    onTap: () => Navigator.pop(c, r),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: Text(c.tr('Cancel', 'إلغاء')),
+            ),
+          ],
+        ),
+      );
+      if (chosen == null || !mounted) return;
+
+      final updated = applyMbFillMissing(_track, chosen);
+      final filled = <(String, String)>[
+        if (updated.title != _track.title)
+          (context.tr('Title', 'العنوان'), updated.title),
+        if (updated.artist != _track.artist)
+          (context.tr('Artist', 'الفنان'), updated.artist),
+        if (updated.album != _track.album)
+          (context.tr('Album', 'الألبوم'), updated.album),
+        if (updated.year != _track.year)
+          (context.tr('Year', 'السنة'), '${updated.year}'),
+        if (updated.number != _track.number)
+          (context.tr('Track', 'المقطع'), '${updated.number}'),
+        if (updated.disc != _track.disc)
+          (context.tr('Disc', 'القرص'), '${updated.disc}'),
+      ];
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(c.tr('Fill missing details', 'ملء التفاصيل المفقودة')),
+          content: filled.isEmpty
+              ? Text(
+                  c.tr(
+                    'No missing fields to fill',
+                    'لا توجد حقول مفقودة لملئها',
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final (label, value) in filled)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(label),
+                        subtitle: Text(value),
+                      ),
+                  ],
+                ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(
+                filled.isEmpty
+                    ? c.tr('Close', 'إغلاق')
+                    : c.tr('Cancel', 'إلغاء'),
+              ),
+            ),
+            if (filled.isNotEmpty)
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(c.tr('Apply', 'تطبيق')),
+              ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      await _persistUpdated(updated);
+    } catch (e) {
+      if (mounted) context.notice(context.error(e));
+    } finally {
+      if (mounted && _mbSearching) {
+        setState(() => _mbSearching = false);
+      }
     }
   }
 
@@ -422,6 +567,27 @@ class _RecordingState extends ConsumerState<Recording> {
                 title: Text(entry.key),
                 subtitle: Text(entry.value),
               ),
+          if (t.source == Source.device) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _mbSearching ? null : _lookupMusicBrainz,
+              icon: _mbSearching
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.search),
+              label: Text(
+                _mbSearching
+                    ? c.tr(
+                        'Searching MusicBrainz…',
+                        'جارٍ البحث في MusicBrainz…',
+                      )
+                    : c.tr('Look up MusicBrainz', 'البحث في MusicBrainz'),
+              ),
+            ),
+          ],
           if (t.source == Source.device) ...[
             const SizedBox(height: 16),
             Text(
