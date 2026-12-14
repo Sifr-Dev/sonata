@@ -521,23 +521,16 @@ class _MetadataFormState extends State<_MetadataForm> {
 
   void _submit() {
     if (!_key.currentState!.validate()) return;
-    final t = widget.track;
+    // copyWith keeps everything the form does not edit — path, file,
+    // bitrate, sample rate, ReplayGain, art, size, modified and ids.
     Navigator.pop(
       context,
-      Track(
-        t.id,
-        _title.text.trim(),
-        _artist.text.trim(),
+      widget.track.copyWith(
+        title: _title.text.trim(),
+        artist: _artist.text.trim(),
         album: _album.text.trim(),
-        ms: t.ms,
-        art: t.art,
-        folder: t.folder,
-        format: t.format,
-        year: int.tryParse(_year.text.trim()) ?? 0,
-        modified: t.modified,
-        size: t.size,
-        url: t.url,
         genre: _genre.text.trim(),
+        year: int.tryParse(_year.text.trim()) ?? 0,
         composer: _composer.text.trim(),
         bpm: int.tryParse(_bpm.text.trim()) ?? 0,
         disc: int.tryParse(_disc.text.trim()) ?? 0,

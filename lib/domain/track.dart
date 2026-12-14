@@ -64,31 +64,115 @@ class Track {
 
   bool get isFullLength => !live && !isPreview;
 
-  Track copyWith({String? url, String? title, String? artist, String? album}) =>
-      Track(
-        id,
-        title ?? this.title,
-        artist ?? this.artist,
-        album: album ?? this.album,
-        ms: ms,
-        art: art,
-        folder: folder,
-        format: format,
-        year: year,
-        number: number,
-        modified: modified,
-        size: size,
-        url: url ?? this.url,
-        genre: genre,
-        file: file,
-        path: path,
-        composer: composer,
-        bpm: bpm,
-        disc: disc,
-        bitrate: bitrate,
-        sampleRate: sampleRate,
-        replayGainDb: replayGainDb,
-      );
+  /// Copy of this track with the given fields replaced. Every field is
+  /// covered, so untouched enrichment metadata (path, file, bitrate,
+  /// sample rate, ReplayGain, composer, BPM, disc …) survives edits.
+  Track copyWith({
+    String? id,
+    String? title,
+    String? artist,
+    String? album,
+    int? ms,
+    String? art,
+    String? folder,
+    String? format,
+    int? year,
+    int? number,
+    int? modified,
+    int? size,
+    String? url,
+    String? genre,
+    String? file,
+    String? path,
+    String? composer,
+    int? bpm,
+    int? disc,
+    int? bitrate,
+    int? sampleRate,
+    double? replayGainDb,
+  }) => Track(
+    id ?? this.id,
+    title ?? this.title,
+    artist ?? this.artist,
+    album: album ?? this.album,
+    ms: ms ?? this.ms,
+    art: art ?? this.art,
+    folder: folder ?? this.folder,
+    format: format ?? this.format,
+    year: year ?? this.year,
+    number: number ?? this.number,
+    modified: modified ?? this.modified,
+    size: size ?? this.size,
+    url: url ?? this.url,
+    genre: genre ?? this.genre,
+    file: file ?? this.file,
+    path: path ?? this.path,
+    composer: composer ?? this.composer,
+    bpm: bpm ?? this.bpm,
+    disc: disc ?? this.disc,
+    bitrate: bitrate ?? this.bitrate,
+    sampleRate: sampleRate ?? this.sampleRate,
+    replayGainDb: replayGainDb ?? this.replayGainDb,
+  );
+
+  /// Value equality over every field: a track rebuilt from the database or
+  /// re-enriched with identical metadata compares equal, which keeps
+  /// `Track`-keyed family providers (e.g. `lyrics`) cached instead of
+  /// refetching on every list rebuild. Tracks with the same [id] but
+  /// different metadata stay distinct, matching how the UI treats edits.
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Track &&
+          other.id == id &&
+          other.title == title &&
+          other.artist == artist &&
+          other.album == album &&
+          other.ms == ms &&
+          other.art == art &&
+          other.folder == folder &&
+          other.format == format &&
+          other.year == year &&
+          other.number == number &&
+          other.modified == modified &&
+          other.size == size &&
+          other.url == url &&
+          other.genre == genre &&
+          other.file == file &&
+          other.path == path &&
+          other.composer == composer &&
+          other.bpm == bpm &&
+          other.disc == disc &&
+          other.bitrate == bitrate &&
+          other.sampleRate == sampleRate &&
+          other.replayGainDb == replayGainDb;
+
+  @override
+  int get hashCode => Object.hashAll([
+    id,
+    title,
+    artist,
+    album,
+    ms,
+    art,
+    folder,
+    format,
+    year,
+    number,
+    modified,
+    size,
+    url,
+    genre,
+    file,
+    path,
+    composer,
+    bpm,
+    disc,
+    bitrate,
+    sampleRate,
+    replayGainDb,
+  ]);
+
   Uri get uri => switch (source) {
     Source.device => Uri.parse(id),
     Source.radio ||
