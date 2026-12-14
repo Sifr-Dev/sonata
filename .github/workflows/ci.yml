@@ -103,13 +103,14 @@ jobs:
       # build smoke test, not a distributable.
       # Note: the first run downloads the NDK that flutter_taglib's build hook
       # and just_audio's native core compile against.
-      - name: Build release APK
-        run: flutter build apk --release
+      # Split-per-ABI: a universal fat APK is ~120MB; arm64 is ~26MB.
+      - name: Build release APKs (per ABI)
+        run: flutter build apk --release --split-per-abi
 
-      - name: Upload APK
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: sonata-app-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: sonata-split-apks
+          path: build/app/outputs/flutter-apk/app-*-release.apk
           if-no-files-found: error
           retention-days: 14
