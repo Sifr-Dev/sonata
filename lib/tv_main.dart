@@ -74,8 +74,7 @@ String tvProgressLabel(Duration position, Duration? duration) =>
 /// library or release AOT will not contain it. Add
 /// `export 'tv_main.dart';` to lib/main.dart (one line, out of this
 /// wave's scope) — the pragma then retains the entrypoint.
-@pragma('vm:entry-point')
-Future<void> tvMain() async {
+Future<void> runTvApp() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await Library.open();
   final prefs = await SharedPreferences.getInstance();

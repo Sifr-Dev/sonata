@@ -1,6 +1,5 @@
-// Re-export so the TV entrypoint (tvMain) is reachable from the root
-// library and retained in release AOT builds (TvActivity boots it).
-export 'tv_main.dart';
+// TvActivity boots tvMain (defined below in this root library, so the
+// entrypoint resolves in both debug kernel and release AOT snapshots).
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -37,9 +36,16 @@ import 'ui/style.dart';
 import 'ui/welcome.dart';
 import 'ui/studio.dart';
 import 'ui/settings.dart';
+import 'tv_main.dart' show runTvApp;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Cold launch via TvActivity (shared audio_service engine, initial
+  // route "/tv"): run the TV shell instead of the phone shell.
+  if (WidgetsBinding.instance.platformDispatcher.defaultRouteName == '/tv') {
+    await runTvApp();
+    return;
+  }
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
       'Noto',
