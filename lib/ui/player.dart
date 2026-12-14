@@ -711,7 +711,7 @@ class _TransportRow extends StatelessWidget {
               onPressed: p.shuffle,
               icon: Icon(
                 Icons.shuffle,
-                color: p.engine.shuffleModeEnabled
+                color: p.shuffleOn
                     ? c.colors.primary
                     : c.colors.outline,
               ),
@@ -1285,12 +1285,20 @@ class QueueView extends ConsumerWidget {
                     itemCount: p.tracks.length,
                     onReorderItem: (from, to) =>
                         p.move(from, to > from ? to + 1 : to),
-                    itemBuilder: (c, i) => Opacity(
-                      opacity: i < p.index ? 0.35 : 1,
-                      child: Song(
-                        p.tracks,
-                        i,
-                        key: ValueKey(p.tracks[i].id),
+                    // Key must be on the TOP-LEVEL returned widget or
+                    // ReorderableListView throws (blank page in release).
+                    // Occurrence suffix keeps duplicate tracks unique.
+                    itemBuilder: (c, i) {
+                      var occ = 0;
+                      for (var j = 0; j < i; j++) {
+                        if (p.tracks[j].id == p.tracks[i].id) occ++;
+                      }
+                      return Opacity(
+                        key: ValueKey('${p.tracks[i].id}#$occ'),
+                        opacity: i < p.index ? 0.35 : 1,
+                        child: Song(
+                          p.tracks,
+                          i,
                         onTap: () => p.skipToQueueItem(i),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -1308,8 +1316,9 @@ class QueueView extends ConsumerWidget {
                             ),
                           ],
                         ),
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],

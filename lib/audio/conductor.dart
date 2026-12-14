@@ -1055,9 +1055,44 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
   }
 
+  // Queue-level shuffle. The fork's engine.shuffle() throws
+  // IllegalArgumentException from setShuffleOrder for our concatenating
+  // AudioVideoSources (verified on device), so toggling physically
+  // reorders the queue (like shuffleQueue) and restores the saved order.
+  bool _shuffleOn = false;
+  List<Track>? _preShuffleTracks;
+  bool get shuffleOn => _shuffleOn;
+
   Future<void> shuffle() async {
-    if (!engine.shuffleModeEnabled) await engine.shuffle();
-    await engine.setShuffleModeEnabled(!engine.shuffleModeEnabled);
+    try {
+      if (!_shuffleOn) {
+        if (tracks.length < 2 || current == null) return;
+        _preShuffleTracks = List.of(tracks);
+        _shuffleOn = true;
+        await shuffleQueue();
+      } else {
+        _shuffleOn = false;
+        final cur = current;
+        final orig = _preShuffleTracks;
+        _preShuffleTracks = null;
+        if (cur == null || orig == null) {
+          _notify();
+          return;
+        }
+        final pos = engine.position;
+        final wasPlaying = engine.playing;
+        final idx = orig.indexWhere((t) => t.id == cur.id);
+        await start(
+          orig,
+          idx < 0 ? 0 : idx,
+          resumeMs: pos.inMilliseconds,
+          paused: !wasPlaying,
+        );
+      }
+    } catch (_) {
+      _shuffleOn = false;
+      _preShuffleTracks = null;
+    }
     _notify();
   }
 
