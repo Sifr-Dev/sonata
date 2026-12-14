@@ -1,7 +1,7 @@
 name: sonata
 description: "Sonata — a beautiful audiophile-grade music player for Android."
 publish_to: 'none'
-version: 1.3.0+27
+version: 1.3.1+28
 
 environment:
   sdk: ^3.14.3
