@@ -17,6 +17,7 @@ import 'package:flutter_taglib/flutter_taglib.dart';
 
 import 'data/library.dart';
 import 'data/color_util.dart';
+import 'data/db/repositories.dart';
 import 'ui/sonata_profile.dart';
 import 'data/server.dart';
 import 'domain/track.dart';
@@ -911,3 +912,34 @@ class Discovery extends AsyncNotifier<Results> {
 
 final discovery = AsyncNotifierProvider.autoDispose
     .family<Discovery, Results, Feed>(Discovery.new);
+
+// --- Drift repositories (Wave 5 dual-write cutover prep) -------------------
+//
+// These providers expose the Drift repositories over `AppDatabase`.
+// They default to null (unlike [library]/[preferences]/[conductor],
+// they never throw when unset): null means Drift is unavailable this
+// launch — either the one-time sqflite -> Drift import in main() has
+// not run/succeeded, or it failed and startup fell back to sqflite-
+// only. main() overrides each provider with the real repository only
+// after `ensureImported` succeeds and the same instance is attached
+// to `Library` via `attachDrift` for dual-writes.
+//
+// Reads still come from the sqflite [library] provider in this slice;
+// these exist so the next slice can flip reads to Drift (after
+// checking for null and falling back to sqflite) without rewiring
+// startup. Consumers must always null-check.
+
+/// Drift track catalogue, or null when Drift is not attached.
+final trackRepository = Provider<TrackRepository?>((_) => null);
+
+/// Drift playlists, or null when Drift is not attached.
+final playlistRepository = Provider<PlaylistRepository?>((_) => null);
+
+/// Drift listen history, or null when Drift is not attached.
+final listenRepository = Provider<ListenRepository?>((_) => null);
+
+/// Drift cached lyrics, or null when Drift is not attached.
+final lyricsRepository = Provider<LyricsRepository?>((_) => null);
+
+/// Drift bookmarks, or null when Drift is not attached.
+final bookmarkRepository = Provider<BookmarkRepository?>((_) => null);

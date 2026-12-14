@@ -5,15 +5,21 @@ import 'package:flutter/foundation.dart'
     show
         LicenseRegistry,
         LicenseEntryWithLineBreaks,
+        debugPrint,
         defaultTargetPlatform,
-        TargetPlatform;
+        TargetPlatform,
+        kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'audio/conductor.dart';
+import 'data/db/app_db.dart' hide Lyrics;
+import 'data/db/migration_gate.dart';
+import 'data/db/repositories.dart';
 import 'data/library.dart';
 import 'domain/track.dart';
 import 'state.dart';
@@ -40,6 +46,72 @@ Future<void> main() async {
   }
   final db = await Library.open();
   final prefs = await SharedPreferences.getInstance();
+  // Wave 5 dual-write prep: open Drift, run the one-time sqflite ->
+  // Drift import gate (before any repository writes, per its
+  // contract), then attach the repositories to Library so every
+  // sqflite write mirrors to Drift from now on. Reads stay on
+  // sqflite this slice. Any Drift failure falls back to sqflite-only:
+  // startup must never fail on Drift.
+  TrackRepository? driftTracks;
+  PlaylistRepository? driftPlaylists;
+  ListenRepository? driftListens;
+  LyricsRepository? driftLyrics;
+  BookmarkRepository? driftBookmarks;
+  AppDatabase? driftDb;
+  try {
+    final database = AppDatabase();
+    driftDb = database;
+    final tracksRepo = DriftTrackRepository(database);
+    final playlistsRepo = DriftPlaylistRepository(database);
+    final listensRepo = DriftListenRepository(database);
+    final lyricsRepo = DriftLyricsRepository(database);
+    final bookmarksRepo = DriftBookmarkRepository(database);
+    await ensureImported(
+      // Same file Library.open() uses (see Library.open path). A
+      // second, non-singleInstance connection: the gate closes the
+      // legacy handle it opens, and that must not close Library's.
+      openLegacy: () async => openDatabase(
+        p.join(await getDatabasesPath(), 'sonata.db'),
+        version: 2,
+        singleInstance: false,
+      ),
+      db: database,
+      isDone: () async => prefs.getBool('drift.imported.v1') ?? false,
+      markDone: () async {
+        await prefs.setBool('drift.imported.v1', true);
+      },
+    );
+    db.attachDrift(
+      tracks: tracksRepo,
+      playlists: playlistsRepo,
+      listens: listensRepo,
+      lyrics: lyricsRepo,
+      bookmarks: bookmarksRepo,
+    );
+    driftTracks = tracksRepo;
+    driftPlaylists = playlistsRepo;
+    driftListens = listensRepo;
+    driftLyrics = lyricsRepo;
+    driftBookmarks = bookmarksRepo;
+  } catch (e) {
+    if (!kReleaseMode) {
+      debugPrint('Drift migration/attach failed, sqflite-only: $e');
+    }
+    driftTracks = null;
+    driftPlaylists = null;
+    driftListens = null;
+    driftLyrics = null;
+    driftBookmarks = null;
+    final failedDb = driftDb;
+    driftDb = null;
+    if (failedDb != null) {
+      try {
+        await failedDb.close();
+      } catch (_) {
+        // Best-effort cleanup; startup continues sqflite-only either way.
+      }
+    }
+  }
   final target = defaultTargetPlatform;
   final useMediaSession =
       target == TargetPlatform.android || target == TargetPlatform.iOS;
@@ -64,6 +136,16 @@ Future<void> main() async {
         library.overrideWithValue(db),
         preferences.overrideWithValue(prefs),
         conductor.overrideWithValue(player),
+        // Null (Drift unavailable) keeps the providers' null defaults.
+        if (driftTracks != null) trackRepository.overrideWithValue(driftTracks),
+        if (driftPlaylists != null)
+          playlistRepository.overrideWithValue(driftPlaylists),
+        if (driftListens != null)
+          listenRepository.overrideWithValue(driftListens),
+        if (driftLyrics != null)
+          lyricsRepository.overrideWithValue(driftLyrics),
+        if (driftBookmarks != null)
+          bookmarkRepository.overrideWithValue(driftBookmarks),
       ],
       child: const Sonata(),
     ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../domain/track.dart';
 import 'catalog.dart' show Failure;
+import 'db/repositories.dart';
 
 class DeviceMusic {
   static const channel = MethodChannel('sonata/library');
@@ -110,6 +112,133 @@ typedef Listen = ({Track track, int count, int seconds, int last});
 class Library {
   Library(this.db);
   final Database db;
+
+  /// Drift repositories for best-effort dual-writes (see [attachDrift]).
+  /// Null until attached, and for any repo not passed to [attachDrift].
+  TrackRepository? _driftTracks;
+  PlaylistRepository? _driftPlaylists;
+  ListenRepository? _driftListens;
+  LyricsRepository? _driftLyrics;
+  BookmarkRepository? _driftBookmarks;
+
+  /// Attaches Drift repositories that mirror every successful sqflite
+  /// write from now on (Wave 5 dual-write cutover prep: writes go to
+  /// both stores, reads still come from sqflite in this slice).
+  ///
+  /// Each omitted/null repo stays detached; calling again replaces the
+  /// previous set wholesale. With no repos attached (the default) there
+  /// is zero behaviour change. Attached mirrors are unawaited and
+  /// best-effort: failures are swallowed and never break or delay the
+  /// sqflite path. Callers (main) must run the one-time sqflite -> Drift
+  /// import before attaching, so Drift starts as a faithful copy.
+  void attachDrift({
+    TrackRepository? tracks,
+    PlaylistRepository? playlists,
+    ListenRepository? listens,
+    LyricsRepository? lyrics,
+    BookmarkRepository? bookmarks,
+  }) {
+    _driftTracks = tracks;
+    _driftPlaylists = playlists;
+    _driftListens = listens;
+    _driftLyrics = lyrics;
+    _driftBookmarks = bookmarks;
+  }
+
+  /// Schedules a dual-write unawaited; any error is swallowed so a
+  /// Drift failure can never fail or delay the sqflite operation that
+  /// triggered it (that operation has already committed by then).
+  void _dualWrite(Future<void> Function() write) {
+    unawaited(() async {
+      try {
+        await write();
+      } catch (_) {
+        // Best-effort mirror: sqflite remains authoritative this slice.
+      }
+    }());
+  }
+
+  Future<void> _mirrorIndex(Set<String> previouslyKnown) async {
+    final repo = _driftTracks;
+    if (repo == null) return;
+    final current = await device();
+    await repo.upsertAll(current, available: true);
+    final currentIds = {for (final t in current) t.id};
+    for (final id in previouslyKnown.difference(currentIds)) {
+      await repo.setAvailable(id, false);
+    }
+  }
+
+  Future<void> _mirrorUpdateMetadata(Track track) async {
+    final repo = _driftTracks;
+    if (repo == null) return;
+    // byId existence check first: preserve Drift availability for a
+    // known row (available() membership is the only availability
+    // signal the repository exposes).
+    final existing = await repo.byId(track.id);
+    if (existing == null) {
+      // No Drift row yet: fall back to the sqflite row just updated.
+      // No sqflite row either means updateMetadata was a no-op there,
+      // so mirror that instead of inventing a Drift track.
+      final rows = await db.query(
+        'songs',
+        columns: ['available'],
+        where: 'id=?',
+        whereArgs: [track.id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      await repo.upsertAll([track], available: rows.first['available'] == 1);
+      return;
+    }
+    final wasAvailable = (await repo.available()).any((t) => t.id == track.id);
+    await repo.upsertAll([track], available: wasAvailable);
+  }
+
+  Future<void> _mirrorSave(String name, List<Track> tracks) async {
+    final repo = _driftPlaylists;
+    if (repo == null) return;
+    await repo.replaceEntries(name, tracks);
+  }
+
+  Future<void> _mirrorDelete(String name) async {
+    final repo = _driftPlaylists;
+    if (repo == null) return;
+    // deleteList itself guards the likes/session lists, like delete().
+    await repo.deleteList(name);
+  }
+
+  Future<void> _mirrorRecord(Track track, int seconds, int nowMs) async {
+    final listensRepo = _driftListens;
+    if (listensRepo != null) {
+      await listensRepo.record(track.id, seconds, nowMs);
+    }
+    // ListenRepository.record does not cache the track (it has none),
+    // so cache an unknown track as unavailable, mirroring _cache().
+    final tracksRepo = _driftTracks;
+    if (tracksRepo != null && await tracksRepo.byId(track.id) == null) {
+      await tracksRepo.upsertAll([track], available: false);
+    }
+  }
+
+  Future<void> _mirrorCacheLyrics(String id, String body) async {
+    final repo = _driftLyrics;
+    if (repo == null) return;
+    await repo.cache(id, body);
+  }
+
+  Future<void> _mirrorAddBookmark(String trackId, int ms) async {
+    final repo = _driftBookmarks;
+    if (repo == null) return;
+    await repo.add(trackId, ms);
+  }
+
+  Future<void> _mirrorDeleteBookmark(String trackId, int ms) async {
+    final repo = _driftBookmarks;
+    if (repo == null) return;
+    await repo.remove(trackId, ms);
+  }
+
   static Future<Library> open() async => Library(
     await openDatabase(
       p.join(await getDatabasesPath(), 'sonata.db'),
@@ -148,42 +277,54 @@ class Library {
 
   static const likes = '♥', session = '@queue';
   static Track _read(Map row) => Track.fromJson(jsonDecode(row['json']));
-  Future<void> index(List<Track> tracks) => db.transaction((tx) async {
-    final known = {
-      for (final row in await tx.query(
-        'songs',
-        columns: ['id', 'modified', 'json'],
-        where: 'available=1',
-      ))
-        row['id']: row,
-    };
-    final batch = tx.batch();
-    for (final t in tracks) {
-      // Seen tracks leave [known] either way, so they stay available;
-      // only ids never seen below are marked unavailable.
-      final existing = known.remove(t.id);
-      // Cheap pre-check: unchanged file (same modified stamp) keeps the
-      // stored row verbatim, with no jsonEncode compare. This preserves
-      // TagLib enrichment and metadata edits (updateMetadata writes only
-      // json) when a rescan carries the plain MediaStore row for an
-      // unchanged file — exactly what diff-before-TagLib sends. Changed
-      // rows (different modified) take the replace path below, unchanged.
-      if (existing != null && existing['modified'] == t.modified) {
-        continue;
+  Future<void> index(List<Track> tracks) async {
+    // Pre-index available ids, captured inside the transaction from
+    // the same `known` map the sqflite diff uses (only when attached).
+    Set<String>? previouslyKnown;
+    await db.transaction((tx) async {
+      final known = {
+        for (final row in await tx.query(
+          'songs',
+          columns: ['id', 'modified', 'json'],
+          where: 'available=1',
+        ))
+          row['id']: row,
+      };
+      if (_driftTracks != null) {
+        previouslyKnown = known.keys.whereType<String>().toSet();
       }
-      batch.insert('songs', {
-        'id': t.id,
-        'json': jsonEncode(t.toJson()),
-        'modified': t.modified,
-        'ordinal': -t.modified,
-        'available': 1,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      final batch = tx.batch();
+      for (final t in tracks) {
+        // Seen tracks leave [known] either way, so they stay available;
+        // only ids never seen below are marked unavailable.
+        final existing = known.remove(t.id);
+        // Cheap pre-check: unchanged file (same modified stamp) keeps the
+        // stored row verbatim, with no jsonEncode compare. This preserves
+        // TagLib enrichment and metadata edits (updateMetadata writes only
+        // json) when a rescan carries the plain MediaStore row for an
+        // unchanged file — exactly what diff-before-TagLib sends. Changed
+        // rows (different modified) take the replace path below, unchanged.
+        if (existing != null && existing['modified'] == t.modified) {
+          continue;
+        }
+        batch.insert('songs', {
+          'id': t.id,
+          'json': jsonEncode(t.toJson()),
+          'modified': t.modified,
+          'ordinal': -t.modified,
+          'available': 1,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final id in known.keys) {
+        batch.update('songs', {'available': 0}, where: 'id=?', whereArgs: [id]);
+      }
+      await batch.commit(noResult: true);
+    });
+    final before = previouslyKnown;
+    if (before != null) {
+      _dualWrite(() => _mirrorIndex(before));
     }
-    for (final id in known.keys) {
-      batch.update('songs', {'available': 0}, where: 'id=?', whereArgs: [id]);
-    }
-    await batch.commit(noResult: true);
-  });
+  }
 
   /// Persists display metadata edits for an indexed track. The next
   /// MediaStore scan keeps the edit until the underlying file changes.
@@ -194,6 +335,7 @@ class Library {
       where: 'id=?',
       whereArgs: [track.id],
     );
+    _dualWrite(() => _mirrorUpdateMetadata(track));
   }
 
   Future<List<Track>> device() async => (await db.query(
@@ -226,24 +368,31 @@ class Library {
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
-  Future<void> save(String name, List<Track> tracks) =>
-      db.transaction((tx) async {
-        final b = tx.batch();
-        b.insert('lists', {
-          'name': name,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
-        b.delete('entries', where: 'name=?', whereArgs: [name]);
-        for (final (i, t) in unique(tracks).indexed) {
-          _cache(b, t);
-          b.insert('entries', {'name': name, 'id': t.id, 'position': i});
-        }
-        await b.commit(noResult: true);
-      });
-  Future<void> delete(String name) => db.transaction((tx) async {
-    if (name == likes || name == session) return;
-    await tx.delete('entries', where: 'name=?', whereArgs: [name]);
-    await tx.delete('lists', where: 'name=?', whereArgs: [name]);
-  });
+  Future<void> save(String name, List<Track> tracks) async {
+    await db.transaction((tx) async {
+      final b = tx.batch();
+      b.insert('lists', {
+        'name': name,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      b.delete('entries', where: 'name=?', whereArgs: [name]);
+      for (final (i, t) in unique(tracks).indexed) {
+        _cache(b, t);
+        b.insert('entries', {'name': name, 'id': t.id, 'position': i});
+      }
+      await b.commit(noResult: true);
+    });
+    _dualWrite(() => _mirrorSave(name, tracks));
+  }
+
+  Future<void> delete(String name) async {
+    await db.transaction((tx) async {
+      if (name == likes || name == session) return;
+      await tx.delete('entries', where: 'name=?', whereArgs: [name]);
+      await tx.delete('lists', where: 'name=?', whereArgs: [name]);
+    });
+    _dualWrite(() => _mirrorDelete(name));
+  }
+
   Future<Playlists> lists({bool queue = false}) async {
     final rows = await db.rawQuery(
       '''SELECT l.name,s.json FROM lists l LEFT JOIN entries e ON e.name=l.name LEFT JOIN songs s ON s.id=e.id WHERE l.name ${queue ? '=' : '<>'} ? ORDER BY l.name,e.position''',
@@ -259,14 +408,13 @@ class Library {
 
   Future<void> record(Track t, int seconds) async {
     if (seconds <= 0) return;
+    // One stamp for both stores so the mirror matches the sqflite row.
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     final b = db.batch();
     _cache(b, t);
-    b.insert('listens', {
-      'id': t.id,
-      'stamp': DateTime.now().millisecondsSinceEpoch,
-      'seconds': seconds,
-    });
+    b.insert('listens', {'id': t.id, 'stamp': nowMs, 'seconds': seconds});
     await b.commit(noResult: true);
+    _dualWrite(() => _mirrorRecord(t, seconds, nowMs));
   }
 
   Future<List<Listen>> history([int days = 0]) async {
@@ -288,8 +436,10 @@ class Library {
     ];
   }
 
-  Future<void> addBookmark(String trackId, int ms) =>
-      db.insert('bookmarks', {'track': trackId, 'ms': ms});
+  Future<void> addBookmark(String trackId, int ms) async {
+    await db.insert('bookmarks', {'track': trackId, 'ms': ms});
+    _dualWrite(() => _mirrorAddBookmark(trackId, ms));
+  }
 
   Future<List<int>> bookmarks(String trackId) async => (await db.query(
     'bookmarks',
@@ -299,11 +449,14 @@ class Library {
     orderBy: 'ms',
   )).map((r) => r['ms'] as int).toList();
 
-  Future<void> deleteBookmark(String trackId, int ms) => db.delete(
-    'bookmarks',
-    where: 'track=? AND ms=?',
-    whereArgs: [trackId, ms],
-  );
+  Future<void> deleteBookmark(String trackId, int ms) async {
+    await db.delete(
+      'bookmarks',
+      where: 'track=? AND ms=?',
+      whereArgs: [trackId, ms],
+    );
+    _dualWrite(() => _mirrorDeleteBookmark(trackId, ms));
+  }
 
   /// Total listened seconds per hour of day (24 buckets, local time).
   Future<List<int>> hourlyCounts() async {
@@ -325,8 +478,11 @@ class Library {
             whereArgs: [id],
           )).firstOrNull?['body']
           as String?;
-  Future<void> cacheLyrics(String id, String text) => db.insert('lyric', {
-    'id': id,
-    'body': text,
-  }, conflictAlgorithm: ConflictAlgorithm.replace);
+  Future<void> cacheLyrics(String id, String text) async {
+    await db.insert('lyric', {
+      'id': id,
+      'body': text,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    _dualWrite(() => _mirrorCacheLyrics(id, text));
+  }
 }
