@@ -11,21 +11,34 @@
 /// strings are inline EN/AR pairs selected by the settings locale
 /// (see `_tr` below, mirroring `library_screen.dart`).
 ///
-/// INTEGRATION MOUNT POINTS (next wave, intentionally absent here —
-/// no dead tiles): Backup, Scrobbling, Jellyfin/server and
-/// Transitions settings sections. Add them as further entries in
-/// `SettingsScreen`'s section list once their backends land.
+/// INTEGRATION MOUNT POINTS: Backup and Integrations
+/// (ListenBrainz/Subsonic scrobbling, wave 10) are mounted below;
+/// Transitions settings remain absent (no dead tiles) until its
+/// backend lands.
 library;
 
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 // Stock material import pinned by docs/DESIGN.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart'
+    show SharedPreferences;
 
 import '../../audio/conductor.dart'
     show Conductor, kCrossfadeSecondsKey, kReplayGainEnabledKey;
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
+import '../../data/backup.dart';
+import '../../data/db/repositories.dart';
+import '../../data/scrobble.dart';
+import '../../domain/track.dart' show Track;
+import '../../state.dart' show httpProvider;
 import '../jellyfin_settings.dart';
 import '../player/sound_screen.dart' show kSponsorBlockPrefsKey;
 import '../profile/sonata_profile.dart';
@@ -135,6 +148,16 @@ const List<SettingsSectionMeta> kSettingsSections = <SettingsSectionMeta>[
     titleEn: 'Jellyfin server',
     titleAr: 'خادم Jellyfin',
   ),
+  SettingsSectionMeta(
+    id: 'integrations',
+    titleEn: 'Integrations',
+    titleAr: 'التكاملات',
+  ),
+  SettingsSectionMeta(
+    id: 'backup',
+    titleEn: 'Backup',
+    titleAr: 'النسخ الاحتياطي',
+  ),
   SettingsSectionMeta(id: 'about', titleEn: 'About', titleAr: 'حول التطبيق'),
 ];
 
@@ -166,6 +189,161 @@ String formatExcludedFolders(Iterable<String> folders) =>
     folders.map((f) => f.trim()).where((f) => f.isNotEmpty).join(', ');
 
 // ---------------------------------------------------------------------------
+// Wave 10 helpers: Integrations + Backup (pure, unit-tested in
+// test/wave10_settings_mounts_test.dart)
+// ---------------------------------------------------------------------------
+
+/// Pending-scrobble line for the Integrations section.
+String formatPendingScrobbles(int count, {required bool arabic}) {
+  if (arabic) return '$count من الاستماعات بانتظار الإرسال إلى ListenBrainz';
+  return count == 1
+      ? '1 listen waiting to send to ListenBrainz'
+      : '$count listens waiting to send to ListenBrainz';
+}
+
+/// Profile prefs keys carried by a backup (allowlist; only keys actually
+/// present in prefs are collected, and only these keys are restored).
+const List<String> kBackupProfileKeys = <String>[
+  'sonata.profile.v1',
+  'name',
+  'language',
+  'theme',
+  'black',
+  'dynamicColor',
+];
+
+/// Raw smart-playlists prefs key carried by a backup (JSON string).
+const String kSmartPlaylistsPrefsKey = 'smart.playlists.v1';
+
+bool _isBackupScalar(Object? v) => v is String || v is num || v is bool;
+
+/// JSON-encodable backup value for [v], or null when unsupported
+/// (string lists pass through; other lists do not).
+Object? _backupJsonValue(Object? v) {
+  if (_isBackupScalar(v)) return v;
+  if (v is List) {
+    final strings = v.whereType<String>().toList();
+    if (strings.length == v.length) return strings;
+  }
+  return null;
+}
+
+/// Raw prefs values for [kBackupProfileKeys] only (present keys, scalars
+/// and string lists), ready for `settingsSection(...)`. Unrelated prefs
+/// (tokens, queues, flags) never enter a backup.
+Map<String, Object?> collectBackupProfile(SharedPreferences prefs) {
+  final out = <String, Object?>{};
+  for (final key in kBackupProfileKeys) {
+    if (!prefs.containsKey(key)) continue;
+    final Object? value;
+    try {
+      value = prefs.get(key);
+    } catch (_) {
+      continue;
+    }
+    final json = _backupJsonValue(value);
+    if (json != null) out[key] = json;
+  }
+  return out;
+}
+
+/// Allowlist filter for a decoded backup `profile` section payload.
+Map<String, Object?> backupProfileToRestore(Object? payload) {
+  if (payload is! Map) return const <String, Object?>{};
+  final allowed = kBackupProfileKeys.toSet();
+  final out = <String, Object?>{};
+  for (final entry in payload.entries) {
+    final key = entry.key.toString();
+    if (!allowed.contains(key)) continue;
+    final json = _backupJsonValue(entry.value);
+    if (json != null) out[key] = json;
+  }
+  return out;
+}
+
+/// The smart-playlists string carried by a backup `smart` section
+/// (raw string payload, or a map holding [kSmartPlaylistsPrefsKey]).
+String? backupSmartValue(Object? payload) {
+  if (payload is String) return payload.isEmpty ? null : payload;
+  if (payload is Map) {
+    final value = payload[kSmartPlaylistsPrefsKey];
+    return value is String && value.isNotEmpty ? value : null;
+  }
+  return null;
+}
+
+/// Shapes per-track listen aggregates for `listensSection(...)`.
+Map<String, ({int count, int seconds, int lastMs})> listenShapeFromAggregates(
+  Iterable<ListenAgg> aggregates,
+) => <String, ({int count, int seconds, int lastMs})>{
+  for (final a in aggregates)
+    if (a.trackId.isNotEmpty)
+      a.trackId: (count: a.count, seconds: a.seconds, lastMs: a.lastMs),
+};
+
+/// Bookmarks section payload: trackId → bookmark positions (ms), empty
+/// tracks dropped. (backup.dart has no bookmarks builder; the raw map
+/// is the pinned shape.)
+Map<String, Object?> bookmarksSectionPayload(
+  Map<String, List<int>> bookmarksByTrackId,
+) => <String, Object?>{
+  for (final e in bookmarksByTrackId.entries)
+    if (e.value.isNotEmpty) e.key: List<int>.of(e.value),
+};
+
+String _twoDigits(int value) => value.toString().padLeft(2, '0');
+
+/// `sonata-backup-<yyyy-MM-dd>.sonatabak` export filename for [when].
+String backupExportFilename(DateTime when) =>
+    'sonata-backup-${when.year}-${_twoDigits(when.month)}-${_twoDigits(when.day)}.sonatabak';
+
+/// `yyyy-MM-dd HH:mm` rendering of a backup creation time.
+String formatBackupDateTime(DateTime when) =>
+    '${when.year}-${_twoDigits(when.month)}-${_twoDigits(when.day)} '
+    '${_twoDigits(when.hour)}:${_twoDigits(when.minute)}';
+
+/// Whether [bytes] carry the SNBK encrypted flag (header byte 5, bit 0),
+/// peeked before any decryption attempt.
+bool backupBytesEncrypted(List<int> bytes) =>
+    bytes.length > 5 && (bytes[5] & kBackupFlagEncrypted) != 0;
+
+/// Honest one-line message for a backup export/import failure.
+String backupErrorText(Object error, {required bool arabic}) {
+  final message = error.toString().toLowerCase();
+  if (message.contains('password') || message.contains('decrypt')) {
+    return arabic
+        ? 'كلمة المرور خاطئة أو النسخة الاحتياطية تالفة'
+        : 'Wrong password or corrupted backup';
+  }
+  return arabic
+      ? 'تعذّر إتمام العملية. حاول مرة أخرى.'
+      : 'Something went wrong. Please try again.';
+}
+
+/// One-line restore outcome (counts applied per section).
+String restoreResultText({
+  required int playlists,
+  required int skippedTracks,
+  required int lyrics,
+  required int bookmarks,
+  required int listens,
+  required int profileKeys,
+  required bool smart,
+  required bool arabic,
+}) {
+  if (arabic) {
+    final smartBit = smart ? '، القوائم الذكية' : '';
+    return 'تمت الاستعادة: $playlists قائمة تشغيل، تخطّي $skippedTracks مقطوعات، '
+        '$lyrics كلمات، $bookmarks إشارات مرجعية، $listens سجل استماع، '
+        'الملف الشخصي ($profileKeys مفاتيح)$smartBit';
+  }
+  final smartBit = smart ? ', smart playlists' : '';
+  return 'Restored: $playlists playlists, $skippedTracks tracks skipped, '
+      '$lyrics lyrics, $bookmarks bookmarks, $listens listen records, '
+      'profile ($profileKeys keys)$smartBit';
+}
+
+// ---------------------------------------------------------------------------
 // Localization (inline EN/AR pairs; see file header)
 // ---------------------------------------------------------------------------
 
@@ -186,6 +364,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _excludedController = TextEditingController();
+  final TextEditingController _lbTokenController = TextEditingController();
+  final TextEditingController _backupPasswordController =
+      TextEditingController();
   final FocusNode _nameFocus = FocusNode();
 
   String _query = '';
@@ -205,6 +386,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   int _minMs = 0;
   int _minKb = 0;
 
+  // Integrations (wave 10): mirrors of the Scrobbler prefs flags plus the
+  // ListenBrainz pending count (refreshed on open and after a flush).
+  bool _lbEnabled = false;
+  bool _subsonicEnabled = false;
+  int _pendingScrobbles = 0;
+  bool _integrationsBusy = false;
+
+  // Backup (wave 10).
+  bool _backupBusy = false;
+
+  Scrobbler? _ownScrobbler;
+
+  /// The conductor's shared [Scrobbler] when one is mounted (its queue
+  /// is live); otherwise a lazily built [Scrobbler] over prefs + the
+  /// shared http transport ([httpProvider] in lib/state.dart).
+  Scrobbler get _scrobbler =>
+      _tryConductor()?.scrobbler ??
+      (_ownScrobbler ??= Scrobbler(
+        prefs: ref.read(prefsProvider),
+        http: ref.read(httpProvider),
+      ));
+
   @override
   void initState() {
     super.initState();
@@ -221,6 +424,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _excludedController.text = _readExcludedFolders(prefs);
     _minMs = prefs.getInt(kSettingsMinDurationMsKey) ?? 0;
     _minKb = prefs.getInt(kSettingsMinSizeKbKey) ?? 0;
+    _lbEnabled = prefs.getBool(kScrobbleLbEnabledKey) ?? false;
+    _subsonicEnabled = prefs.getBool(kScrobbleSubsonicEnabledKey) ?? false;
+    _pendingScrobbles = ScrobbleQueue(prefs).length;
   }
 
   @override
@@ -228,6 +434,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _searchController.dispose();
     _nameController.dispose();
     _excludedController.dispose();
+    _lbTokenController.dispose();
+    _backupPasswordController.dispose();
     _nameFocus.dispose();
     super.dispose();
   }
@@ -271,6 +479,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Re-reads the durable ListenBrainz queue length from prefs (the
+  /// source of truth every Scrobbler instance persists to).
+  void _refreshPendingScrobbles() {
+    final count = ScrobbleQueue(ref.read(prefsProvider)).length;
+    if (mounted) setState(() => _pendingScrobbles = count);
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings =
@@ -308,6 +523,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       (meta: kSettingsSections[4], body: const JellyfinSection()),
       (
         meta: kSettingsSections[5],
+        body: _integrationsSection(context, settings, arabic, tokens),
+      ),
+      (
+        meta: kSettingsSections[6],
+        body: _backupSection(context, settings, arabic, tokens),
+      ),
+      (
+        meta: kSettingsSections[7],
         body: _aboutSection(context, settings, arabic, tokens),
       ),
     ];
@@ -923,7 +1146,806 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  // -- 5. About --------------------------------------------------------------
+  // -- 5. Integrations -------------------------------------------------------
+
+  void _setLbEnabled(bool value) {
+    setState(() => _lbEnabled = value);
+    _scrobbler.lbEnabled = value;
+  }
+
+  void _setSubsonicEnabled(bool value) {
+    setState(() => _subsonicEnabled = value);
+    _scrobbler.subsonicEnabled = value;
+  }
+
+  Future<void> _saveLbToken(bool arabic) async {
+    if (_integrationsBusy) return;
+    setState(() => _integrationsBusy = true);
+    final typed = _lbTokenController.text.trim();
+    try {
+      await _scrobbler.writeToken(typed);
+      if (!mounted) return;
+      _notice(
+        _tr(
+          arabic,
+          typed.isEmpty ? 'Token cleared' : 'Token saved',
+          typed.isEmpty ? 'مُسح الرمز' : 'حُفظ الرمز',
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        _notice(_tr(arabic, 'Could not save the token', 'تعذّر حفظ الرمز'));
+      }
+    } finally {
+      if (mounted) setState(() => _integrationsBusy = false);
+    }
+  }
+
+  Future<void> _testLbToken(bool arabic) async {
+    if (_integrationsBusy) return;
+    setState(() => _integrationsBusy = true);
+    try {
+      final typed = _lbTokenController.text.trim();
+      final token = typed.isNotEmpty ? typed : await _scrobbler.readToken();
+      if (!mounted) return;
+      if (token == null || token.isEmpty) {
+        _notice(
+          _tr(
+            arabic,
+            'Enter or save a ListenBrainz token first',
+            'أدخل رمز ListenBrainz أو احفظه أولاً',
+          ),
+        );
+        return;
+      }
+      final validMsg = _tr(
+        arabic,
+        'ListenBrainz token is valid',
+        'رمز ListenBrainz صالح',
+      );
+      final invalidMsg = _tr(
+        arabic,
+        'ListenBrainz token is invalid',
+        'رمز ListenBrainz غير صالح',
+      );
+      final failedMsg = _tr(
+        arabic,
+        'Could not validate the token. Check your connection.',
+        'تعذّر التحقق من الرمز. تحقق من الاتصال.',
+      );
+      try {
+        final response = await ref
+            .read(httpProvider)
+            .get<dynamic>(
+              '$kListenBrainzEndpoint/1/validate-token',
+              options: Options(
+                headers: <String, Object?>{'Authorization': 'Token $token'},
+              ),
+            );
+        final data = response.data;
+        final status = response.statusCode ?? 0;
+        final valid =
+            status >= 200 &&
+            status < 300 &&
+            data is Map &&
+            data['valid'] == true;
+        if (mounted) _notice(valid ? validMsg : invalidMsg);
+      } on DioException catch (error) {
+        if (!mounted) return;
+        _notice(error.response?.statusCode == 401 ? invalidMsg : failedMsg);
+      } catch (_) {
+        if (mounted) _notice(failedMsg);
+      }
+    } finally {
+      if (mounted) setState(() => _integrationsBusy = false);
+    }
+  }
+
+  Future<void> _submitScrobblesNow(bool arabic) async {
+    if (_integrationsBusy) return;
+    setState(() => _integrationsBusy = true);
+    try {
+      final submitted = await _scrobbler.flush();
+      if (!mounted) return;
+      _refreshPendingScrobbles();
+      final pending = _pendingScrobbles;
+      final String message;
+      if (submitted > 0) {
+        message = _tr(
+          arabic,
+          'Submitted $submitted listen(s) — $pending pending',
+          'أُرسل $submitted — ما زال $pending بانتظار الإرسال',
+        );
+      } else if (pending == 0) {
+        message = _tr(
+          arabic,
+          'Nothing waiting to submit',
+          'لا شيء بانتظار الإرسال',
+        );
+      } else {
+        message = _tr(
+          arabic,
+          'Could not submit listens — still $pending pending. '
+              'Check ListenBrainz is on and the token is saved.',
+          'تعذّر إرسال الاستماعات — ما زال $pending بانتظار الإرسال. '
+              'تحقق من تفعيل ListenBrainz وحفظ الرمز.',
+        );
+      }
+      _notice(message);
+    } finally {
+      if (mounted) setState(() => _integrationsBusy = false);
+    }
+  }
+
+  Widget _integrationsSection(
+    BuildContext context,
+    SettingsState settings,
+    bool arabic,
+    SonataTokens tokens,
+  ) {
+    final gap = SizedBox(height: tokens.spacingMd);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          title: const Text('ListenBrainz'),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Send your listening history to ListenBrainz',
+              'إرسال سجل الاستماع إلى ListenBrainz',
+            ),
+          ),
+          value: _lbEnabled,
+          onChanged: _integrationsBusy ? null : _setLbEnabled,
+        ),
+        TextField(
+          controller: _lbTokenController,
+          obscureText: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: _tr(arabic, 'ListenBrainz token', 'رمز ListenBrainz'),
+            helperText: _tr(
+              arabic,
+              'Saved securely on this device. Saving it empty clears '
+                  'the token.',
+              'يُحفظ بأمان على هذا الجهاز. حفظه فارغاً يمسح الرمز.',
+            ),
+            prefixIcon: const Icon(Icons.key_outlined),
+          ),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _saveLbToken(arabic),
+        ),
+        SizedBox(height: tokens.spacingSm),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: _integrationsBusy ? null : () => _saveLbToken(arabic),
+              icon: const Icon(Icons.save_outlined),
+              label: Text(_tr(arabic, 'Save token', 'حفظ الرمز')),
+            ),
+            OutlinedButton.icon(
+              onPressed: _integrationsBusy ? null : () => _testLbToken(arabic),
+              icon: const Icon(Icons.verified_outlined),
+              label: Text(_tr(arabic, 'Test token', 'اختبار الرمز')),
+            ),
+          ],
+        ),
+        gap,
+        Text(formatPendingScrobbles(_pendingScrobbles, arabic: arabic)),
+        SizedBox(height: tokens.spacingSm),
+        FilledButton.icon(
+          onPressed: _integrationsBusy
+              ? null
+              : () => _submitScrobblesNow(arabic),
+          icon: const Icon(Icons.cloud_upload_outlined),
+          label: Text(_tr(arabic, 'Submit now', 'إرسال الآن')),
+        ),
+        gap,
+        SwitchListTile(
+          title: Text(
+            _tr(arabic, 'Subsonic scrobbling', 'التسجيل في Subsonic'),
+          ),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Also report plays to your Subsonic server — set up that '
+                  'server in the server section above',
+              'أبلغ عن التشغيلات إلى خادم Subsonic أيضاً — هيّئ ذلك '
+                  'الخادم في قسم الخادم أعلاه',
+            ),
+          ),
+          value: _subsonicEnabled,
+          onChanged: _integrationsBusy ? null : _setSubsonicEnabled,
+        ),
+        if (_integrationsBusy) ...[gap, const LinearProgressIndicator()],
+      ],
+    );
+  }
+
+  // -- 6. Backup -------------------------------------------------------------
+
+  Future<Map<String, Object?>> _collectBackupSections() async {
+    final playlistsRepo = ref.read(playlistRepositoryProvider);
+    final tracksRepo = ref.read(trackRepositoryProvider);
+    final listensRepo = ref.read(listenRepositoryProvider);
+    final lyricsRepo = ref.read(lyricsRepositoryProvider);
+    final bookmarksRepo = ref.read(bookmarkRepositoryProvider);
+    final prefs = ref.read(prefsProvider);
+
+    List<String> names;
+    try {
+      names = await playlistsRepo.watchListNames().first;
+    } catch (_) {
+      names = await playlistsRepo.listNames();
+    }
+    final playlistData = <({String name, List<String> trackIds})>[];
+    final playlistTrackIds = <String>{};
+    for (final name in names) {
+      final ids = [for (final t in await playlistsRepo.entries(name)) t.id];
+      playlistTrackIds.addAll(ids);
+      playlistData.add((name: name, trackIds: ids));
+    }
+
+    final availableIds = [for (final t in await tracksRepo.available()) t.id];
+
+    final lyricsByTrack = <String, String>{};
+    for (final id in availableIds) {
+      final data = await lyricsRepo.get(id);
+      if (data != null && data.body.isNotEmpty) {
+        lyricsByTrack[data.trackId] = data.body;
+      }
+    }
+
+    final bookmarksByTrack = <String, List<int>>{};
+    for (final id in <String>{...availableIds, ...playlistTrackIds}) {
+      final rows = await bookmarksRepo.forTrack(id);
+      if (rows.isNotEmpty) {
+        bookmarksByTrack[id] = [for (final r in rows) r.ms];
+      }
+    }
+
+    final aggregates = await listensRepo.aggregates(limit: 100000);
+    final sections = <String, Object?>{
+      'playlists': playlistsSection(playlistData),
+      'lyrics': lyricsSection(lyricsByTrack),
+      'bookmarks': bookmarksSectionPayload(bookmarksByTrack),
+      'listens': listensSection(listenShapeFromAggregates(aggregates)),
+    };
+    final profile = collectBackupProfile(prefs);
+    if (profile.isNotEmpty) sections['profile'] = settingsSection(profile);
+    String? smart;
+    try {
+      smart = prefs.getString(kSmartPlaylistsPrefsKey);
+    } catch (_) {
+      smart = null;
+    }
+    if (smart != null && smart.isNotEmpty) sections['smart'] = smart;
+    return sections;
+  }
+
+  /// Writes [bytes] to a user-chosen `.sonatabak` file via the system
+  /// save dialog (file_picker 13: `saveFile` takes the bytes and
+  /// returns the saved [Uri], writing them itself — SAF on Android).
+  /// For `file://` results the write is verified/completed with
+  /// dart:io so a path-only picker cannot leave an empty file; when
+  /// `saveFile` throws, a directory-picker + manual write fallback
+  /// runs. False = cancelled or failed.
+  Future<bool> _saveBackupBytes(
+    Uint8List bytes,
+    String filename,
+    bool arabic,
+  ) async {
+    Uri? savedUri;
+    var saveThrew = false;
+    try {
+      savedUri = await FilePicker.saveFile(
+        dialogTitle: _tr(arabic, 'Save backup', 'حفظ النسخة الاحتياطية'),
+        fileName: filename,
+        bytes: bytes,
+        mimeType: 'application/octet-stream',
+      );
+    } catch (_) {
+      saveThrew = true;
+    }
+    if (savedUri != null) {
+      if (savedUri.scheme == 'file') {
+        try {
+          final file = File(savedUri.toFilePath());
+          if (await file.exists() && await file.length() == bytes.length) {
+            return true;
+          }
+          await file.writeAsBytes(bytes, flush: true);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (!saveThrew) return false; // User cancelled the save dialog.
+    Uri? dirUri;
+    try {
+      dirUri = await FilePicker.pickDirectory(
+        dialogTitle: _tr(
+          arabic,
+          'Choose backup folder',
+          'اختر مجلد النسخة الاحتياطية',
+        ),
+      );
+    } catch (_) {
+      dirUri = null;
+    }
+    // A content:// tree cannot be written with dart:io.
+    if (dirUri == null || dirUri.scheme != 'file') return false;
+    try {
+      await File(p.join(dirUri.toFilePath(), filename))
+          .writeAsBytes(bytes, flush: true);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _exportBackup(bool arabic) async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final sections = await _collectBackupSections();
+      final password = _backupPasswordController.text;
+      final bytes = await createBackup(
+        sectionsData: sections,
+        password: password.isEmpty ? null : password,
+      );
+      if (!mounted) return;
+      final saved = await _saveBackupBytes(
+        bytes,
+        backupExportFilename(DateTime.now()),
+        arabic,
+      );
+      if (!mounted) return;
+      _notice(
+        saved
+            ? _tr(arabic, 'Backup exported', 'تم تصدير النسخة الاحتياطية')
+            : _tr(
+                arabic,
+                'Backup export cancelled or failed',
+                'أُلغي تصدير النسخة الاحتياطية أو فشل',
+              ),
+      );
+    } catch (error) {
+      if (mounted) _notice(backupErrorText(error, arabic: arabic));
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<String?> _promptBackupPassword(bool arabic) async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          _tr(arabic, 'Backup password', 'كلمة مرور النسخة الاحتياطية'),
+        ),
+        content: TextField(
+          controller: controller,
+          obscureText: true,
+          autofocus: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: _tr(arabic, 'Password', 'كلمة المرور'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: Text(_tr(arabic, 'Continue', 'متابعة')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  Future<bool> _confirmRestore(RestorePlan plan, bool arabic) async {
+    String sectionLabel(String name) => switch (name) {
+      'playlists' => _tr(arabic, 'Playlists', 'قوائم التشغيل'),
+      'listens' => _tr(arabic, 'Listening history', 'سجل الاستماع'),
+      'lyrics' => _tr(arabic, 'Lyrics', 'الكلمات'),
+      'bookmarks' => _tr(arabic, 'Bookmarks', 'الإشارات المرجعية'),
+      'profile' => _tr(arabic, 'Profile settings', 'إعدادات الملف الشخصي'),
+      'smart' => _tr(arabic, 'Smart playlists', 'القوائم الذكية'),
+      _ => name,
+    };
+    final created = formatBackupDateTime(
+      DateTime.fromMillisecondsSinceEpoch(plan.createdAtMs).toLocal(),
+    );
+    final names = plan.counts.keys.toList()..sort();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          _tr(arabic, 'Restore backup?', 'استعادة النسخة الاحتياطية؟'),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${_tr(arabic, 'Created', 'أُنشئت في')}: $created'),
+              Text(
+                '${_tr(arabic, 'Encrypted', 'مشفرة')}: '
+                '${plan.encrypted ? _tr(arabic, 'yes', 'نعم') : _tr(arabic, 'no', 'لا')}',
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _tr(arabic, 'Contents', 'المحتويات'),
+                style: Theme.of(dialogContext).textTheme.titleSmall,
+              ),
+              if (names.isEmpty)
+                Text(
+                  _tr(arabic, 'No sections to restore', 'لا أقسام للاستعادة'),
+                ),
+              for (final name in names)
+                Text('${sectionLabel(name)}: ${plan.counts[name]}'),
+              const SizedBox(height: 12),
+              Text(
+                _tr(
+                  arabic,
+                  'Listening history is restored as one summarized '
+                      'listen per track (total seconds at its last listen). '
+                      'Bookmarks are merged with existing ones. Playlist '
+                      'tracks missing from this library are skipped and '
+                      'reported.',
+                  'يُستعاد سجل الاستماع كاستماع واحد مُلخّص لكل مقطوعة '
+                      '(إجمالي الثواني عند آخر تشغيل). تُدمج الإشارات '
+                      'المرجعية مع الموجودة. وتُتخطّى مقطوعات قوائم '
+                      'التشغيل غير الموجودة في هذه المكتبة ويُبلَّغ عنها.',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(_tr(arabic, 'Restore', 'استعادة')),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  Future<
+    ({
+      int playlists,
+      int skippedTracks,
+      int lyrics,
+      int bookmarks,
+      int listens,
+      int profileKeys,
+      bool smart,
+      int failures,
+    })
+  >
+  _applyRestorePlan(RestorePlan plan) async {
+    final tracksRepo = ref.read(trackRepositoryProvider);
+    final playlistsRepo = ref.read(playlistRepositoryProvider);
+    final listensRepo = ref.read(listenRepositoryProvider);
+    final lyricsRepo = ref.read(lyricsRepositoryProvider);
+    final bookmarksRepo = ref.read(bookmarkRepositoryProvider);
+    final prefs = ref.read(prefsProvider);
+
+    var playlists = 0;
+    var skippedTracks = 0;
+    var lyrics = 0;
+    var bookmarks = 0;
+    var listens = 0;
+    var profileKeys = 0;
+    var failures = 0;
+    var smartDone = false;
+
+    Future<void> section(Future<void> Function() run) async {
+      try {
+        await run();
+      } catch (_) {
+        failures++;
+      }
+    }
+
+    await section(() async {
+      final payload = plan.sections['playlists'];
+      if (payload is! Map) return;
+      for (final entry in payload.entries) {
+        final name = entry.key.toString();
+        if (name.isEmpty) continue;
+        final raw = entry.value is Map
+            ? (entry.value as Map)['trackIds']
+            : null;
+        final ids = raw is List
+            ? raw.whereType<String>().toList()
+            : const <String>[];
+        final resolved = <Track>[];
+        var missing = 0;
+        for (final id in ids) {
+          final track = await tracksRepo.byId(id);
+          if (track == null) {
+            missing++;
+          } else {
+            resolved.add(track);
+          }
+        }
+        skippedTracks += missing;
+        // Preserve an existing list when every backed-up track is gone.
+        if (ids.isNotEmpty && resolved.isEmpty) continue;
+        await playlistsRepo.replaceEntries(name, resolved);
+        playlists++;
+      }
+    });
+
+    await section(() async {
+      final payload = plan.sections['lyrics'];
+      if (payload is! Map) return;
+      for (final entry in payload.entries) {
+        final body = entry.value;
+        if (body is! String || body.isEmpty) continue;
+        await lyricsRepo.put(
+          LyricsData(
+            trackId: entry.key.toString(),
+            body: body,
+            fetchedAtMs: plan.createdAtMs,
+          ),
+        );
+        lyrics++;
+      }
+    });
+
+    await section(() async {
+      final payload = plan.sections['bookmarks'];
+      if (payload is! Map) return;
+      for (final entry in payload.entries) {
+        final trackId = entry.key.toString();
+        final raw = entry.value;
+        if (trackId.isEmpty || raw is! List) continue;
+        final existing = {
+          for (final b in await bookmarksRepo.forTrack(trackId)) b.ms,
+        };
+        for (final value in raw) {
+          if (value is! num) continue;
+          final ms = value.toInt();
+          if (ms < 0 || existing.contains(ms)) continue;
+          await bookmarksRepo.add(trackId, ms);
+          existing.add(ms);
+          bookmarks++;
+        }
+      }
+    });
+
+    await section(() async {
+      final payload = plan.sections['listens'];
+      if (payload is! Map) return;
+      for (final entry in payload.entries) {
+        final trackId = entry.key.toString();
+        final value = entry.value;
+        if (trackId.isEmpty || value is! Map) continue;
+        final seconds = value['seconds'] is num
+            ? (value['seconds'] as num).toInt()
+            : 0;
+        final lastRaw = value['lastMs'] is num
+            ? (value['lastMs'] as num).toInt()
+            : 0;
+        // Approximation: one summarized listen per track (see dialog).
+        await listensRepo.record(
+          trackId,
+          stampMs: lastRaw > 0 ? lastRaw : plan.createdAtMs,
+          seconds: seconds,
+        );
+        listens++;
+      }
+    });
+
+    await section(() async {
+      final values = backupProfileToRestore(plan.sections['profile']);
+      if (values.isEmpty) return;
+      for (final entry in values.entries) {
+        final v = entry.value;
+        if (v is bool) {
+          await prefs.setBool(entry.key, v);
+        } else if (v is int) {
+          await prefs.setInt(entry.key, v);
+        } else if (v is double) {
+          await prefs.setDouble(entry.key, v);
+        } else if (v is String) {
+          await prefs.setString(entry.key, v);
+        } else if (v is List<String>) {
+          await prefs.setStringList(entry.key, v);
+        }
+      }
+      profileKeys = values.length;
+      ref.invalidate(settingsProvider);
+    });
+
+    await section(() async {
+      final smart = backupSmartValue(plan.sections['smart']);
+      if (smart == null) return;
+      await prefs.setString(kSmartPlaylistsPrefsKey, smart);
+      smartDone = true;
+    });
+
+    return (
+      playlists: playlists,
+      skippedTracks: skippedTracks,
+      lyrics: lyrics,
+      bookmarks: bookmarks,
+      listens: listens,
+      profileKeys: profileKeys,
+      smart: smartDone,
+      failures: failures,
+    );
+  }
+
+  Future<void> _importBackup(bool arabic) async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final pickedFiles = await FilePicker.pickFiles(
+        dialogTitle: _tr(arabic, 'Choose backup', 'اختر النسخة الاحتياطية'),
+        type: FileType.custom,
+        allowedExtensions: const ['sonatabak'],
+      );
+      if (pickedFiles.isEmpty) return;
+      final bytes = await pickedFiles.first.readAsBytes();
+      if (bytes.isEmpty) {
+        if (mounted) {
+          _notice(
+            _tr(
+              arabic,
+              'Could not read the selected backup file',
+              'تعذّرت قراءة ملف النسخة الاحتياطية المحدد',
+            ),
+          );
+        }
+        return;
+      }
+      var password = _backupPasswordController.text;
+      if (backupBytesEncrypted(bytes) && password.isEmpty) {
+        if (!mounted) return;
+        final prompted = await _promptBackupPassword(arabic);
+        if (prompted == null) return;
+        if (prompted.isEmpty) {
+          if (mounted) {
+            _notice(
+              _tr(
+                arabic,
+                'Enter the backup password',
+                'أدخل كلمة مرور النسخة الاحتياطية',
+              ),
+            );
+          }
+          return;
+        }
+        password = prompted;
+      }
+      final plan = await planRestore(
+        bytes,
+        password: password.isEmpty ? null : password,
+      );
+      if (!mounted) return;
+      final confirmed = await _confirmRestore(plan, arabic);
+      if (!confirmed || !mounted) return;
+      final applied = await _applyRestorePlan(plan);
+      if (!mounted) return;
+      var message = restoreResultText(
+        playlists: applied.playlists,
+        skippedTracks: applied.skippedTracks,
+        lyrics: applied.lyrics,
+        bookmarks: applied.bookmarks,
+        listens: applied.listens,
+        profileKeys: applied.profileKeys,
+        smart: applied.smart,
+        arabic: arabic,
+      );
+      if (applied.failures > 0) {
+        message += _tr(
+          arabic,
+          ' Some sections failed.',
+          ' تعذّرت بعض الأقسام.',
+        );
+      }
+      _notice(message);
+    } catch (error) {
+      if (mounted) _notice(backupErrorText(error, arabic: arabic));
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Widget _backupSection(
+    BuildContext context,
+    SettingsState settings,
+    bool arabic,
+    SonataTokens tokens,
+  ) {
+    final gap = SizedBox(height: tokens.spacingMd);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _tr(
+            arabic,
+            'Export playlists, lyrics, bookmarks, listening history, '
+                'profile settings and smart playlists into a single '
+                'backup file.',
+            'صدّر قوائم التشغيل والكلمات والإشارات المرجعية وسجل '
+                'الاستماع وإعدادات الملف الشخصي والقوائم الذكية في ملف '
+                'نسخ احتياطي واحد.',
+          ),
+        ),
+        gap,
+        TextField(
+          controller: _backupPasswordController,
+          obscureText: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: _tr(
+              arabic,
+              'Backup password (optional)',
+              'كلمة مرور النسخة الاحتياطية (اختياري)',
+            ),
+            helperText: _tr(
+              arabic,
+              'Encrypts on export and decrypts on import. Leave empty '
+                  'for a plain (unencrypted) backup.',
+              'يُشفّر عند التصدير ويفكّ التشفير عند الاستيراد. اتركه '
+                  'فارغاً لنسخة احتياطية عادية (غير مشفرة).',
+            ),
+            prefixIcon: const Icon(Icons.lock_outline),
+          ),
+          textInputAction: TextInputAction.done,
+        ),
+        gap,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: _backupBusy ? null : () => _exportBackup(arabic),
+              icon: const Icon(Icons.file_upload_outlined),
+              label: Text(
+                _tr(arabic, 'Export backup', 'تصدير النسخة الاحتياطية'),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _backupBusy ? null : () => _importBackup(arabic),
+              icon: const Icon(Icons.file_download_outlined),
+              label: Text(
+                _tr(arabic, 'Import backup', 'استيراد النسخة الاحتياطية'),
+              ),
+            ),
+          ],
+        ),
+        if (_backupBusy) ...[gap, const LinearProgressIndicator()],
+      ],
+    );
+  }
+
+  // -- 7. About --------------------------------------------------------------
 
   Widget _aboutSection(
     BuildContext context,
