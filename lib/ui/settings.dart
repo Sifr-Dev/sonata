@@ -1,10 +1,16 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../state.dart';
+import '../data/backup.dart';
+import '../data/library.dart' show Library;
 import '../data/studio.dart';
 import '../data/cloud.dart';
 import '../data/server.dart';
+import '../domain/track.dart';
 import 'sonata_profile.dart';
 import 'style.dart';
 import 'settings_search.dart';
@@ -598,11 +604,10 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
                   key: _anchors[SettingsSections.idAi],
                   child: const _AiProvider(),
                 ),
-                if (Cloud.enabled)
-                  KeyedSubtree(
-                    key: _anchors[SettingsSections.idBackup],
-                    child: const _Backup(),
-                  ),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idBackup],
+                  child: const _BackupSection(),
+                ),
                 const Divider(height: 36),
                 KeyedSubtree(
                   key: _anchors[SettingsSections.idLicences],
@@ -1036,6 +1041,428 @@ class _AiProviderState extends ConsumerState<_AiProvider> {
       ],
     );
   }
+}
+
+/// Backup section: local `.sonatabak` export/import, with the cloud
+/// playlist backup beside it when cloud sync is configured.
+class _BackupSection extends StatelessWidget {
+  const _BackupSection();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [const _LocalBackup(), if (Cloud.enabled) const _Backup()],
+  );
+}
+
+class _LocalBackup extends ConsumerStatefulWidget {
+  const _LocalBackup();
+  @override
+  ConsumerState<_LocalBackup> createState() => _LocalBackupState();
+}
+
+class _LocalBackupState extends ConsumerState<_LocalBackup> {
+  final _backupPassword = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _backupPassword.dispose();
+    super.dispose();
+  }
+
+  String? get _password =>
+      _backupPassword.text.isEmpty ? null : _backupPassword.text;
+
+  /// Collects every section from the library/preferences. Lyrics and
+  /// bookmarks are per-track reads (no bulk API exists), so the track-id
+  /// universe is the union of device tracks, playlist entries and history.
+  Future<Map<String, Object?>> _collect() async {
+    final db = ref.read(library);
+    final prefs = ref.read(preferences);
+    final lists = await db.lists(); // excludes the '@queue' session list
+    final playlists = [
+      for (final e in lists.entries)
+        {
+          'name': e.key,
+          'trackIds': [for (final t in e.value) t.id],
+        },
+    ];
+    final ids = <String>{
+      for (final p in playlists)
+        for (final id in p['trackIds'] as List<String>) id,
+    };
+    for (final t in await db.device()) {
+      ids.add(t.id);
+    }
+    final histRows = await db.history(0);
+    for (final r in histRows) {
+      ids.add(r.track.id);
+    }
+    final lyrics = <String, String>{};
+    final bookmarks = <String, List<int>>{};
+    for (final id in ids) {
+      final body = await db.lyrics(id);
+      if (body != null && body.isNotEmpty) lyrics[id] = body;
+      final marks = await db.bookmarks(id);
+      if (marks.isNotEmpty) bookmarks[id] = marks;
+    }
+    final profile = <String, Object?>{};
+    for (final key in [sonataProfilePrefsKey, 'name', 'language']) {
+      final value = prefs.get(key);
+      if (value is String) profile[key == 'language' ? 'locale' : key] = value;
+    }
+    for (final key in ['theme', 'black', 'dynamicColor']) {
+      final value = prefs.get(key);
+      if (value != null) profile[key] = value;
+    }
+    final sections = <String, Object?>{
+      'playlists': playlists,
+      if (profile.isNotEmpty) 'profile': profile,
+      if (lyrics.isNotEmpty) 'lyrics': lyrics,
+      if (bookmarks.isNotEmpty) 'bookmarks': bookmarks,
+      if (histRows.isNotEmpty)
+        'listens': {
+          for (final r in histRows)
+            r.track.id: {
+              'count': r.count,
+              'seconds': r.seconds,
+              'lastMs': r.last,
+            },
+        },
+      if ((prefs.getString(smartPlaylistsPrefsKey) ?? '').isNotEmpty)
+        'smart': prefs.getString(smartPlaylistsPrefsKey),
+    };
+    return sections;
+  }
+
+  Future<void> _export() async {
+    setState(() => _busy = true);
+    try {
+      final bytes = await createBackup(
+        sectionsData: await _collect(),
+        password: _password,
+      );
+      if (!mounted) return;
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final saved = await FilePicker.saveFile(
+        dialogTitle: context.tr('Export local backup', 'تصدير نسخة محلية'),
+        fileName:
+            'sonata-backup-${now.year}-${two(now.month)}-${two(now.day)}.sonatabak',
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      if (saved != null) {
+        _backupPassword.clear();
+        context.notice(
+          context.tr('Local backup exported', 'تم تصدير النسخة المحلية'),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        context.notice(
+          context.tr('Local backup failed', 'فشل إنشاء النسخة المحلية'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool?> _confirm(RestorePlan plan) {
+    final labels = <String, (String, String)>{
+      'playlists': ('Playlists', 'القوائم'),
+      'profile': ('Profile', 'الملف الشخصي'),
+      'lyrics': ('Lyrics', 'الكلمات'),
+      'bookmarks': ('Bookmarks', 'الإشارات المرجعية'),
+      'listens': ('Listening history', 'سجل الاستماع'),
+      'smart': ('Smart playlists', 'القوائم الذكية'),
+    };
+    final order = [...labels.keys];
+    final names = [
+      for (final name in order)
+        if (plan.counts.containsKey(name)) name,
+      for (final name in plan.counts.keys.toList()..sort())
+        if (!labels.containsKey(name)) name,
+    ];
+    final created = plan.createdAtMs > 0
+        ? DateTime.fromMillisecondsSinceEpoch(plan.createdAtMs)
+        : null;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final meta = [
+      plan.encrypted
+          ? context.tr('Encrypted', 'مشفرة')
+          : context.tr('Not encrypted', 'غير مشفرة'),
+      if (created != null)
+        '${created.year}-${two(created.month)}-${two(created.day)}',
+    ].join(' · ');
+    return showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(
+          context.tr('Restore local backup?', 'استعادة النسخة المحلية؟'),
+        ),
+        content: Text(
+          [
+            meta,
+            for (final name in names)
+              '${labels[name] != null ? context.tr(labels[name]!.$1, labels[name]!.$2) : name}: ${plan.counts[name]}',
+          ].join('\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: Text(context.tr('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(context.tr('Restore', 'استعادة')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Applies a verified plan. Returns the (EN, AR) result notice.
+  Future<(String, String)> _apply(RestorePlan plan) async {
+    final db = ref.read(library);
+    final prefs = ref.read(preferences);
+    var playlistCount = 0, playlistTracks = 0, playlistSkipped = 0;
+    var lyricsCount = 0, bookmarksAdded = 0;
+    var listensCount = 0, listensSkipped = 0;
+    var profileCount = 0, smartCount = 0;
+
+    final rawPlaylists = plan.sections['playlists'];
+    if (rawPlaylists is List) {
+      for (final entry in rawPlaylists) {
+        if (entry is! Map) continue;
+        final name = entry['name'];
+        if (name is! String || name.trim().isEmpty || name == Library.session) {
+          continue;
+        }
+        final rawIds = entry['trackIds'];
+        final resolved = <Track>[];
+        var wanted = 0;
+        if (rawIds is List) {
+          for (final rawId in rawIds) {
+            if (rawId is! String) continue;
+            wanted++;
+            final track = await db.song(rawId);
+            if (track == null) {
+              playlistSkipped++;
+            } else {
+              resolved.add(track);
+            }
+          }
+        }
+        // Every referenced track is missing here: keep any existing list
+        // of this name instead of wiping it with an empty restore.
+        if (resolved.isEmpty && wanted > 0) continue;
+        await ref.read(shelves.notifier).save(name, resolved);
+        playlistCount++;
+        playlistTracks += resolved.length;
+      }
+    }
+
+    final rawLyrics = plan.sections['lyrics'];
+    if (rawLyrics is Map) {
+      for (final e in rawLyrics.entries) {
+        if (e.key is String &&
+            e.value is String &&
+            (e.value as String).isNotEmpty) {
+          await db.cacheLyrics(e.key as String, e.value as String);
+          lyricsCount++;
+        }
+      }
+    }
+
+    final rawBookmarks = plan.sections['bookmarks'];
+    if (rawBookmarks is Map) {
+      for (final e in rawBookmarks.entries) {
+        if (e.key is! String || e.value is! List) continue;
+        final id = e.key as String;
+        final existing = (await db.bookmarks(id)).toSet();
+        for (final rawMs in e.value as List) {
+          if (rawMs is num && !existing.contains(rawMs.toInt())) {
+            await db.addBookmark(id, rawMs.toInt());
+            bookmarksAdded++;
+          }
+        }
+        ref.invalidate(bookmarks(id));
+      }
+    }
+
+    // Approximation: one `record()` row per track with the total seconds;
+    // the original per-listen rows and `lastMs` stamp are not reproduced.
+    final rawListens = plan.sections['listens'];
+    if (rawListens is Map) {
+      for (final e in rawListens.entries) {
+        if (e.key is! String || e.value is! Map) continue;
+        final seconds = ((e.value as Map)['seconds'] as num?)?.toInt() ?? 0;
+        final track = await db.song(e.key as String);
+        if (track == null) {
+          listensSkipped++;
+        } else if (seconds > 0) {
+          await db.record(track, seconds);
+          listensCount++;
+        }
+      }
+      ref.invalidate(history(0));
+    }
+
+    final rawProfile = plan.sections['profile'];
+    if (rawProfile is Map) {
+      final p = rawProfile;
+      Future<void> putString(String key, Object? value) async {
+        if (value is String) {
+          await prefs.setString(key, value);
+          profileCount++;
+        }
+      }
+
+      await putString(sonataProfilePrefsKey, p[sonataProfilePrefsKey]);
+      await putString('name', p['name']);
+      await putString('language', p['locale'] ?? p['language']);
+      final theme = p['theme'];
+      if (theme is num) {
+        await prefs.setInt('theme', theme.toInt());
+        profileCount++;
+      }
+      for (final key in ['black', 'dynamicColor']) {
+        final value = p[key];
+        if (value is bool) {
+          await prefs.setBool(key, value);
+          profileCount++;
+        }
+      }
+      if (profileCount > 0) ref.invalidate(settings);
+    }
+
+    final rawSmart = plan.sections['smart'];
+    if (rawSmart is String && rawSmart.trim().isNotEmpty) {
+      await prefs.setString(smartPlaylistsPrefsKey, rawSmart);
+      ref.invalidate(smartShelves);
+      try {
+        final decoded = jsonDecode(rawSmart);
+        smartCount = decoded is List ? decoded.length : 1;
+      } catch (_) {
+        smartCount = 1;
+      }
+    } else if (rawSmart is List) {
+      await prefs.setString(smartPlaylistsPrefsKey, jsonEncode(rawSmart));
+      ref.invalidate(smartShelves);
+      smartCount = rawSmart.length;
+    }
+
+    return (
+      'Restored: $playlistCount playlists ($playlistTracks tracks, '
+          '$playlistSkipped skipped), $lyricsCount lyrics, '
+          '$bookmarksAdded bookmarks, $listensCount listening histories '
+          '($listensSkipped skipped), $profileCount profile keys, '
+          '$smartCount smart playlists.',
+      'تمت الاستعادة: $playlistCount قائمة ($playlistTracks مقطع، '
+          '$playlistSkipped متخطى)، $lyricsCount كلمات، '
+          '$bookmarksAdded إشارة مرجعية، $listensCount سجل استماع '
+          '($listensSkipped متخطى)، $profileCount إعداد ملف، '
+          '$smartCount قائمة ذكية.',
+    );
+  }
+
+  Future<void> _import() async {
+    setState(() => _busy = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['sonatabak'],
+        dialogTitle: context.tr('Choose a Sonata backup', 'اختر نسخة سونارا'),
+      );
+      if (picked.isEmpty || !mounted) return;
+      final bytes = await picked.first.readAsBytes();
+      if (!mounted) return;
+      RestorePlan plan;
+      try {
+        plan = await planRestore(bytes, password: _password);
+      } on FormatException {
+        if (mounted) {
+          context.notice(
+            context.tr(
+              'This backup is invalid or the password is wrong.',
+              'هذه النسخة غير صالحة أو كلمة المرور خاطئة.',
+            ),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (await _confirm(plan) != true || !mounted) return;
+      final (en, ar) = await _apply(plan);
+      if (!mounted) return;
+      _backupPassword.clear();
+      context.notice(context.tr(en, ar));
+    } catch (_) {
+      if (mounted) {
+        context.notice(
+          context.tr('Local restore failed', 'فشلت الاستعادة المحلية'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Divider(),
+      Text(c.tr('Local backup', 'نسخة محلية'), style: c.type.titleLarge),
+      const SizedBox(height: 6),
+      Text(
+        c.tr(
+          'Playlists, cached lyrics, bookmarks, listening history, smart '
+              'playlists and profile settings in one file. Nothing leaves '
+              'this device.',
+          'القوائم والكلمات المحفوظة والإشارات وسجل الاستماع والقوائم '
+              'الذكية وإعدادات الملف في ملف واحد. لا شيء يغادر هذا الجهاز.',
+        ),
+        style: c.type.bodySmall,
+      ),
+      const SizedBox(height: 10),
+      TextField(
+        controller: _backupPassword,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: InputDecoration(
+          labelText: c.tr(
+            'Backup password (optional)',
+            'كلمة مرور النسخة (اختياري)',
+          ),
+          helperText: c.tr(
+            'Leave empty for a plain, unencrypted backup.',
+            'اتركه فارغاً لنسخة عادية غير مشفرة.',
+          ),
+        ),
+      ),
+      Wrap(
+        spacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _export,
+            icon: const Icon(Icons.file_upload_outlined),
+            label: Text(c.tr('Export local backup', 'تصدير نسخة محلية')),
+          ),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _import,
+            icon: const Icon(Icons.file_download_outlined),
+            label: Text(c.tr('Import local backup', 'استيراد نسخة محلية')),
+          ),
+        ],
+      ),
+      if (_busy) const LinearProgressIndicator(),
+    ],
+  );
 }
 
 class _Backup extends ConsumerStatefulWidget {
