@@ -11,6 +11,7 @@ import '../data/library.dart';
 import '../data/scrobble.dart';
 import '../data/widget_bridge.dart';
 import '../data/youtube.dart';
+import '../domain/audiobook.dart';
 import '../domain/track.dart';
 import 'queue_store.dart';
 import 'sound_control.dart';
@@ -741,10 +742,23 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     final i = items.indexWhere((t) => t.id == cursor.firstOrNull);
     final ms = int.tryParse(cursor.lastOrNull ?? '') ?? 0;
     if (items.isNotEmpty) {
+      final target = items[i < 0 ? 0 : i];
+      // Wave 8: resume threshold lives in domain/audiobook.dart. The
+      // non-live gate and the (0, duration) core gate are preserved from
+      // the old inline expression; audiobook-like tracks (judged against
+      // the restored queue as cheap album context) resume deeper.
+      final audiobookLike =
+          i >= 0 && isLikelyAudiobook(target, albumSiblings: items);
       await start(
         items,
         i < 0 ? 0 : i,
-        resumeMs: i >= 0 && !items[i].live && ms < items[i].ms ? ms : 0,
+        resumeMs: i >= 0 && !target.live
+            ? resumePositionMs(
+                savedMs: ms,
+                durationMs: target.ms,
+                audiobookLike: audiobookLike,
+              )
+            : 0,
         paused: true,
       );
     }
