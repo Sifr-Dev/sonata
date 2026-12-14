@@ -72,3 +72,41 @@ Future<bool> testServer(Dio http, ServerConfig config) async {
     throw problem(e);
   }
 }
+
+/// Reports a finished listen to the personal server (`scrobble.view`
+/// with `submission=true`); [serverTrackId] may carry the `server:`
+/// prefix used by in-app track ids. Best-effort: returns false instead
+/// of throwing on any failure.
+Future<bool> scrobbleSubsonic(
+  Dio http,
+  ServerConfig cfg,
+  String serverTrackId,
+  int listenedAtMs,
+) async {
+  final id = serverTrackId.startsWith('server:')
+      ? serverTrackId.substring(7)
+      : serverTrackId;
+  if (id.isEmpty || cfg.url.trim().isEmpty || cfg.user.isEmpty) {
+    return false;
+  }
+  try {
+    final response = await http.get(
+      serverEndpoint(cfg.url, 'scrobble.view', {
+        ...serverAuth(cfg),
+        'id': id,
+        'time': '$listenedAtMs',
+        'submission': 'true',
+      }),
+    );
+    final code = response.statusCode;
+    if (code != null && (code < 200 || code >= 300)) return false;
+    final body = response.data;
+    if (body is Map) {
+      final result = body['subsonic-response'];
+      if (result is Map) return result['status'] == 'ok';
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}

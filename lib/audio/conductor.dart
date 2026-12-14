@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/library.dart';
+import '../data/scrobble.dart';
 import '../data/youtube.dart';
 import '../domain/track.dart';
 import 'queue_store.dart';
@@ -25,19 +26,26 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       }),
       engine.positionStream.listen(_position),
     ]);
+    unawaited(() async {
+      try {
+        await scrobbler.flush();
+      } catch (_) {
+        // Scrobble flush is best-effort; playback continues regardless.
+      }
+    }());
   }
   final Library library;
   final SharedPreferences prefs;
   final equalizer = AndroidEqualizer();
   final loudness = AndroidLoudnessEnhancer();
-  late final YoutubeStreams streams = YoutubeStreams(
-    Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 12),
-        receiveTimeout: const Duration(seconds: 25),
-      ),
+  final Dio http = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 12),
+      receiveTimeout: const Duration(seconds: 25),
     ),
   );
+  late final YoutubeStreams streams = YoutubeStreams(http);
+  late final Scrobbler scrobbler = Scrobbler(prefs: prefs, http: http);
 
   /// Manual-skip crossfade length in seconds (0 = instant gapless skip).
   int get crossfadeSeconds => prefs.getInt('crossfade') ?? 0;
@@ -117,9 +125,19 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _listened.stop();
     final t = _last;
     if (t != null && _listened.elapsed.inSeconds >= 3) {
-      unawaited(
-        library.record(t, _listened.elapsed.inSeconds).then((_) => _notify()),
-      );
+      final seconds = _listened.elapsed.inSeconds;
+      unawaited(library.record(t, seconds).then((_) => _notify()));
+      unawaited(() async {
+        try {
+          await scrobbler.maybeEnqueue(
+            t,
+            seconds,
+            DateTime.now().millisecondsSinceEpoch,
+          );
+        } catch (_) {
+          // Scrobbling must never break playback.
+        }
+      }());
     }
     _listened.reset();
   }
