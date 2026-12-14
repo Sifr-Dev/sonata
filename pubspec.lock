@@ -37,7 +37,7 @@ packages:
     dependency: "direct main"
     description:
       path: audio_service
-      ref: minor
+      ref: "84f38b00d346c2fdc48a365d309420ea6824ede3"
       resolved-ref: "84f38b00d346c2fdc48a365d309420ea6824ede3"
       url: "https://github.com/MSOB7YY/audio_service"
     source: git
@@ -394,7 +394,7 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: custom_taglib
+      ref: "29b89bc1e23474e0186d9f430d56b8c2527f154d"
       resolved-ref: "29b89bc1e23474e0186d9f430d56b8c2527f154d"
       url: "https://github.com/MSOB7YY/flutter_taglib"
     source: git
@@ -541,7 +541,7 @@ packages:
     dependency: "direct main"
     description:
       path: just_audio
-      ref: video
+      ref: "2e4a652d14ccb01d131fc7f74740c070fb6b04de"
       resolved-ref: "2e4a652d14ccb01d131fc7f74740c070fb6b04de"
       url: "https://github.com/MSOB7YY/just_audio"
     source: git
