@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The just_audio fork's header proxy serves header-carrying sources
+     (YouTube streams with their Range header) from a localhost HTTP
+     server. Android blocks cleartext by default, so playback of those
+     sources failed with "Cleartext HTTP traffic to 127.0.0.1 not
+     permitted". Permit cleartext ONLY to loopback; everything else
+     keeps the platform default (HTTPS only). -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
