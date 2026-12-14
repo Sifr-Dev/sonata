@@ -719,6 +719,8 @@ class SonataProfile {
         return monochrome;
       case 'fruitSalad':
         return fruitSalad;
+      case 'driving':
+        return driving;
       case 'brandPaper':
       default:
         return brandPaper;
@@ -840,6 +842,24 @@ class SonataProfile {
     ),
   );
 
+  /// Driving: forced dark (AMOLED) with the oversized-target driving
+  /// now-playing layout. Gesture bindings stay at [defaultGestures];
+  /// selecting it is the UI side of `ContextMode.driving`.
+  static const SonataProfile driving = SonataProfile(
+    color: SonataColorSettings(
+      mode: SonataColorMode.dark,
+      seedSource: SonataSeedSource.brand,
+      manualSeedArgb: 0xFF673AB7,
+      variant: 'tonalSpot',
+      artworkScope: SonataArtworkScope.off,
+      amoled: true,
+    ),
+    layout: SonataLayoutSettings(
+      nowPlaying: SonataNowPlayingLayout.driving,
+      playerBackground: SonataPlayerBackground.gradient,
+    ),
+  );
+
   /// All named presets, in picker order.
   static const List<SonataProfile> presets = <SonataProfile>[
     brandPaper,
@@ -847,6 +867,7 @@ class SonataProfile {
     artworkExpressive,
     monochrome,
     fruitSalad,
+    driving,
   ];
 
   SonataProfile copyWith({
