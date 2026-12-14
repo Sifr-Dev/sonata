@@ -194,6 +194,20 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   Processing _processing = Processing.idle;
   bool _engineQueueLoaded = false;
+
+  /// Bumped whenever a new queue load starts. Background source swaps
+  /// capture the generation they were launched for and abort once it
+  /// moves on, so a stale swap can never edit a newer queue.
+  int _queueGeneration = 0;
+
+  /// Serializes whole-queue loads (`setQueue`) so an older start that
+  /// resolves late cannot overwrite a newer queue after it.
+  Future<void> _queueLoadTail = Future<void>.value();
+
+  /// Serializes background source swaps (append → move → remove), so
+  /// two swaps never race over the appended slot.
+  Future<void> _sourceSwapTail = Future<void>.value();
+
   double _engineVolume = 1.0;
   double _currentSpeed = 1.0;
   List<BandHandle> _lastEqBands = const [];
@@ -298,6 +312,100 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       resolved[i] ?? _directSource(items[i]),
   ];
 
+  /// Runs [action] after every previously started queue load, in call
+  /// order. The tail future itself never errors (the load's own future
+  /// carries any failure to its caller).
+  Future<void> _serializedQueueLoad(Future<void> Function() action) async {
+    final previous = _queueLoadTail;
+    final release = Completer<void>();
+    _queueLoadTail = previous.then((_) => release.future);
+    await previous;
+    try {
+      await action();
+    } finally {
+      release.complete();
+    }
+  }
+
+  bool _queueGenerationCurrent(int generation) =>
+      generation == _queueGeneration && !_updates.isClosed;
+
+  /// Resolves every remaining YouTube track in the background and swaps
+  /// each stream URL into the engine queue in place. Launched after a
+  /// tapped-first [start] is already playing, so playback never waits
+  /// on the whole list. [resolvedTrack] is the one resolved up front.
+  void _launchBackgroundResolution(Track resolvedTrack, int generation) {
+    for (final track in List<Track>.of(tracks)) {
+      if (track.source != TrackSource.youtube || track == resolvedTrack) {
+        continue;
+      }
+      unawaited(_backgroundResolveAndSwap(track, generation));
+    }
+  }
+
+  Future<void> _backgroundResolveAndSwap(Track track, int generation) async {
+    EngineSource? source;
+    try {
+      source = await _sourceOrNull(track);
+    } catch (_) {
+      return;
+    }
+    if (source == null ||
+        !_queueGenerationCurrent(generation) ||
+        !_engineQueueLoaded) {
+      return;
+    }
+    final task = _sourceSwapTail.then(
+      (_) => _swapResolvedEngineSource(track, source!, generation),
+    );
+    _sourceSwapTail = task.catchError((Object _) {});
+    try {
+      await task;
+    } catch (_) {
+      // Engine edits are best-effort; the fallback source stays queued.
+    }
+  }
+
+  /// Replaces [track]'s queued (fallback) source with its resolved
+  /// stream [source] using the only queue primitives the engine
+  /// exposes: append at the end, move into place, remove the stale
+  /// copy now sitting right after it. The conductor list order never
+  /// changes, so no index book-keeping is needed afterwards. Every
+  /// step re-checks the generation so a superseded queue load aborts
+  /// cleanly (its replacement `setQueue` overwrites any append).
+  Future<void> _swapResolvedEngineSource(
+    Track track,
+    EngineSource source,
+    int generation,
+  ) async {
+    if (!_queueGenerationCurrent(generation) || !_engineQueueLoaded) return;
+    try {
+      var targetIndex = tracks.indexOf(track);
+      if (targetIndex < 0) return;
+      final appendedIndex = tracks.length;
+      await engine.addToQueue(source);
+      if (!_queueGenerationCurrent(generation)) return;
+
+      targetIndex = tracks.indexOf(track);
+      if (targetIndex < 0) {
+        try {
+          await engine.removeFromQueueAt(appendedIndex);
+        } catch (_) {}
+        return;
+      }
+      if (targetIndex != appendedIndex) {
+        await engine.moveInQueue(appendedIndex, targetIndex);
+      }
+      if (!_queueGenerationCurrent(generation)) return;
+
+      targetIndex = tracks.indexOf(track);
+      if (targetIndex < 0) return;
+      await engine.removeFromQueueAt(targetIndex + 1);
+    } catch (_) {
+      // Best effort: a failed swap leaves the fallback source queued.
+    }
+  }
+
   /// Rebuilds the engine queue from [tracks]/[index] at [position]
   /// (used by shuffle paths; preserves play state via [paused]).
   Future<void> _restartQueue({
@@ -305,7 +413,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     required bool paused,
   }) async {
     if (tracks.isEmpty) return;
+    // A restart supersedes any background swaps from the previous load.
+    final generation = ++_queueGeneration;
     final resolved = await _resolveSources(tracks);
+    if (!_queueGenerationCurrent(generation)) return;
     final sources = _fallbackSources(tracks, resolved);
     // The current track must be resolvable; otherwise keep the old
     // engine queue rather than loading a dead source at [index].
@@ -315,13 +426,18 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       _notify();
       return;
     }
-    await engine.setQueue(
-      sources,
-      initialIndex: index,
-      initialPosition: position,
-    );
+    await _serializedQueueLoad(() async {
+      if (!_queueGenerationCurrent(generation)) return;
+      await engine.setQueue(
+        sources,
+        initialIndex: index,
+        initialPosition: position,
+      );
+    });
+    if (!_queueGenerationCurrent(generation)) return;
     _engineQueueLoaded = true;
     await _applySoundForCurrent(force: true);
+    if (!_queueGenerationCurrent(generation)) return;
     if (!paused) await engine.play();
     _publish();
     _notify();
@@ -330,8 +446,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   // -- transport ------------------------------------------------------------------
 
-  /// Starts [items] at [initial] (resolved first when it is a YouTube
-  /// track; the rest resolve concurrently via the client's cache).
+  /// Starts [items] at [initial]. Only the tapped track blocks: it is
+  /// resolved first (when it is a YouTube track) and playback begins as
+  /// soon as its source is ready. The remaining YouTube tracks resolve
+  /// in the background and swap into the engine queue in place (see
+  /// [_launchBackgroundResolution]), so tapping a song deep in a search
+  /// result plays in ~one resolve instead of waiting for all of them.
   ///
   /// When the tapped YouTube track cannot be resolved, [failed] is set
   /// and [tracks] collapses to just that track — the caller can retry
@@ -343,17 +463,21 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     bool paused = false,
   }) async {
     if (items.isEmpty) {
+      _queueGeneration++;
       tracks = [];
       index = 0;
       failed = false;
       resolving = false;
       resolvingId = null;
+      _engineQueueLoaded = false;
       _preShuffleOrder = null;
       _resetTrackScopedState();
       _publish();
       _notify();
       return;
     }
+    final generation = ++_queueGeneration;
+    _engineQueueLoaded = false;
     final clampedInitial = initial.clamp(0, items.length - 1);
     final tapped = items[clampedInitial];
     failed = false;
@@ -361,12 +485,13 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     resolvingId = resolving ? tapped.id : null;
     _notify();
 
-    final resolved = await _resolveSources(items);
+    // Tapped track only: one resolve (device tracks answer instantly).
+    final tappedSource = await _sourceOrNull(tapped);
+    if (!_queueGenerationCurrent(generation)) return;
     resolving = false;
     resolvingId = null;
 
-    if (tapped.source == TrackSource.youtube &&
-        resolved[clampedInitial] == null) {
+    if (tapped.source == TrackSource.youtube && tappedSource == null) {
       tracks = [tapped];
       index = 0;
       failed = true;
@@ -388,24 +513,38 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _lastPosition = null;
     _resetTrackScopedState();
 
-    final sources = _fallbackSources(items, resolved);
+    // The tapped track plays its resolved source; everything else gets
+    // its direct source for now and swaps in when resolved.
+    final sources = [
+      for (final item in items)
+        item == tapped ? tappedSource! : _directSource(item),
+    ];
+    final resumePosition = Duration(milliseconds: resumeMs < 0 ? 0 : resumeMs);
     try {
-      await engine.setQueue(
-        sources,
-        initialIndex: index,
-        initialPosition: Duration(milliseconds: resumeMs < 0 ? 0 : resumeMs),
-      );
+      await _serializedQueueLoad(() async {
+        if (!_queueGenerationCurrent(generation)) return;
+        await engine.setQueue(
+          sources,
+          initialIndex: clampedInitial,
+          initialPosition: resumePosition,
+        );
+      });
     } catch (_) {
+      if (!_queueGenerationCurrent(generation)) return;
       failed = true;
       _publish();
       _notify();
       return;
     }
+    if (!_queueGenerationCurrent(generation)) return;
     _engineQueueLoaded = true;
     await _applySoundForCurrent(force: true);
+    if (!_queueGenerationCurrent(generation)) return;
     if (!paused) await engine.play();
+    if (!_queueGenerationCurrent(generation)) return;
     _publish();
     _notify();
+    _launchBackgroundResolution(tapped, generation);
     _schedulePersistSession();
     unawaited(_writeCursor());
   }
@@ -1756,6 +1895,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   // -- lifecycle --------------------------------------------------------------------------------
 
   Future<void> dispose() async {
+    _queueGeneration++;
     _sleepTimer?.cancel();
     _sleepTimer = null;
     _windDownTimer?.cancel();

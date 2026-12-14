@@ -313,7 +313,11 @@ class FakePlaybackEngine implements PlaybackEngine {
   Stream<VideoInfo?> get videoInfoStream => _videoCtrl.stream;
 
   @override
-  Future<void> setVideoSource(EngineSource? s, {bool videoOnly = false, bool loop = false}) async {
+  Future<void> setVideoSource(
+    EngineSource? s, {
+    bool videoOnly = false,
+    bool loop = false,
+  }) async {
     lastVideoSource = s;
   }
 
@@ -350,6 +354,21 @@ class FakePlaybackEngine implements PlaybackEngine {
   }
 
   List<String?> get sourceTags => [for (final s in sources) s.tag as String?];
+}
+
+/// YouTube client whose resolutions stay pending until the test
+/// completes them, keyed by video id.
+class FakeYoutubeClient extends YoutubeClient {
+  FakeYoutubeClient() : super(Dio());
+
+  final Map<String, Completer<String?>> completers = {};
+  final List<String> calls = [];
+
+  @override
+  Future<String?> resolveAudio(String videoId) {
+    calls.add(videoId);
+    return completers.putIfAbsent(videoId, Completer<String?>.new).future;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -599,6 +618,83 @@ void main() {
       expect(conductor.index, 2);
       expect(conductor.current, c);
     });
+
+    test(
+      'start resolves tapped YouTube track first, swaps the rest in background',
+      () async {
+        final ytA = Track.youtubeRow(
+          videoId: 'a',
+          title: 'A',
+          artist: 'Artist',
+          lengthSeconds: 180,
+        );
+        final ytB = Track.youtubeRow(
+          videoId: 'b',
+          title: 'B',
+          artist: 'Artist',
+          lengthSeconds: 180,
+        );
+        final ytC = Track.youtubeRow(
+          videoId: 'c',
+          title: 'C',
+          artist: 'Artist',
+          lengthSeconds: 180,
+        );
+        final fakeYoutube = FakeYoutubeClient();
+        final localEngine = FakePlaybackEngine();
+        final local = Conductor(
+          tracksRepo: tracksRepo,
+          playlists: playlists,
+          listens: listens,
+          lyrics: DriftLyricsRepository(db),
+          bookmarks: DriftBookmarkRepository(db),
+          prefs: prefs,
+          engine: localEngine,
+          youtube: fakeYoutube,
+          http: Dio(),
+          random: Random(7),
+        );
+        addTearDown(local.dispose);
+
+        // Only the tapped track (b) is requested up front.
+        final started = local.start([ytA, ytB, ytC], 1);
+        await _pump();
+        expect(local.resolving, isTrue);
+        expect(localEngine.sources, isEmpty);
+        expect(fakeYoutube.calls, ['b']);
+
+        fakeYoutube.completers['b']!.complete('https://stream/b');
+        await started;
+        await _pump();
+
+        // Playing already, with fallback sources for the rest; the
+        // background resolution of a and c has begun.
+        expect(localEngine.playing, isTrue);
+        expect(local.current, ytB);
+        expect(localEngine.sourceTags, [ytA.id, ytB.id, ytC.id]);
+        expect(localEngine.sources[1].uri.toString(), 'https://stream/b');
+        expect(localEngine.sources[0].uri.toString(), contains('watch?v=a'));
+        expect(localEngine.sources[2].uri.toString(), contains('watch?v=c'));
+        expect(fakeYoutube.calls, containsAll(<String>['a', 'c']));
+
+        // Background completions swap streams in place: same order,
+        // same length, current track untouched.
+        fakeYoutube.completers['a']!.complete('https://stream/a');
+        fakeYoutube.completers['c']!.complete('https://stream/c');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await _pump();
+
+        expect(localEngine.sources, hasLength(3));
+        expect(localEngine.sourceTags, [ytA.id, ytB.id, ytC.id]);
+        expect(localEngine.sources.map((s) => s.uri.toString()), [
+          'https://stream/a',
+          'https://stream/b',
+          'https://stream/c',
+        ]);
+        expect(local.index, 1);
+        expect(local.current, ytB);
+      },
+    );
 
     test('skipToNext/Previous drive the engine', () async {
       final a = _device(1);
