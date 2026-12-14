@@ -246,18 +246,91 @@ class YoutubeStreams {
   static const _browserUa =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)';
 
+  /// Songs-only filter params from ytmusicapi `get_search_params`
+  /// (`EgWKAQ` + `II` for songs + `AWoMEA4QChADEAQQCRAF` for the default
+  /// spelling behaviour). Verified live against music.youtube.com: with
+  /// WEB_REMIX this scope returns a "Songs" shelf of
+  /// `musicResponsiveListItemRenderer` rows; ANDROID_VR ignores the
+  /// filter params and returns `compactVideoRenderer` videos instead,
+  /// so the songs scope must go through WEB_REMIX. The WEB_REMIX probe
+  /// needed no warmed session (no visitorData/cookies), so search stays
+  /// unwarm like the previous implementation.
+  static const _musicSongsParams = 'EgWKAQIIAWoMEA4QChADEAQQCRAF';
+
+  /// Previous videos-filter params, kept for the fallback path below
+  /// (short form; on ANDROID_VR it yields compactVideoRenderer rows).
+  static const _musicVideosParams = 'EgWKAQIIAw%3D%3D';
+
+  /// WEB_REMIX client, mirroring ytmusicapi's context: the version is
+  /// `1.<yyyymmdd>.01.00` for the current UTC date.
+  static Map<String, Object?> get _webRemixClient {
+    final now = DateTime.now().toUtc();
+    final day =
+        '${now.year}'
+        '${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}';
+    return {
+      'clientName': 'WEB_REMIX',
+      'clientVersion': '1.$day.01.00',
+      'hl': 'en',
+      'gl': 'US',
+    };
+  }
+
+  static const _webRemixHeaders = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0',
+    'Origin': 'https://music.youtube.com',
+    'Referer': 'https://music.youtube.com/',
+  };
+
   /// Video search through the InnerTube player API itself — no reliance
   /// on third-party Invidious/Piped instances, which frequently die.
   /// Falls back to instance search in the catalog if this fails.
+  ///
+  /// Primary path is the strict YouTube Music *Songs* scope (WEB_REMIX
+  /// client + songs params, parsed by [parseMusicSearch]) so results
+  /// are official music tracks rather than arbitrary videos (lyric
+  /// videos, live rips, podcasts, compilations with spoken content).
+  /// If the songs scope is unavailable or yields nothing (e.g. params
+  /// rot), the previous ANDROID_VR videos-filter request runs as a
+  /// fallback so search never regresses to empty when it used to work.
+  /// Falls back to instance search in the catalog if this fails.
   Future<List<Track>> searchVideos(String query) async {
+    final q = query.trim().isEmpty ? 'classical music' : query;
+    try {
+      final response = await http.post(
+        'https://music.youtube.com/youtubei/v1/search?key=$_apiKey',
+        options: Options(headers: _webRemixHeaders),
+        data: {
+          'context': {'client': _webRemixClient},
+          'query': q,
+          'params': _musicSongsParams,
+        },
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        final tracks = parseMusicSearch(data)
+            .map(_trackFromMusicRow)
+            .whereType<Track>()
+            .toList();
+        if (tracks.isNotEmpty) return tracks;
+        if (!kReleaseMode) {
+          debugPrint('YT music songs search empty; videos fallback');
+        }
+      }
+    } catch (e) {
+      if (!kReleaseMode) {
+        debugPrint('YT music songs search failed; videos fallback: $e');
+      }
+    }
     final response = await http.post(
       'https://music.youtube.com/youtubei/v1/search?key=$_apiKey',
       options: Options(headers: _vrHeaders),
       data: {
         'context': {'client': _vrClient},
-        'query': query.trim().isEmpty ? 'classical music' : query,
-        // Videos-only filter group.
-        'params': 'EgWKAQIIAw%3D%3D',
+        'query': q,
+        // Videos-only filter group (previous behaviour).
+        'params': _musicVideosParams,
       },
     );
     final data = response.data;
@@ -266,6 +339,30 @@ class YoutubeStreams {
         .map(Track.youtube)
         .whereType<Track>()
         .toList();
+  }
+
+  /// Builds a [Track] directly from a [parseMusicSearch] row, carrying
+  /// the album and the songs-scope artwork when available. Rows with
+  /// an invalid videoId are dropped (the parser already enforces this;
+  /// the check is kept so Track construction stays safe on its own).
+  static Track? _trackFromMusicRow(Map<String, dynamic> row) {
+    final videoId = row['videoId'] as String? ?? '';
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return null;
+    final title = row['title'] as String? ?? '';
+    final artist = row['artist'] as String? ?? '';
+    final artUrl = row['artUrl'] as String? ?? '';
+    return Track(
+      'youtube:$videoId',
+      title.isNotEmpty ? title : 'Unknown title',
+      artist.isNotEmpty ? artist : 'Unknown artist',
+      album: row['album'] as String? ?? '',
+      ms: ((row['lengthSeconds'] as num?)?.toInt() ?? 0) * 1000,
+      art: artUrl.isNotEmpty
+          ? artUrl
+          : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+      url: 'https://music.youtube.com/watch?v=$videoId',
+      format: 'YouTube Music',
+    );
   }
 
   /// Fetches a watch page once to establish a warmed session:
@@ -508,6 +605,338 @@ List<Map<String, dynamic>> parseInnerTubeSearch(Map<String, dynamic> json) {
 
   visit(json);
   return out;
+}
+
+/// Parses a YouTube Music *Songs*-scope search response (WEB_REMIX
+/// client + songs filter params, see [YoutubeStreams.searchVideos])
+/// into rows for direct [Track] construction:
+///
+/// ```json
+/// {videoId, title, artist, album, lengthSeconds, artUrl, typeLabel}
+/// ```
+///
+/// Probe evidence (live, `hl=en`, 2026-12-14):
+///
+/// - Songs scope: one `musicShelfRenderer` titled "Songs" whose items
+///   are `musicResponsiveListItemRenderer` with `flexColumns[0]` =
+///   title, `flexColumns[1]` = artist(s) ` • ` album ` • ` duration
+///   (the album run links to an `MPRE…` browseId; the duration is the
+///   plain final run, e.g. `4:19`), and `flexColumns[2]` = plays
+///   (`1.8B plays`). `fixedColumns` is absent. The watch endpoint's
+///   `musicVideoType` was `MUSIC_VIDEO_TYPE_ATV` on 20/20 items and
+///   every item carried an `MPRE…` album run. No session warming was
+///   needed for this request.
+/// - Unfiltered search: `flexColumns[1]` starts with a plain type run
+///   (`Song` / `Video` / `Podcast` / `Episode` / `Album` / `Single` /
+///   `Artist` / `Playlist` / `Profile`, no navigationEndpoint,
+///   followed by ` • `). `Song` items are `Song • artist` with plays
+///   in `flexColumns[2]` and no album/duration run; `Video` items are
+///   `Video • artist • views`; episodes are
+///   `Episode • date • podcast-name`.
+/// - Videos scope (WEB_REMIX): no type run, no album run:
+///   `artist • views • duration`, `musicVideoType` UGC/OMV on 20/20.
+///
+/// Strict acceptance rule (official tracks only):
+///
+/// - `musicVideoType` present and != `MUSIC_VIDEO_TYPE_ATV` → drop
+///   (UGC/OMV videos, podcast episodes).
+/// - Type label present and != `Song` → drop (Video/Podcast/Episode/
+///   Album/Single/EP/Artist/Playlist/Profile/Station).
+/// - No type label → accept only with an album segment: a run whose
+///   browseId starts with `MPRE` (or contains `release_detail`), or a
+///   plain segment after the artist segment that is not a
+///   views/year/duration segment. This keeps songs-scope rows (which
+///   have no type label but always have an album) and drops
+///   videos-scope / top-result rows (`artist • views • duration`).
+/// - Type label `Song` → album not required (unfiltered song shape).
+///
+/// Duration comes from the duration run in `flexColumns[1]`; failing
+/// that, a duration-shaped run in `fixedColumns` or `flexColumns[2]`
+/// is used (probed search rows carry neither, so this is only a
+/// robustness fallback for other shelf shapes). Items with a missing
+/// or malformed videoId (not 11 chars) or an empty title are skipped.
+/// Accepted rows are deduped by videoId, preserving order.
+List<Map<String, dynamic>> parseMusicSearch(Map<String, dynamic> json) {
+  final out = <Map<String, dynamic>>[];
+  final seen = <String>{};
+
+  void visit(dynamic node) {
+    if (node is Map) {
+      final renderer = node['musicResponsiveListItemRenderer'];
+      if (renderer is Map) {
+        final row = _musicSearchRow(renderer);
+        if (row != null && seen.add(row['videoId'] as String)) {
+          out.add(row);
+        }
+      }
+      for (final value in node.values) {
+        visit(value);
+      }
+    } else if (node is List) {
+      for (final value in node) {
+        visit(value);
+      }
+    }
+  }
+
+  visit(json);
+  return out;
+}
+
+/// Type labels seen as the first plain run of `flexColumns[1]` in
+/// unfiltered WEB_REMIX search results (see [parseMusicSearch]).
+const _musicTypeLabels = {
+  'Song',
+  'Video',
+  'Podcast',
+  'Episode',
+  'Album',
+  'Single',
+  'EP',
+  'Artist',
+  'Playlist',
+  'Profile',
+  'Station',
+};
+
+final _musicDurationRe = RegExp(r'^(\d+:)*\d+:\d+$');
+final _musicViewsRe = RegExp(
+  r'^[\d.,]+[KMB]?\s+(views|plays)$',
+  caseSensitive: false,
+);
+final _musicYearRe = RegExp(r'^\d{4}$');
+final _musicVideoIdRe = RegExp(r'^[A-Za-z0-9_-]{11}$');
+
+/// Walks nested maps/lists along [path]; null when any step is absent.
+dynamic _dynamicAt(dynamic node, List<Object> path) {
+  var current = node;
+  for (final key in path) {
+    if (current is Map) {
+      current = current[key];
+    } else if (current is List &&
+        key is int &&
+        key >= 0 &&
+        key < current.length) {
+      current = current[key];
+    } else {
+      return null;
+    }
+    if (current == null) return null;
+  }
+  return current;
+}
+
+/// Runs of `flexColumns[index]` / `fixedColumns[index]` of a
+/// `musicResponsiveListItemRenderer`, or empty when absent.
+List<dynamic> _musicColumnRuns(dynamic renderer, String kind, int index) {
+  if (renderer is! Map) return const [];
+  final columns = renderer[kind];
+  if (columns is! List || index < 0 || index >= columns.length) {
+    return const [];
+  }
+  final innerKey = kind == 'flexColumns'
+      ? 'musicResponsiveListItemFlexColumnRenderer'
+      : 'musicResponsiveListItemFixedColumnRenderer';
+  final runs = _dynamicAt(columns[index], [innerKey, 'text', 'runs']);
+  return runs is List ? runs : const [];
+}
+
+String _musicRunText(dynamic run) =>
+    run is Map ? (run['text'] as String? ?? '') : '';
+
+String? _musicRunBrowseId(dynamic run) {
+  final browseId = _dynamicAt(run, [
+    'navigationEndpoint',
+    'browseEndpoint',
+    'browseId',
+  ]);
+  return browseId is String ? browseId : null;
+}
+
+bool _musicRunHasNavigation(dynamic run) =>
+    run is Map && run['navigationEndpoint'] is Map;
+
+/// The `watchEndpoint` map of a list item: the thumbnail overlay play
+/// button, then the item navigation endpoint, then the title run.
+Map? _musicWatchEndpoint(dynamic renderer) {
+  final paths = <List<Object>>[
+    [
+      'overlay',
+      'musicItemThumbnailOverlayRenderer',
+      'content',
+      'musicPlayButtonRenderer',
+      'playNavigationEndpoint',
+      'watchEndpoint',
+    ],
+    ['navigationEndpoint', 'watchEndpoint'],
+  ];
+  for (final path in paths) {
+    final watch = _dynamicAt(renderer, path);
+    if (watch is Map) return watch;
+  }
+  for (final run in _musicColumnRuns(renderer, 'flexColumns', 0)) {
+    final watch = _dynamicAt(run, ['navigationEndpoint', 'watchEndpoint']);
+    if (watch is Map) return watch;
+  }
+  return null;
+}
+
+/// Splits runs into segments on ` • ` separator runs; empty segments
+/// are dropped. Joiners inside a segment (` & `, `, `) stay as text.
+List<List<dynamic>> _musicSegments(List<dynamic> runs) {
+  final segments = <List<dynamic>>[];
+  var current = <dynamic>[];
+  for (final run in runs) {
+    if (_musicRunText(run).trim() == '•') {
+      if (current.isNotEmpty) segments.add(current);
+      current = <dynamic>[];
+    } else {
+      current.add(run);
+    }
+  }
+  if (current.isNotEmpty) segments.add(current);
+  return segments
+      .where((s) => s.map(_musicRunText).join().trim().isNotEmpty)
+      .toList();
+}
+
+String _musicSegmentText(List<dynamic> segment) =>
+    segment.map(_musicRunText).join().trim();
+
+/// An album segment links to an album/release browseId (ytmusicapi
+/// classifies album runs the same way in `parse_song_run`).
+bool _musicSegmentIsAlbum(List<dynamic> segment) => segment.any((run) {
+  final browseId = _musicRunBrowseId(run);
+  return browseId != null &&
+      (browseId.startsWith('MPRE') || browseId.contains('release_detail'));
+});
+
+bool _musicIsDurationText(String text) =>
+    _musicDurationRe.hasMatch(text.trim());
+
+bool _musicIsViewsOrYearText(String text) {
+  final trimmed = text.trim();
+  return _musicYearRe.hasMatch(trimmed) || _musicViewsRe.hasMatch(trimmed);
+}
+
+/// Largest thumbnail URL of `thumbnail.musicThumbnailRenderer...`, or
+/// empty when the item carries no thumbnails.
+String _musicArtUrl(dynamic renderer) {
+  final thumbnails = _dynamicAt(renderer, [
+    'thumbnail',
+    'musicThumbnailRenderer',
+    'thumbnail',
+    'thumbnails',
+  ]);
+  if (thumbnails is! List) return '';
+  var best = '';
+  var bestWidth = -1;
+  for (final thumb in thumbnails) {
+    if (thumb is! Map || thumb['url'] is! String) continue;
+    final width = (thumb['width'] as num?)?.toInt() ?? 0;
+    if (best.isEmpty || width >= bestWidth) {
+      best = thumb['url'] as String;
+      bestWidth = width;
+    }
+  }
+  return best;
+}
+
+/// One strict song row from a `musicResponsiveListItemRenderer`, or
+/// null when the item is not an acceptable official song (see the
+/// acceptance rule on [parseMusicSearch]).
+Map<String, dynamic>? _musicSearchRow(dynamic renderer) {
+  if (renderer is! Map) return null;
+  final title = _musicColumnRuns(
+    renderer,
+    'flexColumns',
+    0,
+  ).map(_musicRunText).join().trim();
+  if (title.isEmpty) return null;
+
+  final watch = _musicWatchEndpoint(renderer);
+  final videoId = (watch?['videoId'] as String?) ?? '';
+  if (!_musicVideoIdRe.hasMatch(videoId)) return null;
+
+  final videoType = _dynamicAt(watch, [
+    'watchEndpointMusicSupportedConfigs',
+    'watchEndpointMusicConfig',
+    'musicVideoType',
+  ]);
+  if (videoType is String &&
+      videoType.isNotEmpty &&
+      videoType != 'MUSIC_VIDEO_TYPE_ATV') {
+    return null;
+  }
+
+  var segments = _musicSegments(_musicColumnRuns(renderer, 'flexColumns', 1));
+  var typeLabel = '';
+  if (segments.length > 1) {
+    final first = segments.first;
+    final firstText = _musicSegmentText(first);
+    if (first.length == 1 &&
+        !_musicRunHasNavigation(first.first) &&
+        _musicTypeLabels.contains(firstText)) {
+      typeLabel = firstText;
+      segments = segments.sublist(1);
+    }
+  }
+  if (typeLabel.isNotEmpty && typeLabel != 'Song') return null;
+
+  var artist = '';
+  var album = '';
+  var albumSegment = false;
+  var lengthSeconds = 0;
+  for (final segment in segments) {
+    final text = _musicSegmentText(segment);
+    if (text.isEmpty) continue;
+    if (_musicSegmentIsAlbum(segment)) {
+      albumSegment = true;
+      if (album.isEmpty) album = text;
+    } else if (_musicIsDurationText(text)) {
+      if (lengthSeconds == 0) lengthSeconds = ytLengthSeconds(text);
+    } else if (_musicIsViewsOrYearText(text)) {
+      continue;
+    } else if (artist.isNotEmpty && album.isEmpty) {
+      // Plain-text album segment after the artist segment (songs-scope
+      // album runs without an MPRE browse link).
+      album = text;
+      albumSegment = true;
+    } else if (artist.isEmpty) {
+      artist = text;
+    }
+  }
+  if (typeLabel.isEmpty && !albumSegment) return null;
+
+  if (lengthSeconds == 0) {
+    // Fallback duration sources for shelf shapes outside the probed
+    // search response (plays runs in flexColumns[2] never match).
+    final fallbackRuns = <List<dynamic>>[
+      _musicColumnRuns(renderer, 'fixedColumns', 0),
+      _musicColumnRuns(renderer, 'fixedColumns', 1),
+      _musicColumnRuns(renderer, 'flexColumns', 2),
+    ];
+    for (final runs in fallbackRuns) {
+      for (final run in runs) {
+        final text = _musicRunText(run).trim();
+        if (_musicIsDurationText(text)) {
+          lengthSeconds = ytLengthSeconds(text);
+          break;
+        }
+      }
+      if (lengthSeconds > 0) break;
+    }
+  }
+
+  return {
+    'videoId': videoId,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'lengthSeconds': lengthSeconds,
+    'artUrl': _musicArtUrl(renderer),
+    'typeLabel': typeLabel,
+  };
 }
 
 String _runsText(dynamic node) {
