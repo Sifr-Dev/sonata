@@ -1,25 +1,25 @@
 /// Catalog facade: one paginated browse interface over every
 /// non-YouTube source — Internet Archive, Radio Browser, and the
-/// user's personal OpenSubsonic server.
+/// user's personal OpenSubsonic and Jellyfin servers.
 ///
 /// Provider wiring (by `Feed.provider`):
 /// - `archive` → [ArchiveClient.search]
 /// - `radio` → [RadioClient.browse]
 /// - `server` → [SubsonicClient.search] with the config from
 ///   `loadServer` (null loader/config → [Failure.access])
+/// - `jellyfin` → [JellyfinClient.searchItems] with the config
+///   from `loadJellyfin` (null loader/config or unconfigured →
+///   [Failure.access], zero traffic; tracks keep the
+///   `server:jellyfin:<id>` id convention — see `Track.source`)
 /// - `youtube` is deliberately NOT here: the Discover UI wires
 ///   `YoutubeClient.searchSongs` directly (different paging shape).
-/// - `jellyfin` is the documented extension point for the next
-///   wave: add a `JellyfinClient`, a `loadJellyfin` loader, and a
-///   `'jellyfin'` case below (tracks keep the `server:jellyfin:<id>`
-///   id convention — see `Track.source`). Until then it falls into
-///   the default case and throws [Failure.format].
 library;
 
 import 'package:dio/dio.dart';
 
 import '../../core/errors.dart';
 import '../../domain/track.dart';
+import '../jellyfin.dart';
 import 'archive_client.dart';
 import 'radio_client.dart';
 import 'subsonic_client.dart';
@@ -41,9 +41,19 @@ export 'subsonic_client.dart'
         serverAuth,
         serverEndpoint,
         subsonicSalt;
+export '../jellyfin.dart'
+    show
+        JellyfinClient,
+        JellyfinConfig,
+        JellyfinStore,
+        isJellyfinTrack,
+        jellyfinItemIdOf,
+        jellyfinTrackId,
+        parseJellyfinAuth,
+        parseJellyfinItems;
 
 /// A browse request: [query] text for [provider]
-/// (`archive` | `radio` | `server`; `youtube`/`jellyfin` are not
+/// (`archive` | `radio` | `server` | `jellyfin`; `youtube` is not
 /// served here — see the library doc).
 typedef Feed = ({String query, String provider});
 
@@ -65,6 +75,7 @@ class Catalog {
     RadioClient? radio,
     SubsonicClient? subsonic,
     this.loadServer,
+    this.loadJellyfin,
   }) : radio = radio ?? RadioClient(http),
        subsonic = subsonic ?? SubsonicClient(http);
 
@@ -81,19 +92,26 @@ class Catalog {
   /// network traffic.
   final Future<ServerConfig?> Function()? loadServer;
 
+  /// Supplies the Jellyfin config (secure storage) on demand. Null
+  /// (or a loader returning null / an unconfigured config) makes
+  /// the `jellyfin` feed throw [Failure.access] without any network
+  /// traffic.
+  final Future<JellyfinConfig?> Function()? loadJellyfin;
+
   /// Page size every provider asks for.
   static const size = 20;
 
   /// Browses [feed] at [offset]. Transport errors surface as a
   /// thrown [Failure] via [problem]; malformed payloads throw
-  /// [Failure.format]. Unknown providers (including `youtube` and
-  /// `jellyfin`) throw [Failure.format] — see the library doc.
+  /// [Failure.format]. Unknown providers (including `youtube`)
+  /// throw [Failure.format] — see the library doc.
   Future<Page> browse(Feed feed, int offset) async {
     try {
       return await switch (feed.provider) {
         'archive' => _toPage(archive.search(feed.query, offset)),
         'radio' => _toPage(radio.browse(feed.query, offset)),
         'server' => _server(feed.query, offset),
+        'jellyfin' => _jellyfin(feed.query, offset),
         _ => throw Failure.format,
       };
     } on DioException catch (e) {
@@ -121,5 +139,21 @@ class Catalog {
     }
     final page = await subsonic.search(config, query, offset);
     return (tracks: page.tracks, next: page.next, more: page.more);
+  }
+
+  Future<Page> _jellyfin(String query, int offset) async {
+    final config = await loadJellyfin?.call();
+    if (config == null || !config.isConfigured) {
+      throw Failure.access;
+    }
+    final tracks = await JellyfinClient(
+      http,
+      config,
+    ).searchItems(query, startIndex: offset, limit: Catalog.size);
+    return (
+      tracks: tracks,
+      next: offset + tracks.length,
+      more: tracks.length == Catalog.size,
+    );
   }
 }

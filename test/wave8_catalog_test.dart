@@ -809,13 +809,20 @@ void main() {
         (options) async => throw StateError('no requests expected'),
       );
       final catalog = catalogWith(adapter);
-      for (final provider in ['youtube', 'jellyfin', 'deezer']) {
+      for (final provider in ['youtube', 'deezer']) {
         await expectLater(
           catalog.browse((query: 'x', provider: provider), 0),
           throwsA(Failure.format),
           reason: provider,
         );
       }
+      // Jellyfin without a configured loader is an access failure
+      // (mirrors the server case), also with zero traffic.
+      await expectLater(
+        catalog.browse((query: 'x', provider: 'jellyfin'), 0),
+        throwsA(Failure.access),
+        reason: 'jellyfin',
+      );
       expect(adapter.requests, isEmpty);
     });
   });
