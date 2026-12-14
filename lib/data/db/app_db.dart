@@ -33,8 +33,12 @@ class Tracks extends Table {
   TextColumn get artistText => text().withDefault(const Constant(''))();
   TextColumn get albumText => text().withDefault(const Constant(''))();
 
-  /// Legacy `Track` has no distinct album-artist field; the importer
-  /// stores `''` here until a richer metadata source populates it.
+  /// Legacy `Track` has no distinct album-artist field. Schema v2 gives
+  /// it a real mapping: the importer stores the legacy `rawJson`
+  /// `albumArtist` value when present (non-empty), otherwise falls back
+  /// to [artistText]; writers going through a bare `Track` likewise fall
+  /// back to `Track.artist`. Read paths ignore it (there is no `Track`
+  /// field to populate) until the domain model grows one.
   TextColumn get albumArtist => text().withDefault(const Constant(''))();
   TextColumn get composer => text().withDefault(const Constant(''))();
   TextColumn get genre => text().withDefault(const Constant(''))();
@@ -60,11 +64,56 @@ class Tracks extends Table {
   TextColumn get titleNorm => text()();
   TextColumn get sortTitle => text()();
 
+  // --- Schema v2 promoted fields -------------------------------------
+  // Every remaining `Track` field is now a column (see the field-by-field
+  // inventory in `repositories.dart`). Column names follow the existing
+  // convention (`durationMs`, `trackNo`, ...); the Drift getter names
+  // below are the API, the snake_case SQL names are in
+  // [trackV2AddColumns].
+
+  /// `Track.art` (artwork path/URL).
+  TextColumn get artPath => text().withDefault(const Constant(''))();
+
+  /// `Track.folder`.
+  TextColumn get folder => text().withDefault(const Constant(''))();
+
+  /// `Track.size` (bytes).
+  IntColumn get sizeBytes => integer().withDefault(const Constant(0))();
+
+  /// `Track.url` (stream URL for non-device tracks).
+  TextColumn get url => text().withDefault(const Constant(''))();
+
+  /// `Track.file` (file name).
+  TextColumn get fileName => text().withDefault(const Constant(''))();
+
+  /// `Track.bitrate` (kbps).
+  IntColumn get bitrate => integer().withDefault(const Constant(0))();
+
+  /// `Track.sampleRate` (Hz).
+  IntColumn get sampleRate => integer().withDefault(const Constant(0))();
+
+  /// `Track.replayGainDb`.
+  RealColumn get replayGainDb => real().withDefault(const Constant(0.0))();
+
+  /// MusicBrainz identifiers as a JSON object string
+  /// (`{"recording": "...", "album": "...", "artists": ["..."]}`).
+  ///
+  /// Schema room in this wave: `Track` has no MBID field and no
+  /// Track-driven writer derives a value (the importer lifts a legacy
+  /// rawJson `mbids` value when present). A future repair bot will
+  /// write it directly (partial column update); read paths ignore it.
+  TextColumn get mbids => text().nullable()();
+
   /// Lossless transition column: the exact legacy `songs.json` payload.
-  /// Fields of `Track` not promoted to normalised columns above (`art`,
-  /// `folder`, `size`, `url`, `file`, `bitrate`, `sampleRate`,
-  /// `replayGainDb`) survive only here until the cutover promotes them,
-  /// so a track rebuilt from `rawJson` compares equal to the original.
+  ///
+  /// Schema v1 kept it because `art`, `folder`, `size`, `url`, `file`,
+  /// `bitrate`, `sampleRate` and `replayGainDb` lived only here. Schema
+  /// v2 promotes all of them (above), so every `Track` field now has a
+  /// column and no field is rawJson-only. The column is still written
+  /// this wave (repository writes encode `Track.toJson()`; the importer
+  /// preserves the exact legacy string) as round-trip safety while the
+  /// read cutover settles. It may be dropped in a later schema once
+  /// columns alone are proven authoritative (see `repositories.dart`).
   TextColumn get rawJson => text().nullable()();
 
   @override
@@ -169,6 +218,64 @@ const _ftsCreateTriggers = [
       'VALUES (new.rowid, new.title, new.artist_text); END',
 ];
 
+/// Schema v1 -> v2 `ADD COLUMN` statements for `tracks`, in the order
+/// they must run. Kept as an exposed const (not hidden inside the
+/// migration) so tests can apply the exact migration SQL to a
+/// hand-built v1 table without schema snapshots.
+///
+/// Defaults here must match the column defaults in [Tracks]: text
+/// columns `''`, int/real columns `0`, [Tracks.mbids] nullable with no
+/// default. Fresh installs never run these (v2 `CREATE TABLE` includes
+/// the columns directly).
+const trackV2AddColumns = <String>[
+  "ALTER TABLE tracks ADD COLUMN art_path TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE tracks ADD COLUMN folder TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE tracks ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE tracks ADD COLUMN url TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE tracks ADD COLUMN file_name TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE tracks ADD COLUMN bitrate INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE tracks ADD COLUMN sample_rate INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE tracks ADD COLUMN replay_gain_db REAL NOT NULL DEFAULT 0.0',
+  'ALTER TABLE tracks ADD COLUMN mbids TEXT',
+];
+
+/// Schema v1 -> v2 backfill: copies the newly promoted fields out of
+/// the lossless `rawJson` payload into the columns just added, so a
+/// migrated row reads identically before and after the upgrade.
+///
+/// A bare `ADD COLUMN` would leave `''`/`0` defaults behind, and since
+/// read mapping overlays columns on top of `rawJson` (columns win),
+/// those defaults would silently erase `art`/`folder`/`size`/`url`/
+/// `file`/`bitrate`/`sampleRate`/`replayGainDb` for every migrated
+/// track. `json_valid` guards corrupt payloads (left at defaults);
+/// `album_artist` follows the v2 rule (rawJson `albumArtist` when
+/// present and non-empty, else the existing `artist_text`); `mbids` is
+/// copied only when the legacy payload carries it as text/object/array
+/// JSON, else left null.
+// Raw strings: the JSON paths contain `$`, which would otherwise
+// start Dart string interpolation.
+const trackV2BackfillFromRawJson = <String>[
+  'UPDATE tracks SET '
+      r"art_path = COALESCE(json_extract(raw_json, '$.art'), ''), "
+      r"folder = COALESCE(json_extract(raw_json, '$.folder'), ''), "
+      r"size_bytes = COALESCE(CAST(json_extract(raw_json, '$.size') AS INTEGER), 0), "
+      r"url = COALESCE(json_extract(raw_json, '$.url'), ''), "
+      r"file_name = COALESCE(json_extract(raw_json, '$.file'), ''), "
+      r"bitrate = COALESCE(CAST(json_extract(raw_json, '$.bitrate') AS INTEGER), 0), "
+      r"sample_rate = COALESCE(CAST(json_extract(raw_json, '$.sampleRate') AS INTEGER), 0), "
+      r"replay_gain_db = COALESCE(CAST(json_extract(raw_json, '$.replayGainDb') AS REAL), 0), "
+      r'album_artist = CASE '
+      r"WHEN json_extract(raw_json, '$.albumArtist') IS NOT NULL "
+      r"AND json_extract(raw_json, '$.albumArtist') != '' "
+      r"THEN json_extract(raw_json, '$.albumArtist') "
+      'ELSE artist_text END, '
+      r'mbids = CASE '
+      r"WHEN json_type(raw_json, '$.mbids') IN ('text', 'object', 'array') "
+      r"THEN CAST(json_extract(raw_json, '$.mbids') AS TEXT) "
+      'ELSE NULL END '
+      'WHERE raw_json IS NOT NULL AND json_valid(raw_json)',
+];
+
 @DriftDatabase(tables: [Tracks, Lists, ListEntries, Listens, Lyrics, Bookmarks])
 class AppDatabase extends _$AppDatabase {
   /// Opens the on-device database (`sonata.sqlite` in the application
@@ -181,7 +288,7 @@ class AppDatabase extends _$AppDatabase {
     : super(executor ?? driftDatabase(name: 'sonata'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -189,9 +296,21 @@ class AppDatabase extends _$AppDatabase {
       await m.createAll();
       await _createFts();
     },
-    // Schema v1 is the first Drift schema; there is nothing to upgrade
-    // from yet. Future versions must add explicit steps here.
-    onUpgrade: (m, from, to) async {},
+    // v1 -> v2: add the promoted `tracks` columns, then backfill them
+    // from `rawJson` (see [trackV2AddColumns] /
+    // [trackV2BackfillFromRawJson]). Only version 1 exists to upgrade
+    // from; the `from < 2` guard keeps this correct if a v3 is added
+    // later with its own step below it.
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        for (final statement in trackV2AddColumns) {
+          await customStatement(statement);
+        }
+        for (final statement in trackV2BackfillFromRawJson) {
+          await customStatement(statement);
+        }
+      }
+    },
     beforeOpen: (details) async {
       // Foreign keys (list_entries -> lists/tracks) are opt-in per
       // connection in SQLite.

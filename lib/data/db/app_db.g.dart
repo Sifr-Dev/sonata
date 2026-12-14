@@ -238,6 +238,107 @@ class $TracksTable extends Tracks with TableInfo<$TracksTable, TrackRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _artPathMeta = const VerificationMeta(
+    'artPath',
+  );
+  @override
+  late final GeneratedColumn<String> artPath = GeneratedColumn<String>(
+    'art_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _folderMeta = const VerificationMeta('folder');
+  @override
+  late final GeneratedColumn<String> folder = GeneratedColumn<String>(
+    'folder',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _sizeBytesMeta = const VerificationMeta(
+    'sizeBytes',
+  );
+  @override
+  late final GeneratedColumn<int> sizeBytes = GeneratedColumn<int>(
+    'size_bytes',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _urlMeta = const VerificationMeta('url');
+  @override
+  late final GeneratedColumn<String> url = GeneratedColumn<String>(
+    'url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _fileNameMeta = const VerificationMeta(
+    'fileName',
+  );
+  @override
+  late final GeneratedColumn<String> fileName = GeneratedColumn<String>(
+    'file_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _bitrateMeta = const VerificationMeta(
+    'bitrate',
+  );
+  @override
+  late final GeneratedColumn<int> bitrate = GeneratedColumn<int>(
+    'bitrate',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _sampleRateMeta = const VerificationMeta(
+    'sampleRate',
+  );
+  @override
+  late final GeneratedColumn<int> sampleRate = GeneratedColumn<int>(
+    'sample_rate',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _replayGainDbMeta = const VerificationMeta(
+    'replayGainDb',
+  );
+  @override
+  late final GeneratedColumn<double> replayGainDb = GeneratedColumn<double>(
+    'replay_gain_db',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0.0),
+  );
+  static const VerificationMeta _mbidsMeta = const VerificationMeta('mbids');
+  @override
+  late final GeneratedColumn<String> mbids = GeneratedColumn<String>(
+    'mbids',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _rawJsonMeta = const VerificationMeta(
     'rawJson',
   );
@@ -272,6 +373,15 @@ class $TracksTable extends Tracks with TableInfo<$TracksTable, TrackRow> {
     ordinal,
     titleNorm,
     sortTitle,
+    artPath,
+    folder,
+    sizeBytes,
+    url,
+    fileName,
+    bitrate,
+    sampleRate,
+    replayGainDb,
+    mbids,
     rawJson,
   ];
   @override
@@ -422,6 +532,63 @@ class $TracksTable extends Tracks with TableInfo<$TracksTable, TrackRow> {
     } else if (isInserting) {
       context.missing(_sortTitleMeta);
     }
+    if (data.containsKey('art_path')) {
+      context.handle(
+        _artPathMeta,
+        artPath.isAcceptableOrUnknown(data['art_path']!, _artPathMeta),
+      );
+    }
+    if (data.containsKey('folder')) {
+      context.handle(
+        _folderMeta,
+        folder.isAcceptableOrUnknown(data['folder']!, _folderMeta),
+      );
+    }
+    if (data.containsKey('size_bytes')) {
+      context.handle(
+        _sizeBytesMeta,
+        sizeBytes.isAcceptableOrUnknown(data['size_bytes']!, _sizeBytesMeta),
+      );
+    }
+    if (data.containsKey('url')) {
+      context.handle(
+        _urlMeta,
+        url.isAcceptableOrUnknown(data['url']!, _urlMeta),
+      );
+    }
+    if (data.containsKey('file_name')) {
+      context.handle(
+        _fileNameMeta,
+        fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta),
+      );
+    }
+    if (data.containsKey('bitrate')) {
+      context.handle(
+        _bitrateMeta,
+        bitrate.isAcceptableOrUnknown(data['bitrate']!, _bitrateMeta),
+      );
+    }
+    if (data.containsKey('sample_rate')) {
+      context.handle(
+        _sampleRateMeta,
+        sampleRate.isAcceptableOrUnknown(data['sample_rate']!, _sampleRateMeta),
+      );
+    }
+    if (data.containsKey('replay_gain_db')) {
+      context.handle(
+        _replayGainDbMeta,
+        replayGainDb.isAcceptableOrUnknown(
+          data['replay_gain_db']!,
+          _replayGainDbMeta,
+        ),
+      );
+    }
+    if (data.containsKey('mbids')) {
+      context.handle(
+        _mbidsMeta,
+        mbids.isAcceptableOrUnknown(data['mbids']!, _mbidsMeta),
+      );
+    }
     if (data.containsKey('raw_json')) {
       context.handle(
         _rawJsonMeta,
@@ -521,6 +688,42 @@ class $TracksTable extends Tracks with TableInfo<$TracksTable, TrackRow> {
         DriftSqlType.string,
         data['${effectivePrefix}sort_title'],
       )!,
+      artPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}art_path'],
+      )!,
+      folder: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}folder'],
+      )!,
+      sizeBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}size_bytes'],
+      )!,
+      url: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}url'],
+      )!,
+      fileName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_name'],
+      )!,
+      bitrate: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bitrate'],
+      )!,
+      sampleRate: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sample_rate'],
+      )!,
+      replayGainDb: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}replay_gain_db'],
+      )!,
+      mbids: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mbids'],
+      ),
       rawJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}raw_json'],
@@ -540,8 +743,12 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
   final String artistText;
   final String albumText;
 
-  /// Legacy `Track` has no distinct album-artist field; the importer
-  /// stores `''` here until a richer metadata source populates it.
+  /// Legacy `Track` has no distinct album-artist field. Schema v2 gives
+  /// it a real mapping: the importer stores the legacy `rawJson`
+  /// `albumArtist` value when present (non-empty), otherwise falls back
+  /// to [artistText]; writers going through a bare `Track` likewise fall
+  /// back to `Track.artist`. Read paths ignore it (there is no `Track`
+  /// field to populate) until the domain model grows one.
   final String albumArtist;
   final String composer;
   final String genre;
@@ -567,11 +774,49 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
   final String titleNorm;
   final String sortTitle;
 
+  /// `Track.art` (artwork path/URL).
+  final String artPath;
+
+  /// `Track.folder`.
+  final String folder;
+
+  /// `Track.size` (bytes).
+  final int sizeBytes;
+
+  /// `Track.url` (stream URL for non-device tracks).
+  final String url;
+
+  /// `Track.file` (file name).
+  final String fileName;
+
+  /// `Track.bitrate` (kbps).
+  final int bitrate;
+
+  /// `Track.sampleRate` (Hz).
+  final int sampleRate;
+
+  /// `Track.replayGainDb`.
+  final double replayGainDb;
+
+  /// MusicBrainz identifiers as a JSON object string
+  /// (`{"recording": "...", "album": "...", "artists": ["..."]}`).
+  ///
+  /// Schema room in this wave: `Track` has no MBID field and no
+  /// Track-driven writer derives a value (the importer lifts a legacy
+  /// rawJson `mbids` value when present). A future repair bot will
+  /// write it directly (partial column update); read paths ignore it.
+  final String? mbids;
+
   /// Lossless transition column: the exact legacy `songs.json` payload.
-  /// Fields of `Track` not promoted to normalised columns above (`art`,
-  /// `folder`, `size`, `url`, `file`, `bitrate`, `sampleRate`,
-  /// `replayGainDb`) survive only here until the cutover promotes them,
-  /// so a track rebuilt from `rawJson` compares equal to the original.
+  ///
+  /// Schema v1 kept it because `art`, `folder`, `size`, `url`, `file`,
+  /// `bitrate`, `sampleRate` and `replayGainDb` lived only here. Schema
+  /// v2 promotes all of them (above), so every `Track` field now has a
+  /// column and no field is rawJson-only. The column is still written
+  /// this wave (repository writes encode `Track.toJson()`; the importer
+  /// preserves the exact legacy string) as round-trip safety while the
+  /// read cutover settles. It may be dropped in a later schema once
+  /// columns alone are proven authoritative (see `repositories.dart`).
   final String? rawJson;
   const TrackRow({
     required this.id,
@@ -595,6 +840,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
     required this.ordinal,
     required this.titleNorm,
     required this.sortTitle,
+    required this.artPath,
+    required this.folder,
+    required this.sizeBytes,
+    required this.url,
+    required this.fileName,
+    required this.bitrate,
+    required this.sampleRate,
+    required this.replayGainDb,
+    this.mbids,
     this.rawJson,
   });
   @override
@@ -621,6 +875,17 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
     map['ordinal'] = Variable<int>(ordinal);
     map['title_norm'] = Variable<String>(titleNorm);
     map['sort_title'] = Variable<String>(sortTitle);
+    map['art_path'] = Variable<String>(artPath);
+    map['folder'] = Variable<String>(folder);
+    map['size_bytes'] = Variable<int>(sizeBytes);
+    map['url'] = Variable<String>(url);
+    map['file_name'] = Variable<String>(fileName);
+    map['bitrate'] = Variable<int>(bitrate);
+    map['sample_rate'] = Variable<int>(sampleRate);
+    map['replay_gain_db'] = Variable<double>(replayGainDb);
+    if (!nullToAbsent || mbids != null) {
+      map['mbids'] = Variable<String>(mbids);
+    }
     if (!nullToAbsent || rawJson != null) {
       map['raw_json'] = Variable<String>(rawJson);
     }
@@ -650,6 +915,17 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
       ordinal: Value(ordinal),
       titleNorm: Value(titleNorm),
       sortTitle: Value(sortTitle),
+      artPath: Value(artPath),
+      folder: Value(folder),
+      sizeBytes: Value(sizeBytes),
+      url: Value(url),
+      fileName: Value(fileName),
+      bitrate: Value(bitrate),
+      sampleRate: Value(sampleRate),
+      replayGainDb: Value(replayGainDb),
+      mbids: mbids == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mbids),
       rawJson: rawJson == null && nullToAbsent
           ? const Value.absent()
           : Value(rawJson),
@@ -683,6 +959,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
       ordinal: serializer.fromJson<int>(json['ordinal']),
       titleNorm: serializer.fromJson<String>(json['titleNorm']),
       sortTitle: serializer.fromJson<String>(json['sortTitle']),
+      artPath: serializer.fromJson<String>(json['artPath']),
+      folder: serializer.fromJson<String>(json['folder']),
+      sizeBytes: serializer.fromJson<int>(json['sizeBytes']),
+      url: serializer.fromJson<String>(json['url']),
+      fileName: serializer.fromJson<String>(json['fileName']),
+      bitrate: serializer.fromJson<int>(json['bitrate']),
+      sampleRate: serializer.fromJson<int>(json['sampleRate']),
+      replayGainDb: serializer.fromJson<double>(json['replayGainDb']),
+      mbids: serializer.fromJson<String?>(json['mbids']),
       rawJson: serializer.fromJson<String?>(json['rawJson']),
     );
   }
@@ -711,6 +996,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
       'ordinal': serializer.toJson<int>(ordinal),
       'titleNorm': serializer.toJson<String>(titleNorm),
       'sortTitle': serializer.toJson<String>(sortTitle),
+      'artPath': serializer.toJson<String>(artPath),
+      'folder': serializer.toJson<String>(folder),
+      'sizeBytes': serializer.toJson<int>(sizeBytes),
+      'url': serializer.toJson<String>(url),
+      'fileName': serializer.toJson<String>(fileName),
+      'bitrate': serializer.toJson<int>(bitrate),
+      'sampleRate': serializer.toJson<int>(sampleRate),
+      'replayGainDb': serializer.toJson<double>(replayGainDb),
+      'mbids': serializer.toJson<String?>(mbids),
       'rawJson': serializer.toJson<String?>(rawJson),
     };
   }
@@ -737,6 +1031,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
     int? ordinal,
     String? titleNorm,
     String? sortTitle,
+    String? artPath,
+    String? folder,
+    int? sizeBytes,
+    String? url,
+    String? fileName,
+    int? bitrate,
+    int? sampleRate,
+    double? replayGainDb,
+    Value<String?> mbids = const Value.absent(),
     Value<String?> rawJson = const Value.absent(),
   }) => TrackRow(
     id: id ?? this.id,
@@ -760,6 +1063,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
     ordinal: ordinal ?? this.ordinal,
     titleNorm: titleNorm ?? this.titleNorm,
     sortTitle: sortTitle ?? this.sortTitle,
+    artPath: artPath ?? this.artPath,
+    folder: folder ?? this.folder,
+    sizeBytes: sizeBytes ?? this.sizeBytes,
+    url: url ?? this.url,
+    fileName: fileName ?? this.fileName,
+    bitrate: bitrate ?? this.bitrate,
+    sampleRate: sampleRate ?? this.sampleRate,
+    replayGainDb: replayGainDb ?? this.replayGainDb,
+    mbids: mbids.present ? mbids.value : this.mbids,
     rawJson: rawJson.present ? rawJson.value : this.rawJson,
   );
   TrackRow copyWithCompanion(TracksCompanion data) {
@@ -793,6 +1105,19 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
       ordinal: data.ordinal.present ? data.ordinal.value : this.ordinal,
       titleNorm: data.titleNorm.present ? data.titleNorm.value : this.titleNorm,
       sortTitle: data.sortTitle.present ? data.sortTitle.value : this.sortTitle,
+      artPath: data.artPath.present ? data.artPath.value : this.artPath,
+      folder: data.folder.present ? data.folder.value : this.folder,
+      sizeBytes: data.sizeBytes.present ? data.sizeBytes.value : this.sizeBytes,
+      url: data.url.present ? data.url.value : this.url,
+      fileName: data.fileName.present ? data.fileName.value : this.fileName,
+      bitrate: data.bitrate.present ? data.bitrate.value : this.bitrate,
+      sampleRate: data.sampleRate.present
+          ? data.sampleRate.value
+          : this.sampleRate,
+      replayGainDb: data.replayGainDb.present
+          ? data.replayGainDb.value
+          : this.replayGainDb,
+      mbids: data.mbids.present ? data.mbids.value : this.mbids,
       rawJson: data.rawJson.present ? data.rawJson.value : this.rawJson,
     );
   }
@@ -821,6 +1146,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
           ..write('ordinal: $ordinal, ')
           ..write('titleNorm: $titleNorm, ')
           ..write('sortTitle: $sortTitle, ')
+          ..write('artPath: $artPath, ')
+          ..write('folder: $folder, ')
+          ..write('sizeBytes: $sizeBytes, ')
+          ..write('url: $url, ')
+          ..write('fileName: $fileName, ')
+          ..write('bitrate: $bitrate, ')
+          ..write('sampleRate: $sampleRate, ')
+          ..write('replayGainDb: $replayGainDb, ')
+          ..write('mbids: $mbids, ')
           ..write('rawJson: $rawJson')
           ..write(')'))
         .toString();
@@ -849,6 +1183,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
     ordinal,
     titleNorm,
     sortTitle,
+    artPath,
+    folder,
+    sizeBytes,
+    url,
+    fileName,
+    bitrate,
+    sampleRate,
+    replayGainDb,
+    mbids,
     rawJson,
   ]);
   @override
@@ -876,6 +1219,15 @@ class TrackRow extends DataClass implements Insertable<TrackRow> {
           other.ordinal == this.ordinal &&
           other.titleNorm == this.titleNorm &&
           other.sortTitle == this.sortTitle &&
+          other.artPath == this.artPath &&
+          other.folder == this.folder &&
+          other.sizeBytes == this.sizeBytes &&
+          other.url == this.url &&
+          other.fileName == this.fileName &&
+          other.bitrate == this.bitrate &&
+          other.sampleRate == this.sampleRate &&
+          other.replayGainDb == this.replayGainDb &&
+          other.mbids == this.mbids &&
           other.rawJson == this.rawJson);
 }
 
@@ -901,6 +1253,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
   final Value<int> ordinal;
   final Value<String> titleNorm;
   final Value<String> sortTitle;
+  final Value<String> artPath;
+  final Value<String> folder;
+  final Value<int> sizeBytes;
+  final Value<String> url;
+  final Value<String> fileName;
+  final Value<int> bitrate;
+  final Value<int> sampleRate;
+  final Value<double> replayGainDb;
+  final Value<String?> mbids;
   final Value<String?> rawJson;
   final Value<int> rowid;
   const TracksCompanion({
@@ -925,6 +1286,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
     this.ordinal = const Value.absent(),
     this.titleNorm = const Value.absent(),
     this.sortTitle = const Value.absent(),
+    this.artPath = const Value.absent(),
+    this.folder = const Value.absent(),
+    this.sizeBytes = const Value.absent(),
+    this.url = const Value.absent(),
+    this.fileName = const Value.absent(),
+    this.bitrate = const Value.absent(),
+    this.sampleRate = const Value.absent(),
+    this.replayGainDb = const Value.absent(),
+    this.mbids = const Value.absent(),
     this.rawJson = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -950,6 +1320,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
     this.ordinal = const Value.absent(),
     required String titleNorm,
     required String sortTitle,
+    this.artPath = const Value.absent(),
+    this.folder = const Value.absent(),
+    this.sizeBytes = const Value.absent(),
+    this.url = const Value.absent(),
+    this.fileName = const Value.absent(),
+    this.bitrate = const Value.absent(),
+    this.sampleRate = const Value.absent(),
+    this.replayGainDb = const Value.absent(),
+    this.mbids = const Value.absent(),
     this.rawJson = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -979,6 +1358,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
     Expression<int>? ordinal,
     Expression<String>? titleNorm,
     Expression<String>? sortTitle,
+    Expression<String>? artPath,
+    Expression<String>? folder,
+    Expression<int>? sizeBytes,
+    Expression<String>? url,
+    Expression<String>? fileName,
+    Expression<int>? bitrate,
+    Expression<int>? sampleRate,
+    Expression<double>? replayGainDb,
+    Expression<String>? mbids,
     Expression<String>? rawJson,
     Expression<int>? rowid,
   }) {
@@ -1004,6 +1392,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
       if (ordinal != null) 'ordinal': ordinal,
       if (titleNorm != null) 'title_norm': titleNorm,
       if (sortTitle != null) 'sort_title': sortTitle,
+      if (artPath != null) 'art_path': artPath,
+      if (folder != null) 'folder': folder,
+      if (sizeBytes != null) 'size_bytes': sizeBytes,
+      if (url != null) 'url': url,
+      if (fileName != null) 'file_name': fileName,
+      if (bitrate != null) 'bitrate': bitrate,
+      if (sampleRate != null) 'sample_rate': sampleRate,
+      if (replayGainDb != null) 'replay_gain_db': replayGainDb,
+      if (mbids != null) 'mbids': mbids,
       if (rawJson != null) 'raw_json': rawJson,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1031,6 +1428,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
     Value<int>? ordinal,
     Value<String>? titleNorm,
     Value<String>? sortTitle,
+    Value<String>? artPath,
+    Value<String>? folder,
+    Value<int>? sizeBytes,
+    Value<String>? url,
+    Value<String>? fileName,
+    Value<int>? bitrate,
+    Value<int>? sampleRate,
+    Value<double>? replayGainDb,
+    Value<String?>? mbids,
     Value<String?>? rawJson,
     Value<int>? rowid,
   }) {
@@ -1056,6 +1462,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
       ordinal: ordinal ?? this.ordinal,
       titleNorm: titleNorm ?? this.titleNorm,
       sortTitle: sortTitle ?? this.sortTitle,
+      artPath: artPath ?? this.artPath,
+      folder: folder ?? this.folder,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      url: url ?? this.url,
+      fileName: fileName ?? this.fileName,
+      bitrate: bitrate ?? this.bitrate,
+      sampleRate: sampleRate ?? this.sampleRate,
+      replayGainDb: replayGainDb ?? this.replayGainDb,
+      mbids: mbids ?? this.mbids,
       rawJson: rawJson ?? this.rawJson,
       rowid: rowid ?? this.rowid,
     );
@@ -1127,6 +1542,33 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
     if (sortTitle.present) {
       map['sort_title'] = Variable<String>(sortTitle.value);
     }
+    if (artPath.present) {
+      map['art_path'] = Variable<String>(artPath.value);
+    }
+    if (folder.present) {
+      map['folder'] = Variable<String>(folder.value);
+    }
+    if (sizeBytes.present) {
+      map['size_bytes'] = Variable<int>(sizeBytes.value);
+    }
+    if (url.present) {
+      map['url'] = Variable<String>(url.value);
+    }
+    if (fileName.present) {
+      map['file_name'] = Variable<String>(fileName.value);
+    }
+    if (bitrate.present) {
+      map['bitrate'] = Variable<int>(bitrate.value);
+    }
+    if (sampleRate.present) {
+      map['sample_rate'] = Variable<int>(sampleRate.value);
+    }
+    if (replayGainDb.present) {
+      map['replay_gain_db'] = Variable<double>(replayGainDb.value);
+    }
+    if (mbids.present) {
+      map['mbids'] = Variable<String>(mbids.value);
+    }
     if (rawJson.present) {
       map['raw_json'] = Variable<String>(rawJson.value);
     }
@@ -1160,6 +1602,15 @@ class TracksCompanion extends UpdateCompanion<TrackRow> {
           ..write('ordinal: $ordinal, ')
           ..write('titleNorm: $titleNorm, ')
           ..write('sortTitle: $sortTitle, ')
+          ..write('artPath: $artPath, ')
+          ..write('folder: $folder, ')
+          ..write('sizeBytes: $sizeBytes, ')
+          ..write('url: $url, ')
+          ..write('fileName: $fileName, ')
+          ..write('bitrate: $bitrate, ')
+          ..write('sampleRate: $sampleRate, ')
+          ..write('replayGainDb: $replayGainDb, ')
+          ..write('mbids: $mbids, ')
           ..write('rawJson: $rawJson, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -2543,6 +2994,15 @@ typedef $$TracksTableCreateCompanionBuilder = TracksCompanion Function({
   Value<int> ordinal,
   required String titleNorm,
   required String sortTitle,
+  Value<String> artPath,
+  Value<String> folder,
+  Value<int> sizeBytes,
+  Value<String> url,
+  Value<String> fileName,
+  Value<int> bitrate,
+  Value<int> sampleRate,
+  Value<double> replayGainDb,
+  Value<String?> mbids,
   Value<String?> rawJson,
   Value<int> rowid,
 });
@@ -2568,6 +3028,15 @@ typedef $$TracksTableUpdateCompanionBuilder = TracksCompanion Function({
   Value<int> ordinal,
   Value<String> titleNorm,
   Value<String> sortTitle,
+  Value<String> artPath,
+  Value<String> folder,
+  Value<int> sizeBytes,
+  Value<String> url,
+  Value<String> fileName,
+  Value<int> bitrate,
+  Value<int> sampleRate,
+  Value<double> replayGainDb,
+  Value<String?> mbids,
   Value<String?> rawJson,
   Value<int> rowid,
 });
@@ -2706,6 +3175,51 @@ class $$TracksTableFilterComposer
 
   ColumnFilters<String> get sortTitle => $composableBuilder(
     column: $table.sortTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artPath => $composableBuilder(
+    column: $table.artPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get folder => $composableBuilder(
+    column: $table.folder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sizeBytes => $composableBuilder(
+    column: $table.sizeBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get url => $composableBuilder(
+    column: $table.url,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileName => $composableBuilder(
+    column: $table.fileName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bitrate => $composableBuilder(
+    column: $table.bitrate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sampleRate => $composableBuilder(
+    column: $table.sampleRate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get replayGainDb => $composableBuilder(
+    column: $table.replayGainDb,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mbids => $composableBuilder(
+    column: $table.mbids,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2854,6 +3368,51 @@ class $$TracksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get artPath => $composableBuilder(
+    column: $table.artPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get folder => $composableBuilder(
+    column: $table.folder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sizeBytes => $composableBuilder(
+    column: $table.sizeBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get url => $composableBuilder(
+    column: $table.url,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fileName => $composableBuilder(
+    column: $table.fileName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get bitrate => $composableBuilder(
+    column: $table.bitrate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sampleRate => $composableBuilder(
+    column: $table.sampleRate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get replayGainDb => $composableBuilder(
+    column: $table.replayGainDb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mbids => $composableBuilder(
+    column: $table.mbids,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get rawJson => $composableBuilder(
     column: $table.rawJson,
     builder: (column) => ColumnOrderings(column),
@@ -2940,6 +3499,37 @@ class $$TracksTableAnnotationComposer
   GeneratedColumn<String> get sortTitle =>
       $composableBuilder(column: $table.sortTitle, builder: (column) => column);
 
+  GeneratedColumn<String> get artPath =>
+      $composableBuilder(column: $table.artPath, builder: (column) => column);
+
+  GeneratedColumn<String> get folder =>
+      $composableBuilder(column: $table.folder, builder: (column) => column);
+
+  GeneratedColumn<int> get sizeBytes =>
+      $composableBuilder(column: $table.sizeBytes, builder: (column) => column);
+
+  GeneratedColumn<String> get url =>
+      $composableBuilder(column: $table.url, builder: (column) => column);
+
+  GeneratedColumn<String> get fileName =>
+      $composableBuilder(column: $table.fileName, builder: (column) => column);
+
+  GeneratedColumn<int> get bitrate =>
+      $composableBuilder(column: $table.bitrate, builder: (column) => column);
+
+  GeneratedColumn<int> get sampleRate => $composableBuilder(
+    column: $table.sampleRate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get replayGainDb => $composableBuilder(
+    column: $table.replayGainDb,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mbids =>
+      $composableBuilder(column: $table.mbids, builder: (column) => column);
+
   GeneratedColumn<String> get rawJson =>
       $composableBuilder(column: $table.rawJson, builder: (column) => column);
 
@@ -3018,6 +3608,15 @@ class $$TracksTableTableManager
                 Value<int> ordinal = const Value.absent(),
                 Value<String> titleNorm = const Value.absent(),
                 Value<String> sortTitle = const Value.absent(),
+                Value<String> artPath = const Value.absent(),
+                Value<String> folder = const Value.absent(),
+                Value<int> sizeBytes = const Value.absent(),
+                Value<String> url = const Value.absent(),
+                Value<String> fileName = const Value.absent(),
+                Value<int> bitrate = const Value.absent(),
+                Value<int> sampleRate = const Value.absent(),
+                Value<double> replayGainDb = const Value.absent(),
+                Value<String?> mbids = const Value.absent(),
                 Value<String?> rawJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => TracksCompanion(
@@ -3042,6 +3641,15 @@ class $$TracksTableTableManager
                 ordinal: ordinal,
                 titleNorm: titleNorm,
                 sortTitle: sortTitle,
+                artPath: artPath,
+                folder: folder,
+                sizeBytes: sizeBytes,
+                url: url,
+                fileName: fileName,
+                bitrate: bitrate,
+                sampleRate: sampleRate,
+                replayGainDb: replayGainDb,
+                mbids: mbids,
                 rawJson: rawJson,
                 rowid: rowid,
               ),
@@ -3068,6 +3676,15 @@ class $$TracksTableTableManager
                 Value<int> ordinal = const Value.absent(),
                 required String titleNorm,
                 required String sortTitle,
+                Value<String> artPath = const Value.absent(),
+                Value<String> folder = const Value.absent(),
+                Value<int> sizeBytes = const Value.absent(),
+                Value<String> url = const Value.absent(),
+                Value<String> fileName = const Value.absent(),
+                Value<int> bitrate = const Value.absent(),
+                Value<int> sampleRate = const Value.absent(),
+                Value<double> replayGainDb = const Value.absent(),
+                Value<String?> mbids = const Value.absent(),
                 Value<String?> rawJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => TracksCompanion.insert(
@@ -3092,6 +3709,15 @@ class $$TracksTableTableManager
                 ordinal: ordinal,
                 titleNorm: titleNorm,
                 sortTitle: sortTitle,
+                artPath: artPath,
+                folder: folder,
+                sizeBytes: sizeBytes,
+                url: url,
+                fileName: fileName,
+                bitrate: bitrate,
+                sampleRate: sampleRate,
+                replayGainDb: replayGainDb,
+                mbids: mbids,
                 rawJson: rawJson,
                 rowid: rowid,
               ),

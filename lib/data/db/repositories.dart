@@ -14,42 +14,65 @@ import 'app_db.dart';
 ///
 /// ## Row <-> [Track] mapping (one deterministic rule)
 ///
-/// Schema v1 promotes most [Track] fields to normalised columns, but
-/// `art`, `folder`, `size`, `url`, `file`, `bitrate`, `sampleRate` and
-/// `replayGainDb` exist **only** inside [TracksCompanion.rawJson] until a
-/// future schema v2 promotes them. Mapping is therefore:
+/// Schema v2 promotes **every** [Track] field to a normalised column.
+/// Field-by-field inventory (Track field -> column; every field is
+/// promoted, none is rawJson-only after v2):
 ///
-/// * **Write** ([trackToCompanion]): every promoted column is filled from
-///   the [Track], and `rawJson = jsonEncode(track.toJson())` carries the
-///   full lossless payload (fields above survive only there).
+/// | Track field     | Column        | Track field     | Column          |
+/// |-----------------|---------------|-----------------|----------------|
+/// | id              | id            | genre           | genre           |
+/// | title           | title         | file            | fileName        |
+/// | artist          | artistText    | path            | path            |
+/// | album           | albumText     | composer        | composer        |
+/// | ms              | durationMs    | bpm             | bpm             |
+/// | art             | artPath       | disc            | discNo          |
+/// | folder          | folder        | bitrate         | bitrate         |
+/// | format          | format        | sampleRate      | sampleRate      |
+/// | year            | year          | replayGainDb    | replayGainDb    |
+/// | number          | trackNo       | size            | sizeBytes       |
+/// | modified        | modifiedMs    | url             | url             |
+///
+/// Mapping is therefore:
+///
+/// * **Write** ([trackToCompanion]): every promoted column above is
+///   filled from the [Track], and `rawJson = jsonEncode(track.toJson())`
+///   still carries the full lossless payload this wave (round-trip
+///   safety while the read cutover settles; see `app_db.dart`).
 ///   `titleNorm`/`sortTitle` come from [normalizeTitle]/[sortTitleFor],
 ///   `ordinal = -modifiedMs` (legacy `Library.index` stored
 ///   `ordinal = -track.modified`, and `device()` ordered by
 ///   `ordinal, id`), and `source` is `track.source.name`.
+///   `albumArtist` has no [Track] field (`Track.toJson()` emits no such
+///   key), so a bare [Track] write stores the artist text as the
+///   fallback; the optional `albumArtist` parameter (used by the
+///   importer with the legacy rawJson value) wins when given. `mbids`
+///   likewise has no [Track] field: writes store the optional `mbids`
+///   parameter (null by default) — schema room for a future repair bot,
+///   which will write the column directly.
 /// * **Read** ([trackFromRow]): start from `Track.fromJson` decoded out of
-///   `rawJson` when it is present and decodable, then **overlay the
-///   promoted columns** (`id`, `title`, `artistText`, `albumText`,
-///   `composer`, `genre`, `year`, `trackNo`, `discNo`, `durationMs`,
-///   `modifiedMs`, `format`, `bpm`, `path`) via [Track.copyWith]. Promoted
-///   columns win for the fields they cover, so a future writer that
-///   updates columns in place (schema v2, enrichment) is honoured even
-///   while `rawJson` is stale; fields with no column (`art`, `folder`,
-///   `size`, `url`, `file`, `bitrate`, `sampleRate`, `replayGainDb`) keep
-///   their `rawJson` values. If `rawJson` is null or corrupt the track is
-///   built from the promoted columns alone (rawJson-only fields default
-///   to `''`/`0`) instead of throwing on a read.
+///   `rawJson` when it is present and decodable, then **overlay every
+///   promoted column** (the full inventory above) via [Track.copyWith].
+///   Promoted columns win, so a writer that updates columns in place
+///   (enrichment, future repair bot) is honoured even while `rawJson`
+///   is stale. Because v2 columns alone now reconstruct the whole
+///   [Track], a null/corrupt `rawJson` falls back to a columns-only
+///   track (defaults `''`/`0` only where the columns themselves hold
+///   the default) instead of throwing on a read.
 /// * Columns that are **not** Track fields are ignored on read: `uri`
 ///   (derived display URI, [Track.uri] recomputes it from id/url),
 ///   `source` ([Track.source] derives it from the id prefix),
-///   `albumArtist` (no legacy source, stored as `''`), and the storage
-///   bookkeeping columns `available`, `ordinal`, `titleNorm`, `sortTitle`.
+///   `albumArtist` and `mbids` (no [Track] field to populate), and the
+///   storage bookkeeping columns `available`, `ordinal`, `titleNorm`,
+///   `sortTitle`.
 ///
-/// Because write-side `rawJson` is a full `toJson()` encode and read-side
-/// overlay uses the same values that were written, a track round-trips
-/// with `==` equality (asserted in tests), including for tracks imported
-/// by `importer.dart`, whose `rawJson` is the exact legacy string and
-/// whose legacy row columns (`modified`, `ordinal`, `available`) were
-/// already mapped onto the same columns.
+/// Because write-side columns carry every field and `rawJson` is a full
+/// `toJson()` encode, a track round-trips with `==` equality (asserted
+/// in tests), including for tracks imported by `importer.dart`, whose
+/// `rawJson` is the exact legacy string and whose legacy row columns
+/// (`modified`, `ordinal`, `available`) were already mapped onto the
+/// same columns. Dropping `rawJson` later is safe once columns-only
+/// reads are proven (the corrupt-rawJson fallback above is that proof);
+/// until then writers keep it updated as a safety net.
 
 /// Lifetime listen aggregate for one track, keyed by [trackId].
 ///
@@ -249,16 +272,27 @@ String _safeUri(Track track) {
 /// the top of this file. [ordinal] defaults to `-track.modified` (the
 /// legacy `index` order); the playlist cache path passes `0` to mirror
 /// legacy `Library._cache`.
+///
+/// [albumArtist] has no [Track] field: pass it to store an explicit
+/// value (the importer passes the legacy rawJson `albumArtist`); when
+/// omitted it falls back to `track.artist` (the v2 mapping rule:
+/// rawJson `albumArtist` if present, else artist text — a bare [Track]
+/// has no rawJson albumArtist, so the fallback applies). [mbids]
+/// likewise has no [Track] field and defaults to null; it exists so a
+/// future repair-bot writer can populate the schema-v2 column through
+/// this mapping.
 TracksCompanion trackToCompanion(
   Track track, {
   bool available = true,
   int? ordinal,
+  String? albumArtist,
+  String? mbids,
 }) => TracksCompanion(
   id: Value(track.id),
   title: Value(track.title),
   artistText: Value(track.artist),
   albumText: Value(track.album),
-  albumArtist: const Value(''),
+  albumArtist: Value(albumArtist ?? track.artist),
   composer: Value(track.composer),
   genre: Value(track.genre),
   year: Value(track.year),
@@ -270,6 +304,15 @@ TracksCompanion trackToCompanion(
   modifiedMs: Value(track.modified),
   format: Value(track.format),
   bpm: Value(track.bpm),
+  artPath: Value(track.art),
+  folder: Value(track.folder),
+  sizeBytes: Value(track.size),
+  url: Value(track.url),
+  fileName: Value(track.file),
+  bitrate: Value(track.bitrate),
+  sampleRate: Value(track.sampleRate),
+  replayGainDb: Value(track.replayGainDb),
+  mbids: Value(mbids),
   source: Value(track.source.name),
   available: Value(available),
   ordinal: Value(ordinal ?? -track.modified),
@@ -294,21 +337,32 @@ Track trackFromRow(TrackRow row) {
       base = null;
     }
   }
+  // Schema v2: every Track field has a column, so the columns-only
+  // fallback below reconstructs the complete track (and the overlay
+  // covers the fields v1 could only take from rawJson).
   final fromColumns = Track(
     row.id,
     row.title,
     row.artistText,
     album: row.albumText,
     ms: row.durationMs,
+    art: row.artPath,
+    folder: row.folder,
     format: row.format,
     year: row.year,
     number: row.trackNo,
     modified: row.modifiedMs,
+    size: row.sizeBytes,
+    url: row.url,
     genre: row.genre,
+    file: row.fileName,
     path: row.path,
     composer: row.composer,
     bpm: row.bpm,
     disc: row.discNo,
+    bitrate: row.bitrate,
+    sampleRate: row.sampleRate,
+    replayGainDb: row.replayGainDb,
   );
   return (base ?? fromColumns).copyWith(
     id: row.id,
@@ -325,6 +379,14 @@ Track trackFromRow(TrackRow row) {
     format: row.format,
     bpm: row.bpm,
     path: row.path,
+    art: row.artPath,
+    folder: row.folder,
+    size: row.sizeBytes,
+    url: row.url,
+    file: row.fileName,
+    bitrate: row.bitrate,
+    sampleRate: row.sampleRate,
+    replayGainDb: row.replayGainDb,
   );
 }
 

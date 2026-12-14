@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart' as sqflite;
 
 import '../../domain/track.dart';
 import 'app_db.dart';
+import 'repositories.dart';
 
 /// Outcome of [importFromSqflite]: rows written per Drift table, plus
 /// rows skipped per table (bad source row, or — for playlist entries —
@@ -65,15 +66,24 @@ class ImportReport {
   String toString() => 'ImportReport(${toJson()})';
 }
 
-String _safeUri(Track track) {
-  try {
-    return track.uri.toString();
-  } catch (_) {
-    // Track.uri derives some URIs from the id (Audius) and can throw on
-    // short/foreign ids; falling back to url/id keeps an otherwise
-    // valid legacy row from being skipped over a display field.
-    return track.url.isNotEmpty ? track.url : track.id;
-  }
+/// Schema-v2 `albumArtist` for an imported track: the legacy payload's
+/// `albumArtist` when it is a non-empty string, else the artist text.
+/// (`Track` itself has no album-artist field, and `Track.fromJson`
+/// ignores the extra key, so this reads the decoded legacy map.)
+String _albumArtistFromRaw(Map<String, dynamic> decoded, Track track) {
+  final value = decoded['albumArtist'];
+  return value is String && value.isNotEmpty ? value : track.artist;
+}
+
+/// Schema-v2 `mbids` for an imported track: the legacy payload's
+/// `mbids` value when present — verbatim when it is already a string,
+/// JSON-encoded when it is an object/array — else null. Room for the
+/// future repair bot; `Track` has no MBID field.
+String? _mbidsFromRaw(Map<String, dynamic> decoded) {
+  final value = decoded['mbids'];
+  if (value is String) return value.isNotEmpty ? value : null;
+  if (value is Map || value is List) return jsonEncode(value);
+  return null;
 }
 
 int? _asInt(Object? value) => switch (value) {
@@ -92,8 +102,15 @@ int? _asInt(Object? value) => switch (value) {
 ///   exact legacy `songs.json` string, not a re-encode, so a track
 ///   rebuilt from `rawJson` is equal to the original. Legacy row columns
 ///   (`id`, `modified`, `ordinal`, `available`) are authoritative where
-///   present; `Track` fields fill the metadata columns. `albumArtist`
-///   has no legacy source and is stored as `''`.
+///   present; `Track` fields fill the metadata columns, including every
+///   schema-v2 promoted column (`artPath`, `folder`, `sizeBytes`, `url`,
+///   `fileName`, `bitrate`, `sampleRate`, `replayGainDb`). The mapping
+///   itself is reused from `repositories.dart` (`trackToCompanion`, plus
+///   companion overrides for the legacy-authoritative columns, the
+///   exact raw string, and the rawJson-only `albumArtist`/`mbids`
+///   values). Existing Drift v1 databases do not need this importer for
+///   the v2 columns: the `AppDatabase` 1->2 migration backfills them
+///   from `rawJson` in place (see `trackV2BackfillFromRawJson`).
 /// * A single bad row never aborts the import: decoding/mapping is
 ///   wrapped per row and failures are counted as skipped for that
 ///   table. `Track.fromJson` force-casts, so malformed JSON types land
@@ -177,29 +194,21 @@ Future<ImportReport> importFromSqflite({
         final track = Track.fromJson(decoded);
         final rowId = row['id'];
         final id = rowId is String ? rowId : track.id;
+        // Reuse the repository mapping (all v1 + v2 promoted columns,
+        // derived uri/source, titleNorm/sortTitle; albumArtist/mbids
+        // passed in from the decoded legacy payload), then override
+        // with the legacy-authoritative values: row id/modified/
+        // ordinal/available and the exact legacy rawJson string.
         companions.add(
-          TracksCompanion(
+          trackToCompanion(
+            track,
+            albumArtist: _albumArtistFromRaw(decoded, track),
+            mbids: _mbidsFromRaw(decoded),
+          ).copyWith(
             id: Value(id),
-            title: Value(track.title),
-            artistText: Value(track.artist),
-            albumText: Value(track.album),
-            albumArtist: const Value(''),
-            composer: Value(track.composer),
-            genre: Value(track.genre),
-            year: Value(track.year),
-            trackNo: Value(track.number),
-            discNo: Value(track.disc),
-            durationMs: Value(track.ms),
-            uri: Value(_safeUri(track)),
-            path: Value(track.path),
             modifiedMs: Value(_asInt(row['modified']) ?? track.modified),
-            format: Value(track.format),
-            bpm: Value(track.bpm),
-            source: Value(track.source.name),
             available: Value((_asInt(row['available']) ?? 0) != 0),
             ordinal: Value(_asInt(row['ordinal']) ?? 0),
-            titleNorm: Value(normalizeTitle(track.title)),
-            sortTitle: Value(sortTitleFor(track.title)),
             rawJson: Value(rawJson),
           ),
         );

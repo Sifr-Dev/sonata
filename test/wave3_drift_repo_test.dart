@@ -195,17 +195,17 @@ void main() {
         expect(got.art, moonlight.art);
         expect(got.replayGainDb, moonlight.replayGainDb);
 
-        // Corrupt rawJson must not break reads: columns still give a track,
-        // rawJson-only fields fall back to defaults.
+        // Corrupt rawJson must not break reads: since schema v2 every
+        // field is a column, so columns still give the complete track.
         await (db.update(db.tracks)..where((t) => t.id.equals(moonlight.id)))
             .write(TracksCompanion(rawJson: const Value('not json{{')));
         got = await tracks.byId(moonlight.id);
         expect(got, isNotNull);
         expect(got!.title, 'Overlay Title');
         expect(got.artist, moonlight.artist);
-        expect(got.art, '');
-        expect(got.size, 0);
-        expect(got.bitrate, 0);
+        expect(got.art, moonlight.art);
+        expect(got.size, moonlight.size);
+        expect(got.bitrate, moonlight.bitrate);
       },
     );
 
