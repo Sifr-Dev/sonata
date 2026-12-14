@@ -27,6 +27,7 @@ class SettingsSection {
 /// The `id…` constants exist so [settingsEntries] can stay `const`.
 abstract final class SettingsSections {
   static const idAppearance = 'appearance';
+  static const idLayout = 'layout';
   static const idLanguage = 'language';
   static const idFilters = 'filters';
   static const idAccess = 'access';
@@ -40,6 +41,7 @@ abstract final class SettingsSections {
     'Appearance',
     'المظهر',
   );
+  static const layout = SettingsSection(idLayout, 'Layout', 'التخطيط');
   static const language = SettingsSection(idLanguage, 'Language', 'اللغة');
   static const filters = SettingsSection(
     idFilters,
@@ -70,6 +72,7 @@ abstract final class SettingsSections {
 
   static const all = <SettingsSection>[
     appearance,
+    layout,
     language,
     filters,
     access,
@@ -151,6 +154,36 @@ const settingsEntries = <SettingsEntry>[
     'Dynamic color from artwork',
     'لون ديناميكي من الغلاف',
     keywords: ['album art', 'material you', 'palette', 'cover'],
+  ),
+  // Layout.
+  SettingsEntry(
+    'layout.now-playing',
+    SettingsSections.idLayout,
+    'Now playing layout',
+    'تخطيط قيد التشغيل',
+    keywords: [
+      'player',
+      'layout',
+      'immersive',
+      'lyrics first',
+      'video first',
+      'classic',
+      'now playing',
+    ],
+  ),
+  SettingsEntry(
+    'layout.background',
+    SettingsSections.idLayout,
+    'Player background',
+    'خلفية المشغّل',
+    keywords: ['artwork blur', 'gradient', 'background', 'blur'],
+  ),
+  SettingsEntry(
+    'layout.gestures',
+    SettingsSections.idLayout,
+    'Artwork gestures',
+    'إيماءات الغلاف',
+    keywords: ['swipe', 'double tap', 'gesture', 'next', 'previous', 'scroll'],
   ),
   // Language.
   SettingsEntry(

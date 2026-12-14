@@ -39,6 +39,143 @@ enum SonataFont { system, noto }
 
 enum SonataDensity { comfortable, compact, spacious }
 
+enum SonataNowPlayingLayout {
+  classic,
+  immersive,
+  lyricsFirst,
+  videoFirst,
+  minimal,
+}
+
+enum SonataPlayerBackground { none, artworkBlur, gradient }
+
+/// Gesture action ids a surface gesture may dispatch to. `pop` (close the
+/// player) and `open` (open the player from the mini-player) extend the
+/// Wave-3 list so the defaults below can reproduce the pre-profile
+/// behaviour exactly; unknown ids are filtered out on parse.
+const sonataGestureActions = <String>[
+  'none',
+  'playPause',
+  'next',
+  'previous',
+  'toggleLyrics',
+  'like',
+  'bookmark',
+  'openQueue',
+  'seekForward10',
+  'seekBack10',
+  'stopAfterTrack',
+  'pop',
+  'open',
+];
+
+/// The `surface.gesture` keys understood by the player/mini-player.
+const sonataGestureKeys = <String>{
+  'playerArtwork.swipeStart',
+  'playerArtwork.swipeEnd',
+  'playerArtwork.swipeDown',
+  'playerArtwork.doubleTap',
+  'miniplayer.swipeUp',
+};
+
+/// Defaults reproducing the pre-profile behaviour exactly (verified against
+/// the old `player.dart` artwork detector):
+/// horizontal velocity < -120 → next (`swipeEnd`, leftward toward the end),
+/// > 120 → previous (`swipeStart`, rightward toward the start),
+/// vertical velocity > 160 → pop (`swipeDown`); the mini-player's upward
+/// drag (velocity < -100) opens the player. Double-tap did nothing (`none`).
+const sonataDefaultGestures = <String, String>{
+  'playerArtwork.swipeStart': 'previous',
+  'playerArtwork.swipeEnd': 'next',
+  'playerArtwork.swipeDown': 'pop',
+  'playerArtwork.doubleTap': 'none',
+  'miniplayer.swipeUp': 'open',
+};
+
+/// Effective gestures for [raw]: the defaults underneath, overridden only by
+/// entries whose key is a known surface/gesture and whose action is known.
+Map<String, String> _effectiveGestures(Map<String, String> raw) {
+  final result = Map<String, String>.from(sonataDefaultGestures);
+  for (final entry in raw.entries) {
+    if (sonataGestureKeys.contains(entry.key) &&
+        sonataGestureActions.contains(entry.value)) {
+      result[entry.key] = entry.value;
+    }
+  }
+  return Map.unmodifiable(result);
+}
+
+bool _gesturesEqual(Map<String, String> a, Map<String, String> b) {
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
+/// Now-playing / player layout section of the profile (Wave 3).
+///
+/// [gridExtent] is stored only this wave (consumed by a later grid wave);
+/// it is clamped to 120..220 here and on parse.
+class SonataLayout {
+  const SonataLayout({
+    this.nowPlaying = SonataNowPlayingLayout.classic,
+    this.playerBackground = SonataPlayerBackground.none,
+    double gridExtent = 160,
+  }) : gridExtent = gridExtent < 120
+           ? 120.0
+           : (gridExtent > 220 ? 220.0 : gridExtent);
+
+  final SonataNowPlayingLayout nowPlaying;
+  final SonataPlayerBackground playerBackground;
+  final double gridExtent;
+
+  SonataLayout copyWith({
+    SonataNowPlayingLayout? nowPlaying,
+    SonataPlayerBackground? playerBackground,
+    double? gridExtent,
+  }) => SonataLayout(
+    nowPlaying: nowPlaying ?? this.nowPlaying,
+    playerBackground: playerBackground ?? this.playerBackground,
+    gridExtent: gridExtent ?? this.gridExtent,
+  );
+
+  Map<String, Object?> toJson() => {
+    'nowPlaying': nowPlaying.name,
+    'playerBackground': playerBackground.name,
+    'gridExtent': gridExtent,
+  };
+
+  /// Tolerant parse: unknown layout/background names fall back to
+  /// classic/none and [gridExtent] clamps to 120..220 (default 160).
+  factory SonataLayout.fromJson(Map<String, Object?> json) => SonataLayout(
+    nowPlaying: _enumOr(
+      SonataNowPlayingLayout.values,
+      json['nowPlaying'] ?? json['nowPlayingLayout'],
+      SonataNowPlayingLayout.classic,
+    ),
+    playerBackground: _enumOr(
+      SonataPlayerBackground.values,
+      json['playerBackground'],
+      SonataPlayerBackground.none,
+    ),
+    gridExtent: _doubleOr(json['gridExtent'], 160, 120, 220),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is SonataLayout &&
+      other.nowPlaying == nowPlaying &&
+      other.playerBackground == playerBackground &&
+      other.gridExtent == gridExtent;
+
+  @override
+  int get hashCode => Object.hash(nowPlaying, playerBackground, gridExtent);
+
+  @override
+  String toString() => 'SonataLayout(${toJson()})';
+}
+
 T _enumOr<T extends Enum>(List<T> values, Object? raw, T fallback) {
   if (raw is String) {
     for (final value in values) {
@@ -73,7 +210,11 @@ class SonataProfile {
     this.font = SonataFont.system,
     double interfaceScale = 1,
     this.density = SonataDensity.comfortable,
+    this.layout = const SonataLayout(),
+    Map<String, String> gestures = sonataDefaultGestures,
   }) : schemaVersion = schemaVersion < 1 ? 1 : schemaVersion,
+       // ignore: prefer_initializing_formals
+       _gestures = gestures,
        manualSeedArgb = manualSeedArgb == null
            ? null
            : manualSeedArgb & 0xffffffff,
@@ -108,12 +249,17 @@ class SonataProfile {
     : this(mode: SonataColorMode.dark, amoled: true);
 
   /// Expressive variant; artwork colors the player only (see scope stub in
-  /// `state.dart` — the app seed stays brand).
+  /// `state.dart` — the app seed stays brand). Wave 3: immersive layout over
+  /// a blurred artwork background (all other presets stay classic/none).
   const SonataProfile.artworkExpressive()
     : this(
         seedSource: SonataSeedSource.artwork,
         variant: 'expressive',
         artworkScope: SonataArtworkScope.playerOnly,
+        layout: const SonataLayout(
+          nowPlaying: SonataNowPlayingLayout.immersive,
+          playerBackground: SonataPlayerBackground.artworkBlur,
+        ),
       );
 
   const SonataProfile.monochrome() : this(variant: 'monochrome');
@@ -139,6 +285,23 @@ class SonataProfile {
   final double interfaceScale;
   final SonataDensity density;
 
+  /// Wave-3 layout section (now-playing variant, player background, grid).
+  final SonataLayout layout;
+
+  /// Raw gesture map as passed in; see [gestures] for the effective map.
+  final Map<String, String> _gestures;
+
+  /// Effective `surface.gesture → actionId` map: [sonataDefaultGestures]
+  /// underneath, overridden only by known keys with known actions (unknown
+  /// actions/keys are filtered out). Computed through a getter so the
+  /// constructor stays `const` (Wave-2 tests rely on that).
+  Map<String, String> get gestures => _effectiveGestures(_gestures);
+
+  /// Convenience aliases onto [layout].
+  SonataNowPlayingLayout get nowPlayingLayout => layout.nowPlaying;
+  SonataPlayerBackground get playerBackground => layout.playerBackground;
+  double get gridExtent => layout.gridExtent;
+
   static const _unset = Object();
 
   SonataProfile copyWith({
@@ -156,6 +319,8 @@ class SonataProfile {
     SonataFont? font,
     double? interfaceScale,
     SonataDensity? density,
+    SonataLayout? layout,
+    Map<String, String>? gestures,
   }) => SonataProfile(
     schemaVersion: schemaVersion ?? this.schemaVersion,
     mode: mode ?? this.mode,
@@ -173,9 +338,16 @@ class SonataProfile {
     font: font ?? this.font,
     interfaceScale: interfaceScale ?? this.interfaceScale,
     density: density ?? this.density,
+    layout: layout ?? this.layout,
+    gestures: gestures ?? _gestures,
   );
 
   /// JSON-safe form: enum names, ints, doubles and bools only.
+  ///
+  /// The Wave-3 `layout`/`gestures` sections serialize as flat dotted keys
+  /// (`layout.nowPlaying`, `gestures.playerArtwork.swipeEnd`, …) rather than
+  /// nested maps, preserving the scalar-only invariant the Wave-2 profile
+  /// tests enforce. [fromJson] additionally accepts the nested-map form.
   Map<String, Object?> toJson() => {
     'schemaVersion': schemaVersion,
     'mode': mode.name,
@@ -191,7 +363,69 @@ class SonataProfile {
     'font': font.name,
     'interfaceScale': interfaceScale,
     'density': density.name,
+    'layout.nowPlaying': layout.nowPlaying.name,
+    'layout.playerBackground': layout.playerBackground.name,
+    'layout.gridExtent': layout.gridExtent,
+    for (final entry in gestures.entries) 'gestures.${entry.key}': entry.value,
   };
+
+  /// Layout section: accepts the nested `layout` map, the flat dotted keys
+  /// written by [toJson], and bare top-level aliases (`nowPlayingLayout`,
+  /// `playerBackground`, `gridExtent`). Unknown names → classic/none.
+  static SonataLayout _layoutFromJson(Map<String, Object?> json) {
+    final nested = json['layout'];
+    final map = nested is Map
+        ? nested.map((k, v) => MapEntry('$k', v))
+        : const <String, Object?>{};
+    Object? pick(String key, [String? alias]) =>
+        map[key] ??
+        json['layout.$key'] ??
+        (alias == null ? null : json[alias]) ??
+        json[key];
+    return SonataLayout(
+      nowPlaying: _enumOr(
+        SonataNowPlayingLayout.values,
+        pick('nowPlaying', 'nowPlayingLayout'),
+        SonataNowPlayingLayout.classic,
+      ),
+      playerBackground: _enumOr(
+        SonataPlayerBackground.values,
+        pick('playerBackground'),
+        SonataPlayerBackground.none,
+      ),
+      gridExtent: _doubleOr(pick('gridExtent'), 160, 120, 220),
+    );
+  }
+
+  /// Gestures section: accepts the nested `gestures` map (flat dotted keys
+  /// or surface → gesture nesting) and flat `gestures.…` top-level keys.
+  /// Filtering to known keys/actions and default-filling happen in the
+  /// [gestures] getter.
+  static Map<String, String> _gesturesFromJson(Map<String, Object?> json) {
+    final result = <String, String>{};
+    final raw = json['gestures'];
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        final key = '${entry.key}';
+        final value = entry.value;
+        if (value is String) {
+          result[key] = value;
+        } else if (value is Map) {
+          for (final inner in value.entries) {
+            if (inner.value is String) {
+              result['$key.${inner.key}'] = inner.value as String;
+            }
+          }
+        }
+      }
+    }
+    for (final entry in json.entries) {
+      if (entry.key.startsWith('gestures.') && entry.value is String) {
+        result[entry.key.substring('gestures.'.length)] = entry.value as String;
+      }
+    }
+    return result;
+  }
 
   /// Tolerant parse: unknown enums and wrong-typed values fall back to the
   /// defaults, numbers are clamped, missing keys take defaults.
@@ -239,6 +473,8 @@ class SonataProfile {
         json['density'],
         SonataDensity.comfortable,
       ),
+      layout: _layoutFromJson(json),
+      gestures: _gesturesFromJson(json),
     );
   }
 
@@ -258,7 +494,9 @@ class SonataProfile {
       other.typeScale == typeScale &&
       other.font == font &&
       other.interfaceScale == interfaceScale &&
-      other.density == density;
+      other.density == density &&
+      other.layout == layout &&
+      _gesturesEqual(other.gestures, gestures);
 
   @override
   int get hashCode => Object.hash(
@@ -276,6 +514,8 @@ class SonataProfile {
     font,
     interfaceScale,
     density,
+    layout,
+    Object.hashAll(gestures.entries.map((e) => Object.hash(e.key, e.value))),
   );
 
   @override

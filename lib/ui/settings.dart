@@ -5,8 +5,26 @@ import '../state.dart';
 import '../data/studio.dart';
 import '../data/cloud.dart';
 import '../data/server.dart';
+import 'sonata_profile.dart';
 import 'style.dart';
 import 'settings_search.dart';
+
+/// EN/AR labels for the Wave-3 gesture action ids (dropdown display).
+(String, String) _gestureActionLabel(String id) => switch (id) {
+  'playPause' => ('Play / pause', 'تشغيل / إيقاف'),
+  'next' => ('Next', 'التالي'),
+  'previous' => ('Previous', 'السابق'),
+  'toggleLyrics' => ('Lyrics', 'الكلمات'),
+  'like' => ('Like', 'إعجاب'),
+  'bookmark' => ('Bookmark', 'إشارة مرجعية'),
+  'openQueue' => ('Queue', 'الطابور'),
+  'seekForward10' => ('Forward 10 seconds', 'تقديم 10 ثوانٍ'),
+  'seekBack10' => ('Back 10 seconds', 'رجوع 10 ثوانٍ'),
+  'stopAfterTrack' => ('Stop after track', 'إيقاف بعد المقطع'),
+  'pop' => ('Close player', 'إغلاق المشغّل'),
+  'open' => ('Open player', 'فتح المشغّل'),
+  _ => ('None', 'لا شيء'),
+};
 
 class PreferencesView extends ConsumerStatefulWidget {
   const PreferencesView({super.key});
@@ -101,6 +119,267 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
     subtitle: Text(settingsSectionTitle(hit.entry.section, c.arabic)),
     onTap: () => _reveal(c, hit),
   );
+
+  /// Tiny schematic inside each now-playing layout thumbnail.
+  Widget _layoutThumb(BuildContext c, SonataNowPlayingLayout layout) {
+    Widget bar() => Container(
+      height: 5,
+      decoration: BoxDecoration(
+        color: c.colors.onSurfaceVariant.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(3),
+      ),
+    );
+    Widget square(double side) => Container(
+      width: side,
+      height: side,
+      decoration: BoxDecoration(
+        color: c.colors.primaryContainer,
+        borderRadius: BorderRadius.circular(4),
+      ),
+    );
+    final inner = switch (layout) {
+      SonataNowPlayingLayout.classic => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              square(20),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  children: [bar(), const SizedBox(height: 4), bar()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          bar(),
+        ],
+      ),
+      SonataNowPlayingLayout.immersive => Container(
+        decoration: BoxDecoration(
+          color: c.colors.primaryContainer.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Center(
+          child: Icon(
+            Icons.music_note,
+            size: 18,
+            color: c.colors.onPrimaryContainer,
+          ),
+        ),
+      ),
+      SonataNowPlayingLayout.lyricsFirst => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          bar(),
+          const SizedBox(height: 4),
+          bar(),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              square(14),
+              const SizedBox(width: 6),
+              Expanded(child: bar()),
+            ],
+          ),
+        ],
+      ),
+      SonataNowPlayingLayout.videoFirst => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            height: 28,
+            decoration: BoxDecoration(
+              color: c.colors.primaryContainer.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Center(
+              child: Icon(
+                Icons.play_arrow,
+                size: 18,
+                color: c.colors.onPrimaryContainer,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          bar(),
+        ],
+      ),
+      SonataNowPlayingLayout.minimal => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              square(14),
+              const SizedBox(width: 6),
+              Expanded(child: bar()),
+            ],
+          ),
+          const SizedBox(height: 8),
+          bar(),
+        ],
+      ),
+    };
+    return Padding(padding: const EdgeInsets.all(8), child: inner);
+  }
+
+  /// Wave-3 Layout section (now-playing layout, player background, artwork
+  /// gestures), anchored for settings search under [SettingsSections.idLayout].
+  Widget _layoutSection(BuildContext c, Preferences p, Settings change) {
+    Widget gestureRow(String key, String en, String ar) {
+      final current = p.profile.gestures[key];
+      final value = sonataGestureActions.contains(current) ? current! : 'none';
+      return Row(
+        children: [
+          Expanded(child: Text(c.tr(en, ar), style: c.type.bodyMedium)),
+          DropdownButton<String>(
+            value: value,
+            items: [
+              for (final id in sonataGestureActions)
+                DropdownMenuItem(
+                  value: id,
+                  child: Text(
+                    c.tr(
+                      _gestureActionLabel(id).$1,
+                      _gestureActionLabel(id).$2,
+                    ),
+                  ),
+                ),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              change.update(
+                profile: p.profile.copyWith(
+                  gestures: {...p.profile.gestures, key: v},
+                ),
+              );
+            },
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        KeyedSubtree(
+          key: _anchors[SettingsSections.idLayout],
+          child: Text(c.tr('Layout', 'التخطيط'), style: c.type.titleLarge),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          c.tr('Now playing layout', 'تخطيط قيد التشغيل'),
+          style: c.type.titleSmall,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final (layout, en, ar) in const [
+              (SonataNowPlayingLayout.classic, 'Classic', 'كلاسيكي'),
+              (SonataNowPlayingLayout.immersive, 'Immersive', 'غامر'),
+              (
+                SonataNowPlayingLayout.lyricsFirst,
+                'Lyrics first',
+                'الكلمات أولاً',
+              ),
+              (
+                SonataNowPlayingLayout.videoFirst,
+                'Video first',
+                'الفيديو أولاً',
+              ),
+              (SonataNowPlayingLayout.minimal, 'Minimal', 'بسيط'),
+            ])
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => change.update(
+                  profile: p.profile.copyWith(
+                    layout: p.profile.layout.copyWith(nowPlaying: layout),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 76,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        color: c.colors.surfaceContainer,
+                        border: Border.all(
+                          color: p.profile.layout.nowPlaying == layout
+                              ? c.colors.primary
+                              : c.colors.outlineVariant,
+                          width: p.profile.layout.nowPlaying == layout ? 2 : 1,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: _layoutThumb(c, layout),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(c.tr(en, ar), style: c.type.labelMedium),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          c.tr('Player background', 'خلفية المشغّل'),
+          style: c.type.titleSmall,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (background, en, ar) in const [
+              (SonataPlayerBackground.none, 'None', 'لا شيء'),
+              (
+                SonataPlayerBackground.artworkBlur,
+                'Artwork blur',
+                'ضبابية الغلاف',
+              ),
+              (SonataPlayerBackground.gradient, 'Gradient', 'متدرج'),
+            ])
+              ChoiceChip(
+                selected: p.profile.layout.playerBackground == background,
+                onSelected: (_) => change.update(
+                  profile: p.profile.copyWith(
+                    layout: p.profile.layout.copyWith(
+                      playerBackground: background,
+                    ),
+                  ),
+                ),
+                label: Text(c.tr(en, ar)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          c.tr('Artwork gestures', 'إيماءات الغلاف'),
+          style: c.type.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        gestureRow(
+          'playerArtwork.doubleTap',
+          'Double tap artwork',
+          'النقر المزدوج على الغلاف',
+        ),
+        gestureRow(
+          'playerArtwork.swipeStart',
+          'Artwork swipe to start',
+          'سحب الغلاف للبداية',
+        ),
+        gestureRow(
+          'playerArtwork.swipeEnd',
+          'Artwork swipe to end',
+          'سحب الغلاف للنهاية',
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext c) {
@@ -252,6 +531,9 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
                     setState(() => _contrastDraft = null);
                   },
                 ),
+                const SizedBox(height: 18),
+                _layoutSection(c, p, change),
+                const SizedBox(height: 18),
                 KeyedSubtree(
                   key: _anchors[SettingsSections.idLanguage],
                   child: Text(
