@@ -72,6 +72,12 @@ Key moves, in dependency order:
   untouched sqflite DB in resumable chunks, verify counts, keep old file one
   release as rollback. Then repositories serve `watch()` streams; notifiers
   codegen rollout feature-by-feature.
+  _Superseded:_ the rebuild scrapped the sqflite store outright (no
+  dual-write soak, no legacy import — upgrading ≤0.9.7 users keep
+  onboarding state but re-index from MediaStore; orphaned playlists/
+  listens/ratings from the old DB are not carried over). A leftover
+  v2 `sonata.sqlite` is handled by an onUpgrade downgrade-recreate
+  (`app_db.dart`) so those installs still open.
 - **Scan pipeline:** diff MediaStore `modified`/generation *before* TagLib
   (today enrichment runs over everything first), batched TagLib (25–50,
   bounded concurrency) with isolate parse stage, ContentObserver + generation
