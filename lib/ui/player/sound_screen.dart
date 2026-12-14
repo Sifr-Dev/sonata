@@ -29,6 +29,7 @@ import '../../audio/conductor.dart' show Conductor, kReplayGainEnabledKey;
 import '../../audio/engine.dart';
 import '../../audio/sound_control.dart';
 import '../../core/providers.dart';
+import 'transitions_section.dart';
 
 // ---------------------------------------------------------------------------
 // Device EQ presets + pure mapping helpers (unit-tested)
@@ -732,6 +733,11 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               // --- Playback behaviour ---
               _sectionHeader(context, 'Playback'),
               const Text('Crossfade on skip'),
+              Text(
+                'Base duration — used when no transition rule overrides '
+                'it. A rule duration of 0 inherits this base (smart fade).',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -744,6 +750,7 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                     ),
                 ],
               ),
+              const TransitionsSection(),
               const SizedBox(height: 12),
               SwitchListTile(
                 title: const Text('ReplayGain'),
