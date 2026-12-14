@@ -19,10 +19,15 @@ import android.content.Intent
 import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
-    private val worker = Executors.newFixedThreadPool(2)
+    private val worker = Executors.newFixedThreadPool(4)
+    // Waveform decode (full-file MediaCodec, up to a 60s deadline) runs
+    // alone so a slow decode can never starve thumbnail/scan work.
+    private val waveformWorker = Executors.newSingleThreadExecutor()
     private var pending: MethodChannel.Result? = null
     private val writeBack by lazy { PendingWriteBack(applicationContext) }
     private val permission get() = if (Build.VERSION.SDK_INT >= 33)
@@ -123,9 +128,17 @@ class MainActivity : AudioServiceActivity() {
                     } else result.success(true)
                 }
                 "mediaGeneration" -> result.success(mediaGeneration())
-                "scan", "scanVideos", "cover", "waveform" -> worker.execute {
+                "waveform" -> waveformWorker.execute {
                     try {
-                        val data: Any? = when (call.method) { "scan" -> scan(); "scanVideos" -> scanVideos(); "waveform" -> waveform(call.arguments as String); else -> cover(call.arguments as String) }
+                        val data: Any? = waveform(call.arguments as String)
+                        runOnUiThread { result.success(data) }
+                    } catch (e: Exception) {
+                        runOnUiThread { result.error("media", e.javaClass.simpleName, null) }
+                    }
+                }
+                "scan", "scanVideos", "cover" -> worker.execute {
+                    try {
+                        val data: Any? = when (call.method) { "scan" -> scan(); "scanVideos" -> scanVideos(); else -> cover(call.arguments) }
                         runOnUiThread { result.success(data) }
                     } catch (e: Exception) {
                         runOnUiThread { result.error("media", e.javaClass.simpleName, null) }
@@ -178,9 +191,19 @@ class MainActivity : AudioServiceActivity() {
         return rows
     }
 
-    private fun cover(id: String): ByteArray? {
+    private fun cover(args: Any?): ByteArray? {
+        // Legacy callers pass a bare String id; current Dart passes
+        // {id, size}. Both keep the historical 720 default when no
+        // usable size is given.
+        val id: String = when (args) {
+            is String -> args
+            is Map<*, *> -> args["id"] as? String ?: return null
+            else -> return null
+        }
+        val requested = ((args as? Map<*, *>)?.get("size") as? Number)?.toInt() ?: 720
+        val px = requested.coerceIn(16, 2048)
         if (!id.startsWith("${Media.EXTERNAL_CONTENT_URI}/")) return null
-        val bmp = try { contentResolver.loadThumbnail(android.net.Uri.parse(id), Size(720,720), null) }
+        val bmp = try { contentResolver.loadThumbnail(android.net.Uri.parse(id), Size(px, px), null) }
             catch (_: java.io.IOException) { return null }
         return ByteArrayOutputStream().use {
             bmp.compress(Bitmap.CompressFormat.JPEG, 90, it)
@@ -191,6 +214,17 @@ class MainActivity : AudioServiceActivity() {
 
 
     private fun waveform(id: String): List<Double> {
+        // Disk cache first: resolving the path gives the file's mtime,
+        // which keys the entry so an edited file misses and re-decodes.
+        // Unresolvable ids fall back to 0 (a stable, shared key).
+        val modifiedMs = try {
+            val path = resolvePath(Uri.parse(id))
+            if (path != null) File(path).lastModified() else 0L
+        } catch (_: Exception) {
+            0L
+        }
+        val cacheFile = waveformCacheFile(id, modifiedMs)
+        readWaveformCache(cacheFile)?.let { return it }
         val buckets = 80
         val sums = DoubleArray(buckets)
         val counts = IntArray(buckets)
@@ -265,15 +299,71 @@ class MainActivity : AudioServiceActivity() {
                     if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawOutputEnd = true
                 }
             }
-            return List(buckets) { b ->
+            val peaks = List(buckets) { b ->
                 if (counts[b] == 0) 0.0 else (kotlin.math.sqrt(sums[b] / counts[b]) * 2.6).coerceIn(0.0, 1.0)
             }
+            // Only a complete decode is cached: a deadline-truncated
+            // result would otherwise poison later player opens.
+            if (sawOutputEnd) {
+                writeWaveformCache(cacheFile, peaks.map { it.toFloat() }.toFloatArray())
+            }
+            return peaks
         } catch (_: Exception) {
             return emptyList()
         } finally {
             try { codec?.stop() } catch (_: Exception) {}
             codec?.release(); extractor?.release()
         }
+    }
+
+    private fun waveformCacheFile(id: String, modifiedMs: Long): File {
+        val dir = File(cacheDir, "waveforms")
+        val safe = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return File(dir, "${safe}_$modifiedMs.bin")
+    }
+
+    private fun readWaveformCache(file: File): List<Double>? {
+        try {
+            if (!file.isFile) return null
+            val bytes = file.readBytes()
+            if (bytes.isEmpty() || bytes.size % 4 != 0) return null
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            val peaks = mutableListOf<Double>()
+            while (buf.hasRemaining()) peaks.add(buf.float.toDouble())
+            return peaks
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    private fun writeWaveformCache(file: File, peaks: FloatArray) {
+        try {
+            val dir = file.parentFile ?: return
+            dir.mkdirs()
+            val buf = ByteBuffer.allocate(peaks.size * 4).order(ByteOrder.BIG_ENDIAN)
+            for (peak in peaks) buf.putFloat(peak)
+            val tmp = File(dir, "${file.name}.tmp")
+            tmp.outputStream().use { it.write(buf.array()) }
+            if (!tmp.renameTo(file)) {
+                file.delete()
+                if (!tmp.renameTo(file)) tmp.delete()
+            }
+            pruneWaveformCache(dir)
+        } catch (_: Exception) {}
+    }
+
+    private fun pruneWaveformCache(dir: File) {
+        try {
+            val capBytes = 50L * 1024 * 1024
+            val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".bin") } ?: return
+            var total = files.fold(0L) { acc, f -> acc + f.length() }
+            if (total <= capBytes) return
+            for (f in files.sortedBy { it.lastModified() }) {
+                if (total <= capBytes) break
+                val len = f.length()
+                if (f.delete()) total -= len
+            }
+        } catch (_: Exception) {}
     }
 
     private fun resolvePath(uri: Uri): String? {
@@ -507,6 +597,7 @@ class MainActivity : AudioServiceActivity() {
     override fun onDestroy() {
         unregisterMediaObserver()
         worker.shutdown()
+        waveformWorker.shutdown()
         super.onDestroy()
     }
 }

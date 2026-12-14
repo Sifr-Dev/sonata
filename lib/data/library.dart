@@ -23,8 +23,8 @@ class DeviceMusic {
         .toList();
   }
 
-  Future<Uint8List?> artwork(String id) =>
-      channel.invokeMethod<Uint8List>('cover', id);
+  Future<Uint8List?> artwork(String id, {int size = 720}) =>
+      channel.invokeMethod<Uint8List>('cover', {'id': id, 'size': size});
 
   /// RMS peaks (80 buckets, 0..1) decoded natively; empty on failure.
   Future<List<double>> waveform(String id) async {

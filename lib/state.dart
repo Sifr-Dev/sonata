@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint, kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart'
     show Color, ImageProvider, Locale, MemoryImage, NetworkImage, ThemeMode;
@@ -63,7 +65,9 @@ final artworkAccent = FutureProvider.autoDispose<Color?>((ref) async {
   if (track == null) return null;
   ImageProvider? provider;
   if (track.source == Source.device) {
-    final bytes = await ref.watch(artwork(track.id).future);
+    // Accent extraction downscales to 1x1 (see dominantColorOf), so a
+    // 160px bucket is plenty and far cheaper than the 720 default.
+    final bytes = await ref.watch(artwork((track.id, 160)).future);
     if (bytes == null) return null;
     provider = MemoryImage(bytes);
   } else if (track.art.startsWith('https://')) {
@@ -86,9 +90,65 @@ final hourly = FutureProvider.autoDispose(
   (ref) => ref.watch(library).hourlyCounts(),
 );
 
-final artwork = FutureProvider.autoDispose.family<Uint8List?, String>(
-  (ref, id) => ref.watch(device).artwork(id),
-);
+/// Bounded LRU for device artwork bytes, keyed by caller-chosen strings
+/// (the [artwork] provider uses `'$id@$bucketPx'`). [get] and [put]
+/// refresh a key's recency; insertion beyond [capacityBytes] evicts the
+/// oldest (least-recently-used) entries first. Entries larger than the
+/// whole capacity are never stored (the provider still returns them).
+class ArtworkLruCache {
+  ArtworkLruCache({this.capacityBytes = 40 * 1024 * 1024});
+
+  final int capacityBytes;
+  final LinkedHashMap<String, Uint8List> _entries =
+      LinkedHashMap<String, Uint8List>();
+  int _bytes = 0;
+
+  /// Total bytes currently held.
+  int get bytes => _bytes;
+
+  /// Number of entries currently held.
+  int get length => _entries.length;
+
+  Uint8List? get(String key) {
+    final value = _entries.remove(key);
+    if (value == null) return null;
+    _entries[key] = value; // Promote to most-recently-used.
+    return value;
+  }
+
+  void put(String key, Uint8List value) {
+    final replaced = _entries.remove(key);
+    if (replaced != null) _bytes -= replaced.length;
+    if (value.length > capacityBytes) return;
+    _entries[key] = value;
+    _bytes += value.length;
+    while (_bytes > capacityBytes && _entries.isNotEmpty) {
+      final oldest = _entries.keys.first;
+      _bytes -= _entries.remove(oldest)!.length;
+    }
+  }
+
+  void clear() {
+    _entries.clear();
+    _bytes = 0;
+  }
+}
+
+/// Process-wide artwork cache backing [artwork]; survives the provider's
+/// autoDispose so scrolling back to a cover never refetches it.
+final artworkCache = ArtworkLruCache();
+
+final artwork = FutureProvider.autoDispose.family<Uint8List?, (String, int)>((
+  ref,
+  key,
+) async {
+  final cacheKey = '${key.$1}@${key.$2}';
+  final cached = artworkCache.get(cacheKey);
+  if (cached != null) return cached;
+  final bytes = await ref.watch(device).artwork(key.$1, size: key.$2);
+  if (bytes != null) artworkCache.put(cacheKey, bytes);
+  return bytes;
+});
 final history = FutureProvider.autoDispose.family<List<Listen>, int>(
   (ref, days) => ref.watch(library).history(days),
 );
@@ -263,6 +323,13 @@ class Collection extends AsyncNotifier<List<Track>> {
             existing.isNotEmpty,
           ) &&
           prefs.getString('scanFilterKey') == filterKey) {
+        if (!kReleaseMode) {
+          debugPrint(
+            'Collection.scan skipped: generation=$generation '
+            'last=${prefs.getInt('scanGeneration')} '
+            'tracks=${existing.length}',
+          );
+        }
         ref.invalidate(shelves);
         return existing;
       }

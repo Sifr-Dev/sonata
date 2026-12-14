@@ -31,7 +31,7 @@ class Cover extends ConsumerWidget {
     );
     Widget image = fallback;
     if (track.source == Source.device) {
-      final bytes = ref.watch(artwork(track.id)).value;
+      final bytes = ref.watch(artwork((track.id, width))).value;
       if (bytes != null) {
         image = Image.memory(
           bytes,

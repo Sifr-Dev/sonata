@@ -65,6 +65,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   final Set<String> _skippedSeg = {};
   bool _xfRunning = false;
   int _checkpoint = -1;
+  Timer? _persistTimer;
+  String? _lastPersistHash;
+  bool _persistPending = false;
+  bool _persistWriting = false;
   bool failed = false;
   final updates = StreamController<int>.broadcast();
   int _revision = 0;
@@ -368,10 +372,44 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     return replayGainFactor(t.replayGainDb);
   }
 
+  /// Debounced session-queue persist: bursts (shuffle/insert/remove
+  /// edits via [_edit], [start]) coalesce into one write 300ms after
+  /// the last change. [pause], the [start] entry boundary (which
+  /// [loadQueue] also goes through) and [dispose] flush a pending
+  /// write immediately via [_flushPersist].
   Future<void> _persist() async {
-    queue.add(tracks.map((t) => _media(t)).toList());
-    _savePosition();
-    await library.save(Library.session, tracks);
+    _persistPending = true;
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_flushPersist());
+    });
+  }
+
+  Future<void> _flushPersist() async {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    if (_persistWriting || !_persistPending) return;
+    _persistWriting = true;
+    try {
+      while (_persistPending) {
+        _persistPending = false;
+        _persistTimer?.cancel();
+        _persistTimer = null;
+        final snapshot = tracks;
+        final hash = queuePersistHash(snapshot, index);
+        queue.add(snapshot.map((t) => _media(t)).toList());
+        _savePosition();
+        if (hash == _lastPersistHash) continue;
+        await library.save(Library.session, snapshot);
+        _lastPersistHash = hash;
+      }
+    } catch (_) {
+      // Persistence is best-effort here: the timer path has no caller
+      // to propagate to, and pause() must not fail on a DB error.
+      _failed();
+    } finally {
+      _persistWriting = false;
+    }
   }
 
   Future<void> restore() async {
@@ -440,6 +478,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     bool paused = false,
   }) async {
     if (items.isEmpty) return;
+    // Flush any debounced persist of the outgoing queue before it is
+    // replaced (also covers loadQueue, which delegates to start).
+    await _flushPersist();
     final seq = ++_startSeq;
     final tapped = items[initial.clamp(0, items.length - 1).toInt()];
     final hasYoutube = items.any((t) => t.source == Source.youtube);
@@ -550,6 +591,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     await engine.setVolume(gainFor(current));
     _savePosition();
     _flush();
+    await _flushPersist();
   }
 
   /// Manual skip honoring the crossfade preference: fade the current
@@ -733,6 +775,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   }
 
   Future<void> dispose() async {
+    await _flushPersist();
     _sleep?.cancel();
     for (final s in _subscriptions) {
       await s.cancel();
@@ -741,6 +784,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     await updates.close();
   }
 }
+
+/// Content key for the debounced session-queue persist: the joined
+/// track ids in order plus the current [index]. Equal keys mean the
+/// SQLite session write can be skipped; metadata-only changes keep
+/// the same key (the session save caches rows with ignore-conflict
+/// semantics, so they would not rewrite the stored rows anyway).
+String queuePersistHash(List<Track> tracks, int index) =>
+    '${tracks.map((t) => t.id).join('\n')}|$index';
 
 /// Whether the seamless crossfade should start now.
 bool shouldCrossfade({
