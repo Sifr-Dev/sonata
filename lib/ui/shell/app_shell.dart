@@ -286,8 +286,9 @@ class ShelfScreen extends ConsumerWidget {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: FilledButton.icon(
-                      onPressed: () =>
-                          ref.read(conductorProvider).start(tracks, 0),
+                      onPressed: () => ref
+                          .read(conductorProvider)
+                          .start(tracks, 0, origin: name),
                       icon: const Icon(Icons.play_arrow),
                       label: const Text('Play all'),
                     ),
@@ -296,8 +297,12 @@ class ShelfScreen extends ConsumerWidget {
                 Expanded(
                   child: ListView.builder(
                     itemCount: tracks.length,
-                    itemBuilder: (_, i) =>
-                        SongTile(track: tracks[i], tracks: tracks, index: i),
+                    itemBuilder: (_, i) => SongTile(
+                      track: tracks[i],
+                      tracks: tracks,
+                      index: i,
+                      origin: name,
+                    ),
                   ),
                 ),
               ],

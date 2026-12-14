@@ -221,6 +221,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// Index of [current] inside [tracks].
   int index = 0;
 
+  /// Name of the playlist/shelf/named-queue the current queue was
+  /// launched from, null otherwise. Drives playlist-scoped
+  /// transition resolution (see [_transitionRuleFor]).
+  String? queueOrigin;
+
   Track? get current =>
       (index >= 0 && index < tracks.length) ? tracks[index] : null;
 
@@ -508,11 +513,13 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     int initial, {
     int resumeMs = 0,
     bool paused = false,
+    String? origin,
   }) async {
     if (items.isEmpty) {
       _queueGeneration++;
       tracks = [];
       index = 0;
+      queueOrigin = null;
       failed = false;
       resolving = false;
       resolvingId = null;
@@ -541,6 +548,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (tapped.source == TrackSource.youtube && tappedSource == null) {
       tracks = [tapped];
       index = 0;
+      queueOrigin = origin;
       failed = true;
       _engineQueueLoaded = false;
       _preShuffleOrder = null;
@@ -552,6 +560,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
     tracks = List<Track>.of(items);
     index = clampedInitial;
+    queueOrigin = origin;
     _preShuffleOrder = null;
     _shuffleOn = false;
     unawaited(prefs.setBool(kShufflePrefsKey, false));
@@ -1027,7 +1036,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<bool> loadQueue(String name) async {
     final loaded = await _queueStore.load(name);
     if (loaded == null) return false;
-    await start(loaded.tracks, loaded.index, resumeMs: loaded.positionMs);
+    await start(
+      loaded.tracks,
+      loaded.index,
+      resumeMs: loaded.positionMs,
+      origin: name,
+    );
     return true;
   }
 
@@ -1204,12 +1218,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   // -- crossfade ---------------------------------------------------------------------
 
-  /// Resolved transition rule per `fromId→toId` pair (null = no rule
-  /// row matched). The *rule* is cached, not the spec, so changing
-  /// the `crossfadeSeconds` pref re-bases inherited durations at
-  /// once. Playlist is always null in v1: the conductor tracks no
-  /// queue-origin playlist, so the repository chain collapses to
-  /// the global pair rule, then the global default row.
+  /// Resolved transition rule per `origin|fromId→toId` pair (null =
+  /// no rule row matched). The *rule* is cached, not the spec, so
+  /// changing the `crossfadeSeconds` pref re-bases inherited
+  /// durations at once. The queue origin ([queueOrigin]) is part of
+  /// the key, so a playlist-scoped rule is never served for a
+  /// global (null-origin) queue or vice versa; with a null origin
+  /// the repository chain collapses to the global pair rule, then
+  /// the global default row.
   final Map<String, TransitionRule?> _transitionRuleCache = {};
   final Map<String, Future<TransitionRule?>> _transitionInFlight = {};
 
@@ -1246,14 +1262,21 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     return resolveTransition(pairRule: rule, baseDurationMs: baseMs);
   }
 
+  String _transitionCacheKey(String? origin, String fromId, String toId) =>
+      '$origin|$fromId→$toId';
+
   Future<TransitionRule?> _transitionRuleFor(String fromId, String toId) async {
-    final key = '$fromId→$toId';
+    // Captured once: the cache key and the repository lookup must
+    // agree even if a new queue (with a new origin) starts while
+    // the load below is in flight.
+    final origin = queueOrigin;
+    final key = _transitionCacheKey(origin, fromId, toId);
     if (_transitionRuleCache.containsKey(key)) {
       return _transitionRuleCache[key];
     }
     final pending = _transitionInFlight[key];
     if (pending != null) return pending;
-    final future = _loadTransitionRule(key, fromId, toId);
+    final future = _loadTransitionRule(key, origin, fromId, toId);
     _transitionInFlight[key] = future;
     try {
       return await future;
@@ -1264,6 +1287,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   Future<TransitionRule?> _loadTransitionRule(
     String key,
+    String? origin,
     String fromId,
     String toId,
   ) async {
@@ -1272,7 +1296,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (repo != null) {
       try {
         final stored = await repo.resolve(
-          playlist: null,
+          playlist: origin,
           fromId: fromId,
           toId: toId,
         );
@@ -1404,7 +1428,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     final from = tracks[index];
     final to = tracks[index + 1];
     final baseMs = _baseFadeMsFor(from, to);
-    final key = '${from.id}→${to.id}';
+    final key = _transitionCacheKey(queueOrigin, from.id, to.id);
     if (!_transitionRuleCache.containsKey(key)) {
       // First tick for this pair: start the (async) rule load now.
       // Until it lands, the legacy base window still triggers the

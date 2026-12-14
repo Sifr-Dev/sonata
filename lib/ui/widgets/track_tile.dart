@@ -142,9 +142,16 @@ List<Track> albumTracksOf(List<Track> tracks, Track seed) {
 // ---------------------------------------------------------------------------
 
 /// Plays [tracks] starting at [index] (`conductor.start`).
-void playTrackAt(WidgetRef ref, List<Track> tracks, int index) {
+/// [origin] names the playlist/shelf/named-queue the list was
+/// launched from (null = no playlist-scoped transitions).
+void playTrackAt(
+  WidgetRef ref,
+  List<Track> tracks,
+  int index, {
+  String? origin,
+}) {
   if (tracks.isEmpty || index < 0 || index >= tracks.length) return;
-  ref.read(conductorProvider).start(tracks, index);
+  ref.read(conductorProvider).start(tracks, index, origin: origin);
 }
 
 /// Queues [track] to play immediately after the current one.
@@ -225,6 +232,7 @@ class SongTile extends ConsumerWidget {
     required this.track,
     required this.tracks,
     required this.index,
+    this.origin,
     this.trailing,
     this.onTap,
     this.onGoToAlbum,
@@ -237,6 +245,11 @@ class SongTile extends ConsumerWidget {
   /// Playback context containing [track] at [index].
   final List<Track> tracks;
   final int index;
+
+  /// Name of the playlist/shelf/named-queue [tracks] was launched
+  /// from; forwarded to `conductor.start` on the default tap.
+  /// Null = no playlist-scoped transitions.
+  final String? origin;
 
   /// Custom trailing widget; null → favourite + overflow buttons.
   final Widget? trailing;
@@ -321,7 +334,7 @@ class SongTile extends ConsumerWidget {
               ),
             ],
           ),
-      onTap: onTap ?? () => playTrackAt(ref, tracks, index),
+      onTap: onTap ?? () => playTrackAt(ref, tracks, index, origin: origin),
       onLongPress: openMenu,
     );
 

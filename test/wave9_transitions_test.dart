@@ -459,21 +459,109 @@ void main() {
       expect(engine.volumes, contains(closeTo(0.0, 1e-9)));
     });
 
-    test('playlist-scoped rules are out of v1 scope (playlist null)', () async {
+    test(
+      'playlist-scoped rules do not leak into a null-origin queue',
+      () async {
+        final a = device(1);
+        final b = device(2);
+        await transitionsRepo.upsertRule(
+          playlist: 'P',
+          mode: 'none',
+          durationMs: 9999,
+        );
+        await conductor.setCrossfadeSeconds(3);
+
+        // No start with an origin: queueOrigin is null, so
+        // resolve(playlist: null) never sees the 'P' row: the spec is
+        // the plain smart fade.
+        expect(conductor.queueOrigin, isNull);
+        final spec = await conductor.transitionSpecFor(a, b);
+        expect(spec.mode, TransitionMode.fadeInOut);
+        expect(spec.durationMs, 3000);
+      },
+    );
+
+    test(
+      'playlist origin resolves playlist pair rule over global pair',
+      () async {
+        final a = device(1);
+        final b = device(2);
+        await transitionsRepo.upsertRule(
+          playlist: 'Trip',
+          fromId: a.id,
+          toId: b.id,
+          mode: 'fadeInOut',
+          durationMs: 4000,
+        );
+        await transitionsRepo.upsertRule(
+          fromId: a.id,
+          toId: b.id,
+          mode: 'none',
+          durationMs: 9000,
+        );
+
+        await conductor.start([a, b], 0, origin: 'Trip');
+        await pump();
+        expect(conductor.queueOrigin, 'Trip');
+        var spec = await conductor.transitionSpecFor(a, b);
+        expect(spec.mode, TransitionMode.fadeInOut);
+        expect(spec.durationMs, 4000);
+
+        // Null origin: the global pair rule wins (and the cached
+        // 'Trip' rule must not be served for this queue).
+        await conductor.start([a, b], 0);
+        await pump();
+        expect(conductor.queueOrigin, isNull);
+        spec = await conductor.transitionSpecFor(a, b);
+        expect(spec.mode, TransitionMode.none);
+        expect(spec.durationMs, 9000);
+        expect(spec.isHardCut, isTrue);
+
+        // Origin-keyed cache: the 'Trip' entry is still intact.
+        await conductor.start([a, b], 0, origin: 'Trip');
+        await pump();
+        expect(conductor.queueOrigin, 'Trip');
+        spec = await conductor.transitionSpecFor(a, b);
+        expect(spec.mode, TransitionMode.fadeInOut);
+        expect(spec.durationMs, 4000);
+
+        // An empty start clears the origin.
+        await conductor.start([], 0);
+        expect(conductor.queueOrigin, isNull);
+        expect(conductor.tracks, isEmpty);
+      },
+    );
+
+    test('loadQueue sets queueOrigin to the named queue', () async {
       final a = device(1);
       final b = device(2);
+      await conductor.tracksRepo.upsertAll([a, b]);
       await transitionsRepo.upsertRule(
-        playlist: 'P',
-        mode: 'none',
-        durationMs: 9999,
+        playlist: 'Trip',
+        fromId: a.id,
+        toId: b.id,
+        mode: 'fadeInOut',
+        durationMs: 4000,
       );
-      await conductor.setCrossfadeSeconds(3);
+      await transitionsRepo.upsertRule(
+        fromId: a.id,
+        toId: b.id,
+        mode: 'none',
+        durationMs: 9000,
+      );
+      await conductor.start([a, b], 0);
+      await pump();
+      await conductor.saveQueueAs('Trip');
 
-      // Conductor tracks no queue origin, so resolve(playlist: null)
-      // never sees the 'P' row: the spec is the plain smart fade.
+      await conductor.start([a, b], 0);
+      await pump();
+      expect(conductor.queueOrigin, isNull);
+      expect(await conductor.loadQueue('Trip'), isTrue);
+      await pump();
+      expect(conductor.queueOrigin, 'Trip');
       final spec = await conductor.transitionSpecFor(a, b);
       expect(spec.mode, TransitionMode.fadeInOut);
-      expect(spec.durationMs, 3000);
+      expect(spec.durationMs, 4000);
     });
 
     test('invalidateTransitionCache re-resolves edited rules', () async {

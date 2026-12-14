@@ -1014,7 +1014,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               FilledButton.icon(
                 onPressed: shelfTracks.isEmpty
                     ? null
-                    : () => playTrackAt(ref, shelfTracks, 0),
+                    : () => playTrackAt(ref, shelfTracks, 0, origin: name),
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: Text(_tr(arabic, 'Play', 'تشغيل')),
               ),
@@ -1024,7 +1024,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                     ? null
                     : () {
                         final shuffled = [...shelfTracks]..shuffle(Random());
-                        playTrackAt(ref, shuffled, 0);
+                        playTrackAt(ref, shuffled, 0, origin: name);
                       },
                 icon: const Icon(Icons.shuffle_rounded),
                 label: Text(_tr(arabic, 'Shuffle', 'خلط')),
@@ -1051,6 +1051,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                     track: shelfTracks[i],
                     tracks: shelfTracks,
                     index: i,
+                    origin: name,
                     onGoToAlbum: _filterToAlbum,
                     onGoToArtist: (t) => _filterToArtist(t.artist),
                     trailing: IconButton(
