@@ -1,0 +1,1428 @@
+/// The `Conductor`: audio_service handler wrapping a [PlaybackEngine].
+///
+/// Owns the live queue (`tracks`/`index`), queue edits, queue-level
+/// shuffle/repeat (never `engine.shuffle` — the fork throws), session
+/// persistence (debounced `@queue` list + `cursor` prefs key), named
+/// queues (via [QueueStore]), sound settings (via [SoundStore]),
+/// A–B loop points, SponsorBlock skipping, cursors, listen tracking,
+/// media-session publishing and Android Auto browsing.
+///
+/// Crossfade (v1, pragmatic): single-engine fade-out → skip →
+/// fade-in using [smartFadeMs]. A dual-engine overlap needs swapping
+/// engine instances mid-queue, which the engine contract does not
+/// support cleanly; [engineFactory] is reserved for that later wave.
+///
+/// Repeat modes: [loopModeIndex] 0 = off, 1 = all, 2 = one.
+/// Prefs keys: `crossfadeSeconds`, `replayGainEnabled` (bool, default
+/// true), `loopMode`, `shuffleOn`, plus the `cursor`/`sound.*.v1`
+/// keys from `queue_store.dart`/`sound_control.dart`.
+library;
+
+import 'dart:async';
+import 'dart:math';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../data/db/repositories.dart';
+import '../data/youtube/youtube_client.dart';
+import '../domain/track.dart';
+import 'auto_browse.dart';
+import 'engine.dart';
+import 'just_audio_engine.dart';
+import 'queue_store.dart';
+import 'sound_control.dart';
+
+export 'auto_browse.dart' show BrowseRepos;
+export 'queue_store.dart' show SavedQueue;
+export 'sound_control.dart' show SoundOverrides, SoundPreset, SoundSettings;
+
+/// Creates a fresh engine. Reserved for the dual-engine crossfade
+/// refinement; v1 runs a single engine for the whole queue.
+typedef PlaybackEngineFactory = PlaybackEngine Function();
+
+const String kCrossfadeSecondsKey = 'crossfadeSeconds';
+const String kReplayGainEnabledKey = 'replayGainEnabled';
+const String kLoopModePrefsKey = 'loopMode';
+const String kShufflePrefsKey = 'shuffleOn';
+
+/// ReplayGain amplitude factor for [db] decibels: `10^(db/20)`, with
+/// 0 dB (unknown) mapping to 1.0 and the result clamped to `0.1..10`.
+double replayGainFactorForDb(double db) {
+  if (db == 0 || !db.isFinite) return 1.0;
+  final factor = pow(10.0, db / 20.0).toDouble();
+  return factor.clamp(0.1, 10.0).toDouble();
+}
+
+/// Octave-folded tempo ratio `bpmB/bpmA`, folded into
+/// `[1/sqrt(2), sqrt(2)]` so half/double-time tempos read as matched.
+/// Unknown tempos (either `<= 0`) read as matched (1.0).
+double foldedTempoRatio(int bpmA, int bpmB) {
+  if (bpmA <= 0 || bpmB <= 0) return 1.0;
+  var ratio = bpmB / bpmA;
+  const lo = 0.7071067811865476; // 1/sqrt(2)
+  const hi = 1.4142135623730951; // sqrt(2)
+  while (ratio < lo) {
+    ratio *= 2;
+  }
+  while (ratio > hi) {
+    ratio /= 2;
+  }
+  return ratio;
+}
+
+/// Effective crossfade length in milliseconds for a nominal
+/// [fadeSeconds] fade between tempos [bpmA] -> [bpmB].
+///
+/// Beat-matched (after octave folding) tempos keep the full fade;
+/// maximally distant folded tempos halve it (long overlaps clash at
+/// unrelated tempos). Unknown BPM keeps the full fade.
+int smartFadeMs({required int fadeSeconds, int bpmA = 0, int bpmB = 0}) {
+  if (fadeSeconds <= 0) return 0;
+  final baseMs = fadeSeconds * 1000;
+  if (bpmA <= 0 || bpmB <= 0) return baseMs;
+  final ratio = foldedTempoRatio(bpmA, bpmB);
+  final foldedOctaves = (log(ratio) / log(2)).abs(); // 0..0.5
+  final closeness = (1.0 - foldedOctaves / 0.5).clamp(0.0, 1.0).toDouble();
+  final factor = 0.5 + 0.5 * closeness; // matched 1.0 … distant 0.5
+  return (baseMs * factor).round();
+}
+
+/// The YouTube video id of a `youtube:<id>` track (id prefix wins;
+/// falls back to the `v` parameter of its watch url). Empty when the
+/// track has neither.
+String youtubeVideoIdFor(Track track) {
+  if (track.id.startsWith('youtube:')) {
+    return track.id.substring('youtube:'.length);
+  }
+  final fromUrl = track.uri.queryParameters['v'];
+  if (fromUrl != null && fromUrl.isNotEmpty) return fromUrl;
+  return '';
+}
+
+class Conductor extends BaseAudioHandler with QueueHandler {
+  Conductor({
+    required this.tracksRepo,
+    required this.playlists,
+    required this.listens,
+    required this.lyrics,
+    required this.bookmarks,
+    required this.prefs,
+    required this.engine,
+    required this.youtube,
+    required this.http,
+    PlaybackEngineFactory? engineFactory,
+    Random? random,
+  }) : _engineFactory = engineFactory ?? JustAudioEngine.new,
+       _random = random ?? Random() {
+    _soundStore = SoundStore(
+      read: prefs.getString,
+      write: (key, value) => prefs.setString(key, value),
+      remove: prefs.remove,
+    )..load();
+    _queueStore = QueueStore(playlists: playlists, prefs: prefs);
+    _browse = AutoBrowse(
+      tracks: tracksRepo,
+      playlists: playlists,
+      listens: listens,
+    );
+    _crossfadeSeconds = (prefs.getInt(kCrossfadeSecondsKey) ?? 0).clamp(0, 30);
+    _loopModeIndex = (prefs.getInt(kLoopModePrefsKey) ?? 0).clamp(0, 2);
+    _shuffleOn = prefs.getBool(kShufflePrefsKey) ?? false;
+    _subs = [
+      engine.indexStream.listen(_onEngineIndex),
+      engine.playingStream.listen((_) => _publish()),
+      engine.processingStream.listen(_onProcessing),
+      engine.positionStream.listen(_onPosition),
+      engine.durationStream.listen((_) => _publish()),
+      engine.equalizer.bandsStream.listen(_onEqBands),
+    ];
+    _publish();
+  }
+
+  final TrackRepository tracksRepo;
+  final PlaylistRepository playlists;
+  final ListenRepository listens;
+  final LyricsRepository lyrics;
+  final BookmarkRepository bookmarks;
+  final SharedPreferences prefs;
+  final PlaybackEngine engine;
+  final YoutubeClient youtube;
+  final Dio http;
+
+  final PlaybackEngineFactory _engineFactory;
+  final Random _random;
+
+  /// Factory for future extra engines (dual-engine crossfade). The
+  /// main [engine] passed to the constructor drives playback in v1.
+  PlaybackEngineFactory get makeEngine => _engineFactory;
+
+  late final SoundStore _soundStore;
+  late final QueueStore _queueStore;
+  late final AutoBrowse _browse;
+  late final List<StreamSubscription<dynamic>> _subs;
+
+  // -- state --------------------------------------------------------------------
+
+  /// The live queue, in play order.
+  List<Track> tracks = [];
+
+  /// Index of [current] inside [tracks].
+  int index = 0;
+
+  Track? get current =>
+      (index >= 0 && index < tracks.length) ? tracks[index] : null;
+
+  final StreamController<int> _updates = StreamController<int>.broadcast();
+  int _revision = 0;
+
+  /// Broadcast revision counter: bumped on every state change so the
+  /// UI can rebuild cheaply. Subscribe and take the latest revision.
+  Stream<int> get updates => _updates.stream;
+  int get revision => _revision;
+
+  bool failed = false;
+  bool resolving = false;
+  String? resolvingId;
+
+  bool get playing => engine.playing;
+  Stream<Duration> get positionStream => engine.positionStream;
+
+  Processing _processing = Processing.idle;
+  bool _engineQueueLoaded = false;
+  double _engineVolume = 1.0;
+  double _currentSpeed = 1.0;
+  List<BandHandle> _lastEqBands = const [];
+
+  /// Latest EQ bands reported by the platform (empty until known).
+  List<BandHandle> get eqBands => _lastEqBands;
+
+  int _loopModeIndex = 0;
+  bool _shuffleOn = false;
+  List<String>? _preShuffleOrder;
+
+  int _crossfadeSeconds = 0;
+  bool _fading = false;
+  bool _pendingSound = false;
+  int? _crossfadeFiredForIndex;
+
+  Duration? pointA;
+  Duration? pointB;
+
+  Timer? _sleepTimer;
+  Duration? _sleepDuration;
+  int? _sleepTracksRemaining;
+
+  Duration? get sleepDuration => _sleepDuration;
+  int? get sleepTracksRemaining => _sleepTracksRemaining;
+  bool get sleepActive => _sleepTimer != null || _sleepTracksRemaining != null;
+
+  List<Segment> _segments = const [];
+  final Set<String> _skippedUuids = {};
+  String? _segmentsForId;
+
+  String? _listenTrackId;
+  int _playedMs = 0;
+  Duration? _lastPosition;
+  int _lastCursorMs = -1;
+  bool _loopOneGuard = false;
+
+  Timer? _persistTimer;
+
+  void _notify() {
+    _revision++;
+    if (!_updates.isClosed) _updates.add(_revision);
+  }
+
+  bool get _hasNext =>
+      tracks.isNotEmpty &&
+      (index < tracks.length - 1 || (_loopModeIndex == 1 && tracks.length > 1));
+  bool get _hasPrevious =>
+      tracks.isNotEmpty &&
+      (index > 0 || (_loopModeIndex == 1 && tracks.length > 1));
+
+  // -- sources --------------------------------------------------------------------
+
+  EngineSource _directSource(Track track) =>
+      EngineSource(uri: track.uri, tag: track.id);
+
+  Future<EngineSource?> _sourceOrNull(Track track) async {
+    if (track.source != TrackSource.youtube) return _directSource(track);
+    final videoId = youtubeVideoIdFor(track);
+    if (videoId.isEmpty) return null;
+    try {
+      final url = await youtube.resolveAudio(videoId);
+      if (url == null || url.isEmpty) return null;
+      return EngineSource(
+        uri: Uri.parse(url),
+        headers: const {'Range': 'bytes=0-'},
+        tag: track.id,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<EngineSource> _sourceForTrack(Track track) async =>
+      await _sourceOrNull(track) ?? _directSource(track);
+
+  Future<List<EngineSource?>> _resolveSources(List<Track> items) =>
+      Future.wait([for (final t in items) _sourceOrNull(t)]);
+
+  List<EngineSource> _fallbackSources(
+    List<Track> items,
+    List<EngineSource?> resolved,
+  ) => [
+    for (var i = 0; i < items.length; i++)
+      resolved[i] ?? _directSource(items[i]),
+  ];
+
+  /// Rebuilds the engine queue from [tracks]/[index] at [position]
+  /// (used by shuffle paths; preserves play state via [paused]).
+  Future<void> _restartQueue({
+    required Duration position,
+    required bool paused,
+  }) async {
+    if (tracks.isEmpty) return;
+    final resolved = await _resolveSources(tracks);
+    final sources = _fallbackSources(tracks, resolved);
+    // The current track must be resolvable; otherwise keep the old
+    // engine queue rather than loading a dead source at [index].
+    if (resolved[index] == null && current?.source == TrackSource.youtube) {
+      failed = true;
+      _publish();
+      _notify();
+      return;
+    }
+    await engine.setQueue(
+      sources,
+      initialIndex: index,
+      initialPosition: position,
+    );
+    _engineQueueLoaded = true;
+    await _applySoundForCurrent(force: true);
+    if (!paused) await engine.play();
+    _publish();
+    _notify();
+    _schedulePersistSession();
+  }
+
+  // -- transport ------------------------------------------------------------------
+
+  /// Starts [items] at [initial] (resolved first when it is a YouTube
+  /// track; the rest resolve concurrently via the client's cache).
+  ///
+  /// When the tapped YouTube track cannot be resolved, [failed] is set
+  /// and [tracks] collapses to just that track — the caller can retry
+  /// or surface cached/error UI.
+  Future<void> start(
+    List<Track> items,
+    int initial, {
+    int resumeMs = 0,
+    bool paused = false,
+  }) async {
+    if (items.isEmpty) {
+      tracks = [];
+      index = 0;
+      failed = false;
+      resolving = false;
+      resolvingId = null;
+      _preShuffleOrder = null;
+      _resetTrackScopedState();
+      _publish();
+      _notify();
+      return;
+    }
+    final clampedInitial = initial.clamp(0, items.length - 1);
+    final tapped = items[clampedInitial];
+    failed = false;
+    resolving = tapped.source == TrackSource.youtube;
+    resolvingId = resolving ? tapped.id : null;
+    _notify();
+
+    final resolved = await _resolveSources(items);
+    resolving = false;
+    resolvingId = null;
+
+    if (tapped.source == TrackSource.youtube &&
+        resolved[clampedInitial] == null) {
+      tracks = [tapped];
+      index = 0;
+      failed = true;
+      _engineQueueLoaded = false;
+      _preShuffleOrder = null;
+      _resetTrackScopedState();
+      _publish();
+      _notify();
+      return;
+    }
+
+    tracks = List<Track>.of(items);
+    index = clampedInitial;
+    _preShuffleOrder = null;
+    _shuffleOn = false;
+    unawaited(prefs.setBool(kShufflePrefsKey, false));
+    _listenTrackId = tapped.id;
+    _playedMs = 0;
+    _lastPosition = null;
+    _resetTrackScopedState();
+
+    final sources = _fallbackSources(items, resolved);
+    try {
+      await engine.setQueue(
+        sources,
+        initialIndex: index,
+        initialPosition: Duration(milliseconds: resumeMs < 0 ? 0 : resumeMs),
+      );
+    } catch (_) {
+      failed = true;
+      _publish();
+      _notify();
+      return;
+    }
+    _engineQueueLoaded = true;
+    await _applySoundForCurrent(force: true);
+    if (!paused) await engine.play();
+    _publish();
+    _notify();
+    _schedulePersistSession();
+    unawaited(_writeCursor());
+  }
+
+  @override
+  Future<void> play() async {
+    await engine.play();
+    _publish();
+    _notify();
+  }
+
+  @override
+  Future<void> pause() async {
+    await _flushListen();
+    await engine.pause();
+    unawaited(_writeCursor());
+    _publish();
+    _notify();
+  }
+
+  @override
+  Future<void> stop() async {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepDuration = null;
+    _sleepTracksRemaining = null;
+    await _flushListen();
+    await engine.pause();
+    _publish();
+    _notify();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    await engine.seek(position < Duration.zero ? Duration.zero : position);
+    _publish();
+    unawaited(_writeCursor());
+  }
+
+  @override
+  Future<void> seekForward(bool begin) async {
+    if (begin) await seek(engine.position + const Duration(seconds: 10));
+  }
+
+  @override
+  Future<void> seekBackward(bool begin) async {
+    if (begin) {
+      final back = engine.position - const Duration(seconds: 10);
+      await seek(back < Duration.zero ? Duration.zero : back);
+    }
+  }
+
+  @override
+  Future<void> skipToNext() async {
+    if (!_hasNext) return;
+    final target = index >= tracks.length - 1 ? 0 : index + 1;
+    if (_crossfadeSeconds > 0) {
+      await _fadeSkipTo(target);
+    } else if (target == 0 && index == tracks.length - 1) {
+      await engine.seekToIndex(0);
+      await engine.play();
+    } else {
+      await engine.seekToNext();
+    }
+    _publish();
+  }
+
+  @override
+  Future<void> skipToPrevious() async {
+    if (engine.position > const Duration(seconds: 3)) {
+      await engine.seek(Duration.zero);
+      return;
+    }
+    if (!_hasPrevious) return;
+    final target = index <= 0 ? tracks.length - 1 : index - 1;
+    if (_crossfadeSeconds > 0) {
+      await _fadeSkipTo(target);
+    } else if (target == tracks.length - 1 && index == 0) {
+      await engine.seekToIndex(target);
+    } else {
+      await engine.seekToPrevious();
+    }
+    _publish();
+  }
+
+  @override
+  Future<void> skipToQueueItem(int index) async {
+    if (index < 0 || index >= tracks.length || index == this.index) return;
+    if (_crossfadeSeconds > 0) {
+      await _fadeSkipTo(index);
+    } else {
+      await engine.seekToIndex(index);
+    }
+    _publish();
+  }
+
+  // -- queue edits ------------------------------------------------------------------
+
+  void _invalidateShuffleOrder() => _preShuffleOrder = null;
+
+  Future<void> _insertTrackAt(Track track, int at) async {
+    // Snapshot the index: the engine index event for the move below
+    // can land before this await resumes, so the final assignment
+    // must be absolute (idempotent), never a relative adjustment.
+    final wasEmpty = tracks.isEmpty;
+    final oldIndex = index;
+    final pos = at.clamp(0, tracks.length);
+    tracks.insert(pos, track);
+    _invalidateShuffleOrder();
+    if (_engineQueueLoaded) {
+      final source = await _sourceForTrack(track);
+      await engine.addToQueue(source);
+      final last = tracks.length - 1;
+      if (pos != last) await engine.moveInQueue(last, pos);
+    }
+    index = wasEmpty ? 0 : (pos <= oldIndex ? oldIndex + 1 : oldIndex);
+    _schedulePersistSession();
+    _publish();
+    _notify();
+  }
+
+  Future<void> move(int from, int to) async {
+    if (from < 0 || to < 0 || from >= tracks.length || to >= tracks.length) {
+      return;
+    }
+    if (from == to) return;
+    // Snapshot: see _insertTrackAt — the engine index event may land
+    // mid-await and set [index] first; absolute assignment stays correct.
+    final oldIndex = index;
+    final track = tracks.removeAt(from);
+    tracks.insert(to, track);
+    if (_engineQueueLoaded) await engine.moveInQueue(from, to);
+    index = oldIndex == from
+        ? to
+        : (from < oldIndex && oldIndex <= to)
+        ? oldIndex - 1
+        : (to <= oldIndex && oldIndex < from)
+        ? oldIndex + 1
+        : oldIndex;
+    _invalidateShuffleOrder();
+    _schedulePersistSession();
+    _publish();
+    _notify();
+  }
+
+  Future<void> remove(int i) async {
+    if (i < 0 || i >= tracks.length) return;
+    final oldIndex = index;
+    final wasCurrent = i == oldIndex;
+    if (wasCurrent) await _flushListen();
+    tracks.removeAt(i);
+    if (_engineQueueLoaded) {
+      try {
+        await engine.removeFromQueueAt(i);
+      } catch (_) {
+        // The engine queue may reject removing its last item; the
+        // conductor list stays authoritative.
+      }
+    }
+    // Absolute assignment from the snapshot (see _insertTrackAt).
+    if (tracks.isEmpty) {
+      index = 0;
+    } else if (i < oldIndex) {
+      index = oldIndex - 1;
+    } else if (wasCurrent && oldIndex >= tracks.length) {
+      index = tracks.length - 1;
+    } else {
+      index = oldIndex;
+    }
+    if (wasCurrent) {
+      pointA = null;
+      pointB = null;
+      _listenTrackId = current?.id;
+      _playedMs = 0;
+      _lastPosition = null;
+    }
+    _invalidateShuffleOrder();
+    _schedulePersistSession();
+    _publish();
+    _notify();
+  }
+
+  Future<void> enqueueNext(Track track) => _insertTrackAt(track, index + 1);
+
+  Future<void> enqueueLast(Track track) async {
+    tracks.add(track);
+    _invalidateShuffleOrder();
+    if (_engineQueueLoaded) {
+      await engine.addToQueue(await _sourceForTrack(track));
+    }
+    _schedulePersistSession();
+    _publish();
+    _notify();
+  }
+
+  Future<void> removePlayed() async {
+    if (index <= 0) return;
+    final count = index;
+    tracks.removeRange(0, count);
+    index = 0;
+    if (_engineQueueLoaded) {
+      for (var n = 0; n < count; n++) {
+        await engine.removeFromQueueAt(0);
+      }
+    }
+    _invalidateShuffleOrder();
+    _schedulePersistSession();
+    _publish();
+    _notify();
+  }
+
+  Future<void> removeUpcoming() async {
+    if (index >= tracks.length - 1) return;
+    final firstUpcoming = index + 1;
+    final count = tracks.length - firstUpcoming;
+    tracks.removeRange(firstUpcoming, tracks.length);
+    if (_engineQueueLoaded) {
+      // Each removal shifts the tail left, so removing at the same
+      // index [count] times drains the upcoming tail.
+      for (var n = 0; n < count; n++) {
+        try {
+          await engine.removeFromQueueAt(firstUpcoming);
+        } catch (_) {
+          break;
+        }
+      }
+    }
+    _invalidateShuffleOrder();
+    _schedulePersistSession();
+    _publish();
+    _notify();
+  }
+
+  /// Shuffles the upcoming tracks (after [index]) in place, keeping
+  /// history + current pinned. Restart-based: position and play
+  /// state are preserved across the engine reload.
+  Future<void> shuffleQueue() async {
+    if (tracks.length <= 2 || index >= tracks.length - 1) {
+      _notify();
+      return;
+    }
+    final position = engine.position;
+    final wasPlaying = engine.playing;
+    final upcoming = tracks.sublist(index + 1)..shuffle(_random);
+    tracks = [...tracks.sublist(0, index + 1), ...upcoming];
+    _invalidateShuffleOrder();
+    if (_engineQueueLoaded) {
+      await _restartQueue(position: position, paused: !wasPlaying);
+    } else {
+      _publish();
+      _notify();
+    }
+    _schedulePersistSession();
+  }
+
+  bool get shuffleOn => _shuffleOn;
+
+  /// Queue-level shuffle toggle. ON saves the prior id order and
+  /// physically shuffles everything except the current track (pinned
+  /// at [index]). OFF restores the saved order (tracks added since
+  /// are appended, removed ones dropped) and lands back on the track
+  /// that was current. Never touches `engine.shuffle`.
+  Future<void> shuffle() async {
+    if (tracks.isEmpty) {
+      _shuffleOn = !_shuffleOn;
+      unawaited(prefs.setBool(kShufflePrefsKey, _shuffleOn));
+      _publish();
+      _notify();
+      return;
+    }
+    final position = engine.position;
+    final wasPlaying = engine.playing;
+    if (!_shuffleOn) {
+      _preShuffleOrder = [for (final t in tracks) t.id];
+      final currentTrack = tracks[index];
+      final rest = [
+        for (var i = 0; i < tracks.length; i++)
+          if (i != index) tracks[i],
+      ]..shuffle(_random);
+      tracks = [...rest.take(index), currentTrack, ...rest.skip(index)];
+      _shuffleOn = true;
+    } else {
+      _shuffleOn = false;
+      final saved = _preShuffleOrder;
+      _preShuffleOrder = null;
+      if (saved != null) {
+        final currentId = current?.id;
+        final byId = <String, Track>{};
+        for (final t in tracks) {
+          byId.putIfAbsent(t.id, () => t);
+        }
+        final restored = <Track>[];
+        final used = <String>{};
+        for (final id in saved) {
+          final track = byId[id];
+          if (track != null && used.add(id)) restored.add(track);
+        }
+        for (final track in tracks) {
+          if (used.add(track.id)) restored.add(track);
+        }
+        tracks = restored;
+        final relocated = currentId == null
+            ? -1
+            : tracks.indexWhere((t) => t.id == currentId);
+        if (relocated >= 0) index = relocated;
+      }
+    }
+    unawaited(prefs.setBool(kShufflePrefsKey, _shuffleOn));
+    if (_engineQueueLoaded) {
+      await _restartQueue(position: position, paused: !wasPlaying);
+    }
+    _publish();
+    _notify();
+    _schedulePersistSession();
+  }
+
+  @override
+  Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    if (shuffleMode == AudioServiceShuffleMode.all && !_shuffleOn) {
+      await shuffle();
+    } else if (shuffleMode == AudioServiceShuffleMode.none && _shuffleOn) {
+      await shuffle();
+    }
+  }
+
+  /// 0 = off, 1 = all, 2 = one.
+  int get loopModeIndex => _loopModeIndex;
+
+  Future<void> cycleRepeat() async {
+    _loopModeIndex = (_loopModeIndex + 1) % 3;
+    unawaited(prefs.setInt(kLoopModePrefsKey, _loopModeIndex));
+    _publish();
+    _notify();
+  }
+
+  @override
+  Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    final target = switch (repeatMode) {
+      AudioServiceRepeatMode.none => 0,
+      AudioServiceRepeatMode.all => 1,
+      AudioServiceRepeatMode.one => 2,
+      AudioServiceRepeatMode.group => _loopModeIndex,
+    };
+    if (target != _loopModeIndex) {
+      _loopModeIndex = target;
+      unawaited(prefs.setInt(kLoopModePrefsKey, _loopModeIndex));
+      _publish();
+      _notify();
+    }
+  }
+
+  // -- session persistence --------------------------------------------------------
+
+  void _schedulePersistSession() {
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(flushPersist());
+    });
+  }
+
+  /// Persists the session queue + cursor immediately (cancels any
+  /// pending debounced write). Safe to call on pause/dispose.
+  Future<void> flushPersist() async {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    await playlists.replaceEntries(kSessionList, tracks);
+    await _writeCursor();
+  }
+
+  Future<void> _writeCursor() async {
+    final track = current;
+    if (track == null) {
+      await prefs.remove(kCursorKey);
+      return;
+    }
+    final ms = engine.position.inMilliseconds;
+    _lastCursorMs = ms;
+    await prefs.setString(kCursorKey, encodeCursor(track.id, ms));
+  }
+
+  /// Reloads the persisted session queue + cursor, paused.
+  Future<void> restore() async {
+    final entries = await playlists.entries(kSessionList);
+    if (entries.isEmpty) return;
+    final cursor = decodeCursor(prefs.getString(kCursorKey));
+    var initial = 0;
+    if (cursor != null) {
+      final found = entries.indexWhere((t) => t.id == cursor.id);
+      if (found >= 0) initial = found;
+    }
+    await start(entries, initial, resumeMs: cursor?.ms ?? 0, paused: true);
+  }
+
+  // -- named queues -----------------------------------------------------------------
+
+  Future<List<String>> namedQueues() => _queueStore.names();
+
+  Future<void> saveQueueAs(String name) => _queueStore.save(
+    name,
+    tracks,
+    index: index,
+    positionMs: engine.position.inMilliseconds,
+  );
+
+  /// Loads named queue [name] and starts playing at its saved cursor.
+  /// Returns false when the queue is missing/empty.
+  Future<bool> loadQueue(String name) async {
+    final loaded = await _queueStore.load(name);
+    if (loaded == null) return false;
+    await start(loaded.tracks, loaded.index, resumeMs: loaded.positionMs);
+    return true;
+  }
+
+  Future<void> deleteQueue(String name) => _queueStore.delete(name);
+
+  // -- sound ------------------------------------------------------------------------
+
+  SoundSettings get globalSound => _soundStore.globalOrDefault;
+  bool get hasGlobalSound => _soundStore.hasGlobal;
+
+  bool _soundOwnedFor(Track? track) =>
+      _soundStore.hasGlobal ||
+      (track != null && _soundStore.itemFor(track.id) != null);
+
+  /// Whether [track] has persisted sound settings of its own/global.
+  bool soundOwnedFor(Track? track) => _soundOwnedFor(track);
+
+  SoundSettings effectiveSoundFor(Track? track) {
+    final global = _soundStore.global;
+    final overrides = track == null ? null : _soundStore.itemFor(track.id);
+    if (global == null && overrides == null) return const SoundSettings();
+    return resolveSound(global ?? const SoundSettings(), overrides);
+  }
+
+  Future<void> setGlobalSound(SoundSettings settings) async {
+    await _soundStore.saveGlobal(settings);
+    await refreshSoundForCurrent();
+    _notify();
+  }
+
+  Future<void> setItemSound(String trackId, SoundOverrides overrides) async {
+    await _soundStore.saveItem(trackId, overrides);
+    if (current?.id == trackId) await refreshSoundForCurrent();
+    _notify();
+  }
+
+  Future<void> clearItemSound(String trackId) async {
+    await _soundStore.clearItem(trackId);
+    if (current?.id == trackId) await refreshSoundForCurrent();
+    _notify();
+  }
+
+  SoundOverrides? itemSoundFor(String trackId) => _soundStore.itemFor(trackId);
+
+  /// Built-in presets not shadowed by a user preset, then user presets.
+  List<SoundPreset> get presets {
+    final user = _soundStore.presets;
+    final userNames = {for (final p in user) p.name};
+    return [
+      for (final p in kBuiltinSoundPresets)
+        if (!userNames.contains(p.name)) p,
+      ...user,
+    ];
+  }
+
+  Future<void> savePreset(String name, SoundSettings settings) =>
+      _soundStore.savePreset(SoundPreset(name: name, settings: settings));
+
+  Future<void> deletePreset(String name) => _soundStore.deletePreset(name);
+
+  /// Applies preset [name] (user presets shadow built-ins). With
+  /// [perItem] the preset becomes an override on the current track;
+  /// otherwise it replaces the global. Unknown names are a no-op.
+  Future<void> applySoundPreset(String name, {bool perItem = false}) async {
+    final preset = _soundStore.presetFor(name) ?? builtinSoundPreset(name);
+    if (preset == null) return;
+    if (perItem) {
+      final track = current;
+      if (track == null) return;
+      await setItemSound(
+        track.id,
+        SoundOverrides.fromSettings(preset.settings),
+      );
+    } else {
+      await setGlobalSound(preset.settings);
+    }
+  }
+
+  Future<void> refreshSoundForCurrent() => _applySoundForCurrent(force: true);
+
+  EqualizerHandle get equalizer => engine.equalizer;
+
+  /// ReplayGain amplitude factor for [track] (1.0 when unknown, the
+  /// track is null, or the `replayGainEnabled` pref is off).
+  double gainFor(Track? track) {
+    if (track == null) return 1.0;
+    if (!(prefs.getBool(kReplayGainEnabledKey) ?? true)) return 1.0;
+    return replayGainFactorForDb(track.replayGainDb);
+  }
+
+  double _targetVolumeFor(Track? track) {
+    if (track == null) return 1.0;
+    final gain = gainFor(track);
+    if (!_soundOwnedFor(track)) return gain; // legacy raw gain
+    final effective = effectiveSoundFor(track);
+    return (gain * effective.volume).clamp(0.0, 1.0).toDouble();
+  }
+
+  Future<void> _applySoundForCurrent({bool force = false}) async {
+    final track = current;
+    if (track == null) return;
+    if (_fading && !force) {
+      _pendingSound = true;
+      return;
+    }
+    final owned = _soundOwnedFor(track);
+    final effective = effectiveSoundFor(track);
+    final volume = _targetVolumeFor(track);
+    _engineVolume = volume;
+    _currentSpeed = owned ? effective.speed : 1.0;
+    await engine.setVolume(volume);
+    if (!owned) return; // legacy path: ReplayGain volume only
+    await engine.setSpeed(effective.speed);
+    await engine.setPitch(effective.pitch);
+    await engine.setSkipSilence(effective.skipSilence);
+    try {
+      await engine.loudness.setEnabled(effective.loudnessEnabled);
+      if (effective.loudnessEnabled) {
+        await engine.loudness.setTargetGainDb(effective.loudnessGainDb);
+      }
+    } catch (_) {
+      // Loudness may be unavailable until the platform activates the
+      // player; failing loud here would break every track change.
+    }
+    try {
+      await engine.equalizer.setEnabled(effective.eqEnabled);
+      if (effective.eqEnabled && effective.eqGains.isNotEmpty) {
+        await _applyEqGains(effective, engine.equalizer.bands);
+      }
+    } catch (_) {
+      // Same platform-readiness caveat as loudness above.
+    }
+  }
+
+  Future<void> _applyEqGains(
+    SoundSettings effective,
+    List<BandHandle> bands,
+  ) async {
+    for (var i = 0; i < bands.length && i < effective.eqGains.length; i++) {
+      var gain = clampEqGainDb(effective.eqGains[i]);
+      final band = bands[i];
+      if (band.maxDb > band.minDb) {
+        gain = gain.clamp(band.minDb, band.maxDb).toDouble();
+      }
+      await band.setGain(gain);
+    }
+  }
+
+  void _onEqBands(List<BandHandle> bands) {
+    _lastEqBands = bands;
+    final track = current;
+    if (track == null || !_soundOwnedFor(track)) return;
+    final effective = effectiveSoundFor(track);
+    if (!effective.eqEnabled || effective.eqGains.isEmpty) return;
+    unawaited(_applyEqGains(effective, bands));
+  }
+
+  // -- crossfade ---------------------------------------------------------------------
+
+  int get crossfadeSeconds => _crossfadeSeconds;
+
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    _crossfadeSeconds = seconds.clamp(0, 30);
+    await prefs.setInt(kCrossfadeSecondsKey, _crossfadeSeconds);
+    _notify();
+  }
+
+  Future<void> _rampVolume(double from, double to, int ms) async {
+    if (ms <= 0) {
+      _engineVolume = to;
+      await engine.setVolume(to);
+      return;
+    }
+    const stepMs = 50;
+    final steps = ((ms + stepMs - 1) ~/ stepMs).clamp(1, 200);
+    for (var i = 1; i <= steps; i++) {
+      final value = from + (to - from) * (i / steps);
+      _engineVolume = value;
+      await engine.setVolume(value);
+      await Future<void>.delayed(const Duration(milliseconds: stepMs));
+    }
+  }
+
+  /// Owned sound applies are deferred while [_fading] runs and
+  /// flushed here after the fade-in completes.
+  Future<void> _fadeSkipTo(int target) async {
+    if (_fading || target < 0 || target >= tracks.length || target == index) {
+      return;
+    }
+    _fading = true;
+    _pendingSound = true;
+    final fadeMs = smartFadeMs(
+      fadeSeconds: _crossfadeSeconds,
+      bpmA: current?.bpm ?? 0,
+      bpmB: tracks[target].bpm,
+    );
+    final halfMs = (fadeMs ~/ 2).clamp(0, 15000);
+    await _rampVolume(_engineVolume, 0, halfMs);
+    _crossfadeFiredForIndex = target;
+    try {
+      await engine.seekToIndex(target);
+    } catch (_) {
+      _fading = false;
+      _pendingSound = false;
+      _publish();
+      return;
+    }
+    // Let the engine index event land before computing the new volume.
+    await Future<void>.delayed(Duration.zero);
+    await _rampVolume(0, _targetVolumeFor(current), halfMs);
+    _fading = false;
+    if (_pendingSound) {
+      _pendingSound = false;
+      await _applySoundForCurrent(force: true);
+    }
+    _publish();
+    _notify();
+  }
+
+  void _maybeAutoCrossfade(Duration position) {
+    if (_crossfadeSeconds <= 0 ||
+        _fading ||
+        _loopModeIndex == 2 ||
+        !_hasNext ||
+        index >= tracks.length - 1) {
+      return;
+    }
+    if (_crossfadeFiredForIndex == index) return;
+    final duration = _effectiveDuration();
+    if (duration == null || duration <= Duration.zero) return;
+    final remainingMs = duration.inMilliseconds - position.inMilliseconds;
+    if (remainingMs <= 0) return;
+    final fadeMs = smartFadeMs(
+      fadeSeconds: _crossfadeSeconds,
+      bpmA: current?.bpm ?? 0,
+      bpmB: tracks[index + 1].bpm,
+    );
+    if (fadeMs > 0 && remainingMs <= fadeMs) {
+      _crossfadeFiredForIndex = index;
+      unawaited(_fadeSkipTo(index + 1));
+    }
+  }
+
+  Duration? _effectiveDuration() {
+    final fromEngine = engine.duration;
+    if (fromEngine != null && fromEngine > Duration.zero) return fromEngine;
+    final track = current;
+    if (track != null && track.ms > 0) {
+      return Duration(milliseconds: track.ms);
+    }
+    return null;
+  }
+
+  // -- bookmark / A-B loop / sleep ---------------------------------------------------
+
+  Future<void> bookmark() async {
+    final track = current;
+    if (track == null) return;
+    await bookmarks.add(track.id, engine.position.inMilliseconds);
+  }
+
+  /// Cycles A–B loop points: unset → set A at the playhead → set B →
+  /// clear both. Enforcement (seek back to A at B) lives in the
+  /// position handler. [toggleLoopPoint] is an alias.
+  Future<void> loopPoints() async {
+    if (pointA == null) {
+      pointA = engine.position;
+      pointB = null;
+    } else if (pointB == null) {
+      pointB = engine.position;
+    } else {
+      pointA = null;
+      pointB = null;
+    }
+    _publish();
+    _notify();
+  }
+
+  Future<void> toggleLoopPoint() => loopPoints();
+
+  void clearLoopPoints() {
+    pointA = null;
+    pointB = null;
+    _notify();
+  }
+
+  /// Sleep timer: pauses playback after [duration] (null cancels).
+  /// Also see [sleepAfterTracks].
+  Future<void> sleep(Duration? duration) async {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepDuration = null;
+    if (duration == null || duration <= Duration.zero) {
+      _notify();
+      return;
+    }
+    _sleepDuration = duration;
+    _sleepTimer = Timer(duration, () {
+      unawaited(_sleepFire());
+    });
+    _notify();
+  }
+
+  /// Pauses after [n] further track changes (<= 0 pauses now-ish via
+  /// the next track change; pass through [sleep] for timed sleep).
+  Future<void> sleepAfterTracks(int n) async {
+    _sleepTracksRemaining = n > 0 ? n : 0;
+    _notify();
+  }
+
+  Future<void> _sleepFire() async {
+    _sleepTimer = null;
+    _sleepDuration = null;
+    await pause();
+  }
+
+  // -- engine event handlers ------------------------------------------------------------
+
+  void _resetTrackScopedState() {
+    pointA = null;
+    pointB = null;
+    _segments = const [];
+    _skippedUuids.clear();
+    _crossfadeFiredForIndex = null;
+    _loopOneGuard = false;
+    final track = current;
+    _segmentsForId = track?.id;
+    final sponsorBlockOn = prefs.getBool('sponsorblock') ?? true;
+    if (sponsorBlockOn &&
+        track != null &&
+        track.source == TrackSource.youtube) {
+      final videoId = youtubeVideoIdFor(track);
+      if (videoId.isNotEmpty) unawaited(_loadSegments(track.id, videoId));
+    }
+  }
+
+  Future<void> _loadSegments(String trackId, String videoId) async {
+    try {
+      final segments = await youtube.fetchSegments(videoId);
+      if (_segmentsForId == trackId) _segments = segments;
+    } catch (_) {
+      // SponsorBlock is best-effort; fetchSegments already swallows
+      // transport errors, this guards fakes/mocks.
+    }
+  }
+
+  ({String? id, int ms}) _takeListenSegment() {
+    final taken = (id: _listenTrackId, ms: _playedMs);
+    _playedMs = 0;
+    _lastPosition = null;
+    return taken;
+  }
+
+  Future<void> _flushListen() async {
+    final taken = _takeListenSegment();
+    final id = taken.id;
+    if (id == null || taken.ms < 3000) return;
+    try {
+      await listens.record(id, seconds: taken.ms ~/ 1000);
+    } catch (_) {
+      // Listen tracking must never break playback.
+    }
+    // TODO(wave-next): scrobble hook (ListenBrainz/Subsonic) goes here.
+  }
+
+  void _onEngineIndex(int newIndex) {
+    if (newIndex < 0 || newIndex >= tracks.length) return;
+    final changed = newIndex != index;
+    index = newIndex;
+    if (changed) {
+      unawaited(_flushListen());
+      _listenTrackId = current?.id;
+      _playedMs = 0;
+      _lastPosition = null;
+      _resetTrackScopedState();
+      if (_sleepTracksRemaining != null) {
+        _sleepTracksRemaining = _sleepTracksRemaining! - 1;
+        if (_sleepTracksRemaining! <= 0) {
+          _sleepTracksRemaining = null;
+          unawaited(_sleepFire());
+        }
+      }
+      unawaited(_applySoundForCurrent());
+      _schedulePersistSession();
+      unawaited(_writeCursor());
+    }
+    _publish();
+    _notify();
+  }
+
+  void _onProcessing(Processing state) {
+    _processing = state;
+    if (state == Processing.completed) unawaited(_onCompleted());
+    _publish();
+  }
+
+  Future<void> _onCompleted() async {
+    await _flushListen();
+    if (tracks.isEmpty) return;
+    if (_loopModeIndex == 2) {
+      await engine.seek(Duration.zero);
+      await engine.play();
+    } else if (_loopModeIndex == 1 &&
+        tracks.length > 1 &&
+        index == tracks.length - 1) {
+      await engine.seekToIndex(0);
+      await engine.play();
+    }
+  }
+
+  void _onPosition(Duration position) {
+    final track = current;
+    if (track == null) return;
+
+    // Listen accumulation (only forward, small deltas count).
+    if (engine.playing && _lastPosition != null) {
+      final deltaMs = position.inMilliseconds - _lastPosition!.inMilliseconds;
+      if (deltaMs >= 0 && deltaMs < 2000) _playedMs += deltaMs;
+    }
+    _lastPosition = position;
+    final positionMs = position.inMilliseconds;
+
+    // A–B loop enforcement.
+    final a = pointA;
+    final b = pointB;
+    if (a != null && b != null && b > a && position >= b) {
+      unawaited(engine.seek(a));
+      return;
+    }
+
+    // SponsorBlock skip (once per segment uuid per track).
+    for (final segment in _segments) {
+      if (_skippedUuids.contains(segment.uuid)) continue;
+      if (positionMs >= segment.start && positionMs < segment.end) {
+        _skippedUuids.add(segment.uuid);
+        unawaited(engine.seek(Duration(milliseconds: segment.end)));
+        break;
+      }
+    }
+
+    // Repeat-one near the end (position-based; the completed-state
+    // handler is the backstop).
+    if (_loopModeIndex == 2) {
+      final duration = _effectiveDuration();
+      if (duration != null && duration > Duration.zero) {
+        final remainingMs = duration.inMilliseconds - positionMs;
+        if (!_loopOneGuard && remainingMs <= 250 && remainingMs >= 0) {
+          _loopOneGuard = true;
+          unawaited(engine.seek(Duration.zero));
+        } else if (remainingMs > 1000) {
+          _loopOneGuard = false;
+        }
+      }
+    }
+
+    // Cursor checkpoint every 5 s.
+    if (positionMs - _lastCursorMs >= 5000) {
+      _lastCursorMs = positionMs;
+      unawaited(_writeCursor());
+    }
+
+    _maybeAutoCrossfade(position);
+  }
+
+  // -- media publishing ------------------------------------------------------------------
+
+  MediaItem _mediaItemFor(Track track) => mediaItemFromTrack(track);
+
+  AudioProcessingState _mapProcessing() {
+    if (failed) return AudioProcessingState.error;
+    return switch (_processing) {
+      Processing.idle => AudioProcessingState.idle,
+      Processing.loading => AudioProcessingState.loading,
+      Processing.buffering => AudioProcessingState.buffering,
+      Processing.ready => AudioProcessingState.ready,
+      Processing.completed => AudioProcessingState.completed,
+    };
+  }
+
+  AudioServiceRepeatMode _mapRepeatMode() => switch (_loopModeIndex) {
+    1 => AudioServiceRepeatMode.all,
+    2 => AudioServiceRepeatMode.one,
+    _ => AudioServiceRepeatMode.none,
+  };
+
+  void _publish() {
+    final track = current;
+    if (track == null) {
+      mediaItem.add(null);
+      queue.add(const []);
+    } else {
+      mediaItem.add(_mediaItemFor(track));
+      queue.add([for (final t in tracks) _mediaItemFor(t)]);
+    }
+
+    final controls = <MediaControl>[
+      if (_hasPrevious) MediaControl.skipToPrevious,
+      engine.playing ? MediaControl.pause : MediaControl.play,
+      if (_hasNext) MediaControl.skipToNext,
+      MediaControl.stop,
+    ];
+    final compact = <int>[];
+    for (var i = 0; i < controls.length && compact.length < 3; i++) {
+      final action = controls[i].action;
+      if (action == MediaAction.skipToPrevious ||
+          action == MediaAction.play ||
+          action == MediaAction.pause ||
+          action == MediaAction.skipToNext) {
+        compact.add(i);
+      }
+    }
+    final duration = _effectiveDuration();
+
+    playbackState.add(
+      PlaybackState(
+        processingState: _mapProcessing(),
+        playing: engine.playing,
+        controls: controls,
+        androidCompactActionIndices: compact,
+        systemActions: {
+          MediaAction.seek,
+          MediaAction.playPause,
+          MediaAction.skipToQueueItem,
+          MediaAction.setRepeatMode,
+          MediaAction.setShuffleMode,
+          if (_hasPrevious) MediaAction.skipToPrevious,
+          if (_hasNext) MediaAction.skipToNext,
+        },
+        updatePosition: engine.position,
+        bufferedPosition: duration ?? engine.position,
+        speed: _currentSpeed,
+        errorCode: failed ? 1 : null,
+        errorMessage: failed ? 'Playback failed' : null,
+        repeatMode: _mapRepeatMode(),
+        shuffleMode: _shuffleOn
+            ? AudioServiceShuffleMode.all
+            : AudioServiceShuffleMode.none,
+        queueIndex: tracks.isEmpty ? null : index,
+      ),
+    );
+
+    // TODO(widget): home-widget publish hook joins in a later wave.
+  }
+
+  // -- Android Auto / browse overrides ------------------------------------------------------
+
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) => _browse.browseChildren(parentMediaId);
+
+  @override
+  Future<void> playMediaItem(MediaItem mediaItem) =>
+      _playFromAnyId(mediaItem.id);
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) => _playFromAnyId(mediaId);
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final track = await _browse.findTrackBySearch(query);
+    if (track != null) await start([track], 0);
+  }
+
+  @override
+  Future<void> playFromUri(Uri uri, [Map<String, dynamic>? extras]) async {
+    final track = await _browse.findTrackByUri(uri);
+    if (track != null) await start([track], 0);
+  }
+
+  Future<void> _playFromAnyId(String id) async {
+    final nodeTracks = await _browse.tracksForNode(id);
+    if (nodeTracks.isNotEmpty) {
+      await start(nodeTracks, 0);
+      return;
+    }
+    final track = await _browse.findTrack(id);
+    if (track != null) await start([track], 0);
+  }
+
+  // -- QueueHandler item verbs (MediaItem-facing) --------------------------------------------
+
+  @override
+  Future<void> addQueueItem(MediaItem mediaItem) async {
+    final track = await _browse.findTrack(mediaItem.id);
+    if (track != null) await enqueueLast(track);
+  }
+
+  @override
+  Future<void> addQueueItems(List<MediaItem> mediaItems) async {
+    for (final mediaItem in mediaItems) {
+      await addQueueItem(mediaItem);
+    }
+  }
+
+  @override
+  Future<void> insertQueueItem(int index, MediaItem mediaItem) async {
+    final track = await _browse.findTrack(mediaItem.id);
+    if (track == null) return;
+    final clamped = index.clamp(0, tracks.length);
+    await _insertTrackAt(track, clamped);
+  }
+
+  @override
+  Future<void> removeQueueItem(MediaItem mediaItem) async {
+    final at = tracks.indexWhere((t) => t.id == mediaItem.id);
+    if (at >= 0) await remove(at);
+  }
+
+  // -- lifecycle --------------------------------------------------------------------------------
+
+  Future<void> dispose() async {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    await _flushListen();
+    await flushPersist();
+    for (final sub in _subs) {
+      await sub.cancel();
+    }
+    await _updates.close();
+    await engine.dispose();
+  }
+}
