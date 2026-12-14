@@ -20,6 +20,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
+import '../../data/db/repositories.dart' show ListenAgg;
+import '../../domain/home_mixes.dart';
 import '../../domain/track.dart';
 import '../widgets/cover.dart';
 import '../widgets/section_header.dart';
@@ -109,6 +111,38 @@ class HomeScreen extends ConsumerWidget {
         ref.watch(historyProvider(0)).value ?? const <ListenRecord>[];
     final recent = recentTracksFromRecords(records, limit: 20);
     final onDevice = recentByModified(tracks, limit: 12);
+
+    // Home mixes (lib/domain/home_mixes.dart): recomputed fresh on
+    // every build from the collection, all-time history (above) and
+    // the favourites shelf — deliberately not pinned or cached, so
+    // new listens/favourites show up here on the next build.
+    // `ListenRecord` carries no firstMs; the mixes never read it, so
+    // lastMs stands in when adapting records to ListenAgg.
+    final shelves =
+        ref.watch(shelvesProvider).value ?? const <String, List<Track>>{};
+    final favouriteIds = <String>{
+      for (final entry in shelves.entries)
+        if (entry.key.toLowerCase() == kLikesList.toLowerCase())
+          for (final favourite in entry.value) favourite.id,
+    };
+    final listensById = <String, ListenAgg>{
+      for (final record in records)
+        record.track.id: ListenAgg(
+          trackId: record.track.id,
+          count: record.count,
+          seconds: record.seconds,
+          lastMs: record.lastMs,
+          firstMs: record.lastMs,
+        ),
+    };
+    final mixes = buildHomeMixes(
+      HomeMixInput(
+        tracks: tracks,
+        listens: listensById,
+        favouriteIds: favouriteIds,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
 
     Future<void> rescan() => ref.read(collectionProvider.notifier).scan();
 
@@ -247,14 +281,22 @@ class HomeScreen extends ConsumerWidget {
                 onPlay: (i) => playTrackAt(ref, recent, i),
               ),
             ),
-          // NOTE (smart shelves): the v1 provider contract exposes
-          // playlists (`shelvesProvider`) but no smart-shelf source, so
-          // there is deliberately no smart section here yet. When a
-          // `smartShelvesProvider` lands, render its shelves below
-          // "Made for you" using the same `_TrackRail`.
+          // Home mixes — computed per build above (no pinning); the
+          // domain layer omits mixes under its 3-track minimum, and
+          // this section hides entirely when none qualify.
+          if (mixes.isNotEmpty)
+            _Stagger(
+              index: 3,
+              motion: motion,
+              child: _HomeMixes(
+                mixes: mixes,
+                arabic: arabic,
+                onPlay: (mixTracks) => playTrackAt(ref, mixTracks, 0),
+              ),
+            ),
           // On this device — freshest collection tracks.
           _Stagger(
-            index: 3,
+            index: 4,
             motion: motion,
             child: _TrackRail(
               title: arabic ? 'على هذا الجهاز' : 'On this device',
@@ -464,6 +506,141 @@ class _TrackRail extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Localized title for a home-mix [kind] (slugs from
+/// `lib/domain/home_mixes.dart`). English and Arabic, following the
+/// inline EN/AR pattern used across this file; unknown kinds read as-is.
+String homeMixTitle(String kind, {required bool arabic}) => switch (kind) {
+  kHomeMixNowAgo => arabic ? 'حول هذا الوقت' : 'Around this time',
+  kHomeMixLostMemories => arabic ? 'ذكريات ضائعة' : 'Lost memories',
+  kHomeMixUnderrated => arabic ? 'غير مُقدَّرة بما يكفي' : 'Underrated',
+  kHomeMixHourCompanions =>
+    arabic ? 'رفقاء هذه الساعة' : 'Companions of this hour',
+  kHomeMixRediscover => arabic ? 'أعد اكتشافها' : 'Rediscover',
+  _ => kind,
+};
+
+/// Icon for a home-mix [kind]; rediscover and unknown kinds fall back
+/// to the explore icon.
+IconData _homeMixIcon(String kind) => switch (kind) {
+  kHomeMixNowAgo => Icons.history_rounded,
+  kHomeMixLostMemories => Icons.auto_awesome_rounded,
+  kHomeMixUnderrated => Icons.diamond_rounded,
+  kHomeMixHourCompanions => Icons.schedule_rounded,
+  _ => Icons.explore_rounded,
+};
+
+/// Horizontal card row of home mixes: one card per mix with its kind
+/// icon, localized title and track count. Tapping the card or its play
+/// button starts the mix from its first track (the host wires this via
+/// `playTrackAt`, i.e. `conductor.start(tracks, 0)`).
+class _HomeMixes extends StatelessWidget {
+  const _HomeMixes({
+    required this.mixes,
+    required this.arabic,
+    required this.onPlay,
+  });
+
+  final List<HomeMix> mixes;
+  final bool arabic;
+
+  /// Receives the tapped mix's tracks; the host owns playback.
+  final void Function(List<Track> tracks) onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<SonataTokens>() ?? SonataTokens.standard;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(title: arabic ? 'خلطات لك' : 'Home mixes'),
+        SizedBox(
+          height: 156,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsetsDirectional.only(start: tokens.spacingMd),
+            itemCount: mixes.length,
+            separatorBuilder: (_, _) => SizedBox(width: tokens.spacingSm),
+            itemBuilder: (context, i) {
+              final mix = mixes[i];
+              final tracks = mix.tracks;
+              return SizedBox(
+                width: 168,
+                child: Material(
+                  color: theme.colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(tokens.cardRadius),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onPlay(tracks),
+                    child: Padding(
+                      padding: EdgeInsets.all(tokens.spacingMd),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primaryContainer,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              _homeMixIcon(mix.kind),
+                              size: 22,
+                              color: theme.colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                          SizedBox(height: tokens.spacingSm),
+                          Text(
+                            homeMixTitle(mix.kind, arabic: arabic),
+                            style: theme.textTheme.titleMedium,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const Spacer(),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${tracks.length} '
+                                  '${arabic ? 'مقطع' : 'tracks'}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              IconButton.filled(
+                                tooltip: arabic ? 'تشغيل' : 'Play',
+                                onPressed: () => onPlay(tracks),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 36,
+                                  minHeight: 36,
+                                ),
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 20,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               );
