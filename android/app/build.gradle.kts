@@ -33,10 +33,16 @@ android {
 
     buildTypes {
         release {
-            // audio_service's platform channel loses playback-state updates
-            // under R8 minification on release builds; keep release full.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 enabled with bridge keep-rules (proguard-rules.pro).
+            // Naive minification historically broke audio_service playback
+            // state forwarding; verified on emulator (playback + Auto
+            // browse + media session) before shipping. See docs/FORKS.md.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("debug")
         }
     }
