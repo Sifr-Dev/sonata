@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../domain/lyrics.dart';
 import '../domain/track.dart';
 import 'youtube.dart';
 import 'server.dart';
@@ -322,21 +323,215 @@ class Catalog {
     );
   }
 
-  Future<String?> lyrics(Track track) async {
+  /// Raw LRCLIB body (enhanced/synced LRC, else plain lyrics) for [track],
+  /// or null when LRCLIB has nothing usable. The raw body is returned
+  /// verbatim — *not* passed through `plainTextOf` — so word tags survive
+  /// the `state.dart` DB cache and the Lyrics screen can highlight words.
+  /// Legacy consumers that want line-timed plain text can run the result
+  /// through `parseLyrics`/`plainTextOf` themselves.
+  Future<String?> lyrics(Track track) => _fetchLyricsBody(track);
+
+  /// Word-timed lines for [track] via the same scored LRCLIB fetch as
+  /// [lyrics]; empty when no candidate has lyrics. Plain (unsynced)
+  /// results come back as untimed lines.
+  Future<List<SyncedLine>> fetchSyncedLines(Track track) async {
+    final body = await _fetchLyricsBody(track);
+    if (body == null) return const [];
+    return parseEnhancedLrc(body);
+  }
+
+  /// Minimum spacing between LRCLIB requests from this catalog.
+  static const _lyricsMinInterval = Duration(milliseconds: 300);
+
+  DateTime? _lastLyricsAt;
+
+  /// In-flight LRCLIB fetches by track identity, so concurrent lookups for
+  /// the same track coalesce into one request sequence.
+  final Map<String, Future<String?>> _lyricsInFlight = {};
+
+  Future<void> _awaitLyricsSlot() async {
+    final last = _lastLyricsAt;
+    if (last != null) {
+      final remaining = _lyricsMinInterval - DateTime.now().difference(last);
+      if (remaining > Duration.zero) await Future<void>.delayed(remaining);
+    }
+    _lastLyricsAt = DateTime.now();
+  }
+
+  Future<String?> _fetchLyricsBody(Track track) {
+    final key =
+        '${track.id}\x00${track.title}\x00${track.artist}'
+        '\x00${track.album}\x00${track.ms}';
+    final pending = _lyricsInFlight[key];
+    if (pending != null) return pending;
+    final future = _fetchLyricsBodyInner(track);
+    _lyricsInFlight[key] = future;
+    future.then(
+      (_) => _lyricsInFlight.remove(key),
+      onError: (_) => _lyricsInFlight.remove(key),
+    );
+    return future;
+  }
+
+  Future<String?> _fetchLyricsBodyInner(Track track) async {
+    final params = <String, Object?>{
+      'track_name': track.title,
+      'artist_name': track.artist,
+      if (track.album.isNotEmpty) 'album_name': track.album,
+      if (track.ms > 0) 'duration': track.ms ~/ 1000,
+    };
+    ({int score, String body})? best;
+    DioException? getError;
+
+    void consider(Map<String, dynamic> candidate) {
+      final body = _lyricsBodyOf(candidate);
+      if (body == null) return;
+      final scored = (
+        score: _scoreLyricsCandidate(track, candidate),
+        body: body,
+      );
+      if (best == null || scored.score > best!.score) best = scored;
+    }
+
+    Map<String, dynamic>? getCandidate;
+    await _awaitLyricsSlot();
     try {
       final response = await http.get(
         'https://lrclib.net/api/get',
-        queryParameters: {
-          'track_name': track.title,
-          'artist_name': track.artist,
-          if (track.album.isNotEmpty) 'album_name': track.album,
-          if (track.ms > 0) 'duration': track.ms ~/ 1000,
-        },
+        queryParameters: params,
       );
-      return response.data['syncedLyrics'] ?? response.data['plainLyrics'];
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        getCandidate = data;
+        consider(data);
+      } else if (data is Map) {
+        getCandidate = data.cast<String, dynamic>();
+        consider(getCandidate);
+      }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 404) return null;
-      throw problem(e);
+      // 404 simply means "ask search"; anything else is remembered and
+      // only surfaced if search cannot produce lyrics either.
+      if (e.response?.statusCode != 404) getError = e;
     }
+
+    // A normalized-exact get hit (title + artist, duration within 3 s)
+    // needs no second opinion; everything else goes to search scoring.
+    if (getCandidate != null &&
+        _lyricsBodyOf(getCandidate) != null &&
+        _isExactLyricsMatch(track, getCandidate)) {
+      return _lyricsBodyOf(getCandidate);
+    }
+
+    await _awaitLyricsSlot();
+    try {
+      final response = await http.get(
+        'https://lrclib.net/api/search',
+        queryParameters: params,
+      );
+      final data = response.data;
+      if (data is List) {
+        for (final row in data) {
+          if (row is Map<String, dynamic>) {
+            consider(row);
+          } else if (row is Map) {
+            consider(row.cast<String, dynamic>());
+          }
+        }
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) {
+        if (best == null) throw problem(getError ?? e);
+      }
+    }
+
+    if (best != null) return best!.body;
+    if (getError != null) throw problem(getError);
+    return null;
+  }
+
+  static String? _lyricsBodyOf(Map<String, dynamic> candidate) {
+    final synced = candidate['syncedLyrics'];
+    if (synced is String && synced.trim().isNotEmpty) return synced;
+    final plain = candidate['plainLyrics'];
+    if (plain is String && plain.trim().isNotEmpty) return plain;
+    return null;
+  }
+
+  static bool _isExactLyricsMatch(Track track, Map<String, dynamic> candidate) {
+    final title = _normLyricsField(candidate['trackName']?.toString() ?? '');
+    if (title.isEmpty || title != _normLyricsField(track.title)) return false;
+    final artist = _normLyricsField(candidate['artistName']?.toString() ?? '');
+    if (artist.isEmpty || artist != _normLyricsField(track.artist)) {
+      return false;
+    }
+    final seconds = (candidate['duration'] as num?)?.toInt() ?? 0;
+    if (track.ms > 0 && seconds > 0 && (track.ms ~/ 1000 - seconds).abs() > 3) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Higher is better: title ×3 (exact 100, containment 70, token overlap
+  /// scaled to 40), artist ×2 (same scale, 40 when either side is blank),
+  /// duration closeness (100 at ≤1 s decaying to a −50 cap beyond a
+  /// minute), ±15 album agreement, +30 for synced over plain lyrics, and
+  /// −200 for instrumental entries.
+  static int _scoreLyricsCandidate(
+    Track track,
+    Map<String, dynamic> candidate,
+  ) {
+    var score =
+        3 * _textScore(track.title, candidate['trackName']?.toString() ?? '');
+    score +=
+        2 * _textScore(track.artist, candidate['artistName']?.toString() ?? '');
+    final seconds = (candidate['duration'] as num?)?.toInt() ?? 0;
+    if (track.ms > 0 && seconds > 0) {
+      final diff = (track.ms / 1000 - seconds).abs();
+      score += switch (diff) {
+        <= 1 => 100,
+        <= 3 => 80,
+        <= 5 => 65,
+        <= 10 => 45,
+        <= 20 => 25,
+        <= 60 => 0,
+        _ => -(((diff - 60) / 10).round().clamp(0, 50)),
+      };
+    }
+    final album = _normLyricsField(candidate['albumName']?.toString() ?? '');
+    if (track.album.isNotEmpty && album.isNotEmpty) {
+      score += album == _normLyricsField(track.album) ? 15 : -15;
+    }
+    final synced = candidate['syncedLyrics'];
+    if (synced is String && synced.trim().isNotEmpty) score += 30;
+    if (candidate['instrumental'] == true) score -= 200;
+    return score;
+  }
+
+  static int _textScore(String wanted, String got) {
+    final a = _normLyricsField(wanted);
+    final b = _normLyricsField(got);
+    if (a.isEmpty || b.isEmpty) return 40;
+    if (a == b) return 100;
+    if (a.contains(b) || b.contains(a)) return 70;
+    final wantedTokens = a.split(' ').toSet();
+    final gotTokens = b.split(' ').toSet();
+    final union = wantedTokens.union(gotTokens);
+    if (union.isEmpty) return 0;
+    return (40 * wantedTokens.intersection(gotTokens).length / union.length)
+        .round();
+  }
+
+  /// Lowercase, drop parenthesized/bracketed qualifiers and
+  /// feat./remaster/live tails, then keep alphanumerics and single spaces.
+  static String _normLyricsField(String value) {
+    var text = value.toLowerCase();
+    text = text.replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ');
+    text = text.replaceAll(RegExp(r'\b(feat|ft|featuring)\b.*$'), ' ');
+    text = text.replaceAll(
+      RegExp(r'[-–—]\s*(remaster.*|live.*|radio edit.*|single version.*)$'),
+      ' ',
+    );
+    text = text.replaceAll(RegExp(r'[^a-z0-9]+'), ' ');
+    return text.trim().replaceAll(RegExp(r'\s+'), ' ');
   }
 }

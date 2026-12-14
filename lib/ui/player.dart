@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import '../audio/conductor.dart';
 import '../audio/eq_presets.dart';
 import '../data/catalog.dart' show Failure;
+import '../domain/lyrics.dart';
 import '../domain/track.dart';
 import '../domain/verse.dart';
 import '../state.dart';
@@ -831,13 +832,35 @@ class _LyricsState extends ConsumerState<Lyrics> {
                   ),
                 );
               }
-              final lines = parseLyrics(text);
-              _lines = lines;
+              // Timed bodies render from the enhanced parse (word timings
+              // preserved); untimed bodies keep the legacy single-block
+              // rendering exactly. Untimed header rows in a timed body are
+              // dropped, as parseLyrics dropped them.
+              final synced = [
+                for (final line in parseEnhancedLrc(text))
+                  if (!line.untimed) line,
+              ];
+              final rows = <({int ms, String text, SyncedLine? line})>[];
+              if (synced.isNotEmpty) {
+                rows.addAll([
+                  for (final line in synced)
+                    (ms: line.startMs, text: line.text, line: line),
+                ]);
+                _lines = [for (final row in rows) (ms: row.ms, text: row.text)];
+              } else {
+                final verses = parseLyrics(text);
+                rows.addAll([
+                  for (final verse in verses)
+                    (ms: verse.ms, text: verse.text, line: null),
+                ]);
+                _lines = verses;
+              }
               return StreamBuilder(
                 stream: p.engine.positionStream,
                 builder: (c, s) {
-                  final active = lines.lastIndexWhere(
-                    (l) => l.ms <= (s.data?.inMilliseconds ?? 0),
+                  final pos = s.data ?? Duration.zero;
+                  final active = rows.lastIndexWhere(
+                    (row) => row.ms <= pos.inMilliseconds,
                   );
                   return NotificationListener<ScrollNotification>(
                     onNotification: (n) {
@@ -851,7 +874,7 @@ class _LyricsState extends ConsumerState<Lyrics> {
                     child: ListView.builder(
                       controller: _controller,
                       padding: const EdgeInsets.all(20),
-                      itemCount: lines.length,
+                      itemCount: rows.length,
                       itemBuilder: (c, i) {
                         final dist = (i - active).abs();
                         final Color color = i == active
@@ -864,19 +887,29 @@ class _LyricsState extends ConsumerState<Lyrics> {
                                     : 0.38,
                               );
                         return InkWell(
-                          onTap: lines[i].ms < 0
+                          onTap: rows[i].ms < 0
                               ? null
                               : () {
                                   if (t.id == p.current?.id) {
-                                    p.seek(Duration(milliseconds: lines[i].ms));
+                                    p.seek(Duration(milliseconds: rows[i].ms));
                                   }
                                 },
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Text(
-                              lines[i].text,
-                              style: c.type.titleLarge?.copyWith(color: color),
-                            ),
+                            child: i == active
+                                ? _wordText(
+                                    c,
+                                    rows[i].line,
+                                    pos,
+                                    rows[i].text,
+                                    color,
+                                  )
+                                : Text(
+                                    rows[i].text,
+                                    style: c.type.titleLarge?.copyWith(
+                                      color: color,
+                                    ),
+                                  ),
                           ),
                         );
                       },
@@ -886,6 +919,39 @@ class _LyricsState extends ConsumerState<Lyrics> {
               );
             },
           ),
+    );
+  }
+
+  /// Active-line text with the currently sung word bolded in the primary
+  /// color. Falls back to plain text when the line has no word timings,
+  /// no word covers [pos] yet, or the words do not reconstruct the line.
+  Widget _wordText(
+    BuildContext c,
+    SyncedLine? line,
+    Duration pos,
+    String fallback,
+    Color color,
+  ) {
+    final base = c.type.titleLarge?.copyWith(color: color);
+    if (line == null || !line.hasWords) return Text(fallback, style: base);
+    final hit = line.wordAt(pos);
+    if (hit == null) return Text(fallback, style: base);
+    if (line.words.map((word) => word.text).join().trim() != line.text.trim()) {
+      return Text(fallback, style: base);
+    }
+    final hot = base?.copyWith(
+      color: c.colors.primary,
+      fontWeight: FontWeight.bold,
+    );
+    return Text.rich(
+      TextSpan(
+        style: base,
+        children: [
+          for (final word in line.words)
+            TextSpan(text: word.text, style: identical(word, hit) ? hot : null),
+        ],
+      ),
+      style: base,
     );
   }
 }

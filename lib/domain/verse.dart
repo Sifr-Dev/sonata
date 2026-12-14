@@ -1,18 +1,17 @@
+import 'lyrics.dart';
+
 typedef Verse = ({int ms, String text});
 
+/// Legacy line view over [parseEnhancedLrc]: timed lines (word tags and
+/// voice/background prefixes already stripped by the enhanced parser)
+/// sorted by timestamp, or — when nothing is timed — the whole body as a
+/// single untimed verse, exactly as before.
 List<Verse> parseLyrics(String body) {
-  final stamps = RegExp(r'\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]');
-  final timed = <Verse>[];
-  for (final line in body.split('\n')) {
-    final text = line.replaceAll(stamps, '').trim();
-    for (final m in stamps.allMatches(line)) {
-      final ms =
-          60000 * int.parse(m[1]!) +
-          1000 * int.parse(m[2]!) +
-          int.parse((m[3] ?? '').padRight(3, '0'));
-      if (text.isNotEmpty) timed.add((ms: ms, text: text));
-    }
-  }
+  final timed = <Verse>[
+    for (final line in parseEnhancedLrc(body))
+      if (!line.untimed && line.text.isNotEmpty)
+        (ms: line.startMs, text: line.text),
+  ];
   if (timed.isEmpty) return [(ms: -1, text: body)];
   return timed..sort((a, b) => a.ms.compareTo(b.ms));
 }
