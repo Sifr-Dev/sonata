@@ -1,15 +1,12 @@
 /// Catalog wiring (interim): the shared [Dio] transport and the
 /// [Catalog] facade providers.
 ///
-/// This file did not exist in the new tree when the Jellyfin wave
-/// landed — catalog construction lived nowhere (see `main.dart`,
-/// which builds clients directly) — so the catalog provider is
-/// defined here, minimally, as the mount point the settings /
-/// discover waves should wire their `loadServer`/`loadJellyfin`
-/// loaders through. `loadServer` is intentionally absent: the new
-/// tree has no Subsonic secure-store yet, so the `server` feed
-/// throws [Failure.access] until that loader lands. `loadJellyfin`
-/// reads the secure store fresh on every browse.
+/// Both server loaders read secure storage fresh on every browse:
+/// Subsonic via [SubsonicStore], Jellyfin via [JellyfinStore]. An
+/// unconfigured server makes its feed throw [Failure.access] with
+/// zero traffic (the Discover screen shows its error/retry state);
+/// connecting in Settings populates the store and the feed starts
+/// working with no cache to invalidate.
 library;
 
 import 'package:dio/dio.dart';
@@ -37,6 +34,7 @@ final catalogProvider = Provider<Catalog>((ref) {
   return Catalog(
     http: http,
     archive: ArchiveClient(http),
+    loadServer: () async => SubsonicStore().read(),
     loadJellyfin: () async => JellyfinStore().read(),
   );
 });

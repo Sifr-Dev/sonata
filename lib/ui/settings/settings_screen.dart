@@ -40,6 +40,7 @@ import '../../data/scrobble.dart';
 import '../../domain/track.dart' show Track;
 import '../../state.dart' show httpProvider;
 import '../jellyfin_settings.dart';
+import 'subsonic_settings.dart';
 import '../player/sound_screen.dart' show kSponsorBlockPrefsKey;
 import '../profile/sonata_profile.dart';
 
@@ -147,6 +148,11 @@ const List<SettingsSectionMeta> kSettingsSections = <SettingsSectionMeta>[
     id: 'jellyfin',
     titleEn: 'Jellyfin server',
     titleAr: 'خادم Jellyfin',
+  ),
+  SettingsSectionMeta(
+    id: 'subsonic',
+    titleEn: 'Subsonic server',
+    titleAr: 'خادم Subsonic',
   ),
   SettingsSectionMeta(
     id: 'integrations',
@@ -521,16 +527,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         body: _librarySection(context, settings, arabic, tokens),
       ),
       (meta: kSettingsSections[4], body: const JellyfinSection()),
+      (meta: kSettingsSections[5], body: const SubsonicSection()),
       (
-        meta: kSettingsSections[5],
+        meta: kSettingsSections[6],
         body: _integrationsSection(context, settings, arabic, tokens),
       ),
       (
-        meta: kSettingsSections[6],
+        meta: kSettingsSections[7],
         body: _backupSection(context, settings, arabic, tokens),
       ),
       (
-        meta: kSettingsSections[7],
+        meta: kSettingsSections[8],
         body: _aboutSection(context, settings, arabic, tokens),
       ),
     ];

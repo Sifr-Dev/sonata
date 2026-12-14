@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 // The DB row model (repositories.dart TransitionRule, stringly
 // typed) is hidden here: the typed rule in transitions.dart wins.
+import '../data/catalog/subsonic_client.dart';
 import '../data/db/repositories.dart' hide TransitionRule;
 import '../data/scrobble.dart';
 import '../data/youtube/youtube_client.dart';
@@ -116,7 +117,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       remove: prefs.remove,
     )..load();
     _queueStore = QueueStore(playlists: playlists, prefs: prefs);
-    scrobbler = Scrobbler(prefs: prefs, http: http);
+    scrobbler = Scrobbler(
+      prefs: prefs,
+      http: http,
+      loadServer: () async => SubsonicStore().read(),
+    );
     unawaited(scrobbler.flush());
     _browse = AutoBrowse(
       tracks: tracksRepo,

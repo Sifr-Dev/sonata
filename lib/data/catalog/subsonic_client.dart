@@ -19,6 +19,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../core/errors.dart';
 import '../../domain/track.dart';
@@ -28,6 +29,64 @@ import '../../domain/track.dart';
 /// Construct with a record literal:
 /// `(serverUrl: 'https://music.example', user: 'u', password: 'p')`.
 typedef ServerConfig = ({String serverUrl, String user, String password});
+
+/// Secure-storage persistence for [ServerConfig], mirroring
+/// `JellyfinStore` (empty fields delete their key). The password is
+/// stored because the token scheme re-derives `md5(password + salt)`
+/// on every request. Read/write/delete are injectable for tests.
+class SubsonicStore {
+  SubsonicStore({
+    Future<String?> Function(String key)? read,
+    Future<void> Function(String key, String value)? write,
+    Future<void> Function(String key)? delete,
+  }) : _read = read ?? _defaultRead,
+       _write = write ?? _defaultWrite,
+       _delete = delete ?? _defaultDelete;
+
+  final Future<String?> Function(String key) _read;
+  final Future<void> Function(String key, String value) _write;
+  final Future<void> Function(String key) _delete;
+
+  static const String _urlKey = 'subsonic_url';
+  static const String _userKey = 'subsonic_user';
+  static const String _passwordKey = 'subsonic_password';
+
+  static const FlutterSecureStorage _secure = FlutterSecureStorage();
+
+  static Future<String?> _defaultRead(String key) => _secure.read(key: key);
+
+  static Future<void> _defaultWrite(String key, String value) =>
+      _secure.write(key: key, value: value);
+
+  static Future<void> _defaultDelete(String key) => _secure.delete(key: key);
+
+  /// The stored config, or null when nothing usable is stored (empty
+  /// URL or user) — the shape the catalog/scrobble `loadServer`
+  /// loaders expect.
+  Future<ServerConfig?> read() async {
+    final serverUrl = await _read(_urlKey) ?? '';
+    final user = await _read(_userKey) ?? '';
+    final password = await _read(_passwordKey) ?? '';
+    if (serverUrl.trim().isEmpty || user.trim().isEmpty) return null;
+    return (serverUrl: serverUrl, user: user, password: password);
+  }
+
+  /// Persists [config]; empty fields delete their key.
+  Future<void> put(ServerConfig config) async {
+    Future<void> putOrDelete(String key, String value) =>
+        value.isEmpty ? _delete(key) : _write(key, value);
+    await putOrDelete(_urlKey, config.serverUrl);
+    await putOrDelete(_userKey, config.user.trim());
+    await putOrDelete(_passwordKey, config.password);
+  }
+
+  /// Removes every Subsonic key (disconnect).
+  Future<void> clear() async {
+    await _delete(_urlKey);
+    await _delete(_userKey);
+    await _delete(_passwordKey);
+  }
+}
 
 /// One page of server songs (structurally the facade's `Page`).
 typedef SubsonicPage = ({List<Track> tracks, int next, bool more});

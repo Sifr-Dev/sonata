@@ -37,6 +37,7 @@ export 'subsonic_client.dart'
         ServerConfig,
         SubsonicClient,
         SubsonicPage,
+        SubsonicStore,
         parseSubsonicSearch3,
         serverAuth,
         serverEndpoint,

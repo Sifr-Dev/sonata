@@ -17,8 +17,11 @@ void main() {
       final ids = [for (final s in kSettingsSections) s.id];
       expect(ids, contains('integrations'));
       expect(ids, contains('backup'));
-      // Mounted after Jellyfin, before About.
-      expect(ids.indexOf('integrations'), ids.indexOf('jellyfin') + 1);
+      expect(ids, contains('subsonic'));
+      // Mounted after the server sections, before About.
+      expect(ids.indexOf('jellyfin'), ids.indexOf('library') + 1);
+      expect(ids.indexOf('subsonic'), ids.indexOf('jellyfin') + 1);
+      expect(ids.indexOf('integrations'), ids.indexOf('subsonic') + 1);
       expect(ids.indexOf('backup'), ids.indexOf('integrations') + 1);
       expect(ids.indexOf('about'), ids.indexOf('backup') + 1);
     });
