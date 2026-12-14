@@ -112,6 +112,10 @@ void main() {
       expect(animatedCoverCandidates(track), [
         '/music/album/cd1/anim/My Album.mp4',
         '/music/album/cd1/anim/My Album.tall.mp4',
+        // Generic cover beside the track file outranks the folder one
+        // (scanned tracks carry only a bare folder NAME, so a
+        // folder-relative candidate would miss on device).
+        '/music/album/cd1/anim/cover.mp4',
         '/music/album/anim/cover.mp4',
       ]);
     });
@@ -172,9 +176,13 @@ void main() {
         folder: '/music/album',
       );
       expect(animatedCoverCandidates(track), ['/music/album/anim/cover.mp4']);
-      // ...and with no folder either, there is nothing to offer.
+      // ...and the generic cover is found beside the file even with
+      // no folder metadata at all.
       final noFolder = _device(album: '  ', path: '/music/album/song.mp3');
-      expect(animatedCoverCandidates(noFolder), isEmpty);
+      expect(animatedCoverCandidates(noFolder), [
+        '/music/album/anim/cover.mp4',
+      ]);
+      // Only with neither path nor folder is there nothing to offer.
       expect(animatedCoverCandidates(_device(album: '')), isEmpty);
     });
 

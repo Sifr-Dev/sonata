@@ -1858,11 +1858,9 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
     try {
       final ({Uri uri, bool videoOnly, Map<String, String>? headers}) source;
       if (widget.sourceUriOverride != null) {
-        // Animated cover: a local file played videoOnly (muted). The
-        // engine pins `loop: false` in its VideoSourceOptions (see
-        // just_audio_engine.dart), so the clip plays once and holds
-        // its final frame until the track/layout changes — true
-        // looping needs an engine loop knob, out of scope here.
+        // Animated cover: a local file played videoOnly (muted) and
+        // looping indefinitely (see the `loop:` argument below, which
+        // the engine forwards into the fork's VideoSourceOptions).
         source = (
           uri: widget.sourceUriOverride!,
           videoOnly: true,

@@ -157,6 +157,10 @@ List<String> animatedCoverCandidates(Track t, {bool portrait = false}) {
       add(fileDir, tall);
     }
   }
+  // Generic fallback: beside the track file first (folderDir is only
+  // a bare folder NAME for scanned tracks, so a folder-relative
+  // candidate would resolve against the process cwd and never hit).
+  add(fileDir, 'cover.mp4');
   add(folderDir, 'cover.mp4');
   return out;
 }
