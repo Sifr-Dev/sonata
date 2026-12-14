@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/library.dart';
 import '../data/scrobble.dart';
+import '../data/widget_bridge.dart';
 import '../data/youtube.dart';
 import '../domain/track.dart';
 import 'queue_store.dart';
@@ -16,6 +17,7 @@ import 'queue_store.dart';
 /// One player shared by Android's media session and all the Flutter routes.
 class Conductor extends BaseAudioHandler with QueueHandler {
   Conductor(this.library, this.prefs) {
+    widgetBridge = WidgetBridge();
     engine = AudioPlayer(
       audioPipeline: AudioPipeline(androidAudioEffects: [equalizer, loudness]),
     );
@@ -46,6 +48,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   );
   late final YoutubeStreams streams = YoutubeStreams(http);
   late final Scrobbler scrobbler = Scrobbler(prefs: prefs, http: http);
+  late final WidgetBridge widgetBridge;
 
   /// Manual-skip crossfade length in seconds (0 = instant gapless skip).
   int get crossfadeSeconds => prefs.getInt('crossfade') ?? 0;
@@ -206,6 +209,21 @@ class Conductor extends BaseAudioHandler with QueueHandler {
           ProcessingState.buffering => AudioProcessingState.buffering,
           ProcessingState.completed => AudioProcessingState.completed,
         },
+      ),
+    );
+    // Home-screen widget mirror (fire-and-forget; the bridge dedupes
+    // unchanged payloads and swallows platform errors). Device-track
+    // artwork is not exposed as a URI here, so only https art travels.
+    final upNext = tracks.elementAtOrNull(index + 1);
+    unawaited(
+      widgetBridge.push(
+        title: t?.title ?? 'Sonata',
+        artist: t?.artist ?? '',
+        artUri: (t != null && t.art.startsWith('https://')) ? t.art : null,
+        isPlaying: active,
+        bgArgb: prefs.getInt('widget_bg'),
+        nextTitle: upNext?.title,
+        nextArtist: upNext?.artist,
       ),
     );
     _notify();

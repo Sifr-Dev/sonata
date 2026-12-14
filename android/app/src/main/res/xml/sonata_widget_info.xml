@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/sonata_widget_description"
+    android:initialLayout="@layout/glance_default_layout"
+    android:minHeight="56dp"
+    android:minWidth="110dp"
+    android:previewImage="@drawable/ic_sonata_music_note"
+    android:previewLayout="@layout/sonata_widget_preview"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="1"
+    android:targetCellWidth="2"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

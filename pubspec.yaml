@@ -53,6 +53,7 @@ dependencies:
   sqlite3: ^3.9.3
   archive: ^4.7.1
   cryptography: ^2.9.0
+  home_widget: ^0.10.0
 
 dev_dependencies:
   flutter_test:

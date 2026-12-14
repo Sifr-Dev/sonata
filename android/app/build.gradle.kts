@@ -1,4 +1,5 @@
 plugins {
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
     id("com.android.application")
     // START: FlutterFire Configuration
     id("com.google.gms.google-services")
@@ -31,6 +32,12 @@ android {
         versionName = flutter.versionName
     }
 
+    buildFeatures {
+        // Required by AGP so the Kotlin compose compiler plugin (plugins
+        // block above) compiles the Glance widget composables.
+        compose = true
+    }
+
     buildTypes {
         release {
             // R8 enabled with bridge keep-rules (proguard-rules.pro).
@@ -56,5 +63,12 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Home-screen Glance widget (widget/SonataWidget.kt); the datastore
+    // artifact backs PreferencesGlanceStateDefinition.
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
 }
 

@@ -11,7 +11,9 @@ import android.provider.MediaStore.Audio.Media
 import android.util.Log
 import android.util.Size
 import android.graphics.Bitmap
+import app.sifrmusic.sonata.widget.SonataWidgetUpdater
 import com.ryanheise.audioservice.AudioServiceActivity
+import kotlinx.coroutines.runBlocking
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import android.content.ContentValues
@@ -160,6 +162,33 @@ class MainActivity : AudioServiceActivity() {
                         runOnUiThread { result.error("tags", e.javaClass.simpleName, null) }
                     }
                 }
+            } else result.notImplemented()
+        }
+        // Home-screen widget state: the Dart bridge pushes the current
+        // track here; SonataWidgetUpdater mirrors it into the home_widget
+        // SharedPreferences and every widget instance's Glance state.
+        MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/widget").setMethodCallHandler { call, result ->
+            if (call.method == "saveWidgetState") {
+                @Suppress("UNCHECKED_CAST")
+                val args = (call.arguments as? Map<String, Any?>) ?: emptyMap()
+                val title = args["title"] as? String ?: ""
+                val artist = args["artist"] as? String ?: ""
+                val artUri = args["artUri"] as? String
+                val isPlaying = args["isPlaying"] as? Boolean ?: false
+                val bgArgb = (args["bgArgb"] as? Number)?.toInt()
+                val nextTitle = args["nextTitle"] as? String
+                val nextArtist = args["nextArtist"] as? String
+                worker.execute {
+                    try {
+                        runBlocking {
+                            SonataWidgetUpdater.push(
+                                applicationContext, title, artist, artUri,
+                                isPlaying, bgArgb, nextTitle, nextArtist,
+                            )
+                        }
+                    } catch (_: Throwable) {}
+                }
+                result.success(null)
             } else result.notImplemented()
         }
     }
