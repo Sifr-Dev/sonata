@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="sonata_widget_description">Sonata playback controls</string>
-    <string name="sonata_widget_title">Sonata</string>
-    <string name="sonata_widget_artist">Nothing playing yet</string>
-</resources>

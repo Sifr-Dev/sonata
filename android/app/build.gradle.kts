@@ -1,9 +1,5 @@
 plugins {
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
     id("com.android.application")
-    // START: FlutterFire Configuration
-    id("com.google.gms.google-services")
-    // END: FlutterFire Configuration
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -19,10 +15,11 @@ android {
     }
 
     defaultConfig {
+        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "app.sifrmusic.sonata"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 29
+        minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -32,24 +29,10 @@ android {
         versionName = flutter.versionName
     }
 
-    buildFeatures {
-        // Required by AGP so the Kotlin compose compiler plugin (plugins
-        // block above) compiles the Glance widget composables.
-        compose = true
-    }
-
     buildTypes {
         release {
-            // R8 enabled with bridge keep-rules (proguard-rules.pro).
-            // Naive minification historically broke audio_service playback
-            // state forwarding; verified on emulator (playback + Auto
-            // browse + media session) before shipping. See docs/FORKS.md.
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
+            // TODO: Add your own signing config for the release build.
+            // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -64,11 +47,3 @@ kotlin {
 flutter {
     source = "../.."
 }
-
-dependencies {
-    // Home-screen Glance widget (widget/SonataWidget.kt); the datastore
-    // artifact backs PreferencesGlanceStateDefinition.
-    implementation("androidx.glance:glance-appwidget:1.1.1")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-}
-

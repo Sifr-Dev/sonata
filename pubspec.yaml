@@ -1,7 +1,7 @@
 name: sonata
-description: "Sonata • An Android listening room for personal music, Audius and radio."
+description: "Sonata — a beautiful audiophile-grade music player for Android."
 publish_to: 'none'
-version: 0.9.7+21
+version: 1.0.0+1
 
 environment:
   sdk: ^3.14.3
@@ -9,60 +9,46 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.13.0
   flutter_localizations:
     sdk: flutter
   flutter_riverpod: ^3.5.0
   go_router: ^18.2.0
   dio: ^5.11.1
-  shared_preferences: ^2.5.6
-  # Personal forks, pinned to exact commits (they are consumed by branch
-  # upstream, but a moveable branch ref makes `pub upgrade` non-reproducible).
-  # See docs/FORKS.md for purpose, diffs vs upstream, and bump procedure.
+  drift: ^2.36.0
+  drift_flutter: ^0.3.1
+  sqlite3: ^3.9.3
   just_audio:
     git:
       url: https://github.com/MSOB7YY/just_audio
       path: just_audio
-      # ref: video
       ref: 2e4a652d14ccb01d131fc7f74740c070fb6b04de
   audio_service:
     git:
       url: https://github.com/MSOB7YY/audio_service
       path: audio_service
-      # ref: minor
       ref: 84f38b00d346c2fdc48a365d309420ea6824ede3
   flutter_taglib:
     git:
       url: https://github.com/MSOB7YY/flutter_taglib
-      # ref: custom_taglib
       ref: 29b89bc1e23474e0186d9f430d56b8c2527f154d
   audio_session: ^0.2.4
+  shared_preferences: ^2.5.6
   flutter_secure_storage: ^11.2.0
-  sqflite: ^2.4.7
-  sqflite_common_ffi: ^2.4.8
-  firebase_core: ^5.2.0
-  firebase_auth: ^7.1.0
-  cloud_firestore: ^7.2.0
-  path: ^1.9.1
   crypto: ^3.0.8
-  google_sign_in: ^7.2.0
-  file_picker: ^13.6.3
-  intl: ^0.20.3
-  drift: ^2.36.0
-  drift_flutter: ^0.3.1
-  sqlite3: ^3.9.3
   archive: ^4.7.1
   cryptography: ^2.9.0
+  file_picker: ^13.6.3
+  intl: ^0.20.3
   home_widget: ^0.10.0
+  path: ^1.9.1
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^6.0.0
   drift_dev: ^2.36.0
   build_runner: ^2.17.1
+  flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/plates/lyre-3d.png
