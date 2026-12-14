@@ -22,6 +22,7 @@ import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
 import '../../data/db/repositories.dart' show ListenAgg;
 import '../../domain/home_mixes.dart';
+import '../../domain/taste.dart';
 import '../../domain/track.dart';
 import '../widgets/cover.dart';
 import '../widgets/section_header.dart';
@@ -143,6 +144,28 @@ class HomeScreen extends ConsumerWidget {
         nowMs: DateTime.now().millisecondsSinceEpoch,
       ),
     );
+
+    // For-you taste shelf (lib/domain/taste.dart): same inputs and
+    // providers as the mixes above, recomputed fresh per build. The
+    // profile is built once here for the per-card top-reason labels;
+    // tasteShelf rebuilds it internally for the ranking. Skips are
+    // not wired yet (no conductor skip signal exists — see TasteInput).
+    final tasteInput = TasteInput(
+      tracks: tracks,
+      listens: listensById,
+      favouriteIds: favouriteIds,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final tasteProfile = buildTasteProfile(tasteInput);
+    final tasteTracks = tasteShelf(tasteInput);
+    final tasteReasons = <String, String>{
+      for (final track in tasteTracks)
+        if (scoreTrackForTaste(track, tasteProfile, listensById).reasons case [
+          final topReason,
+          ...,
+        ])
+          track.id: topReason,
+    };
 
     Future<void> rescan() => ref.read(collectionProvider.notifier).scan();
 
@@ -294,9 +317,23 @@ class HomeScreen extends ConsumerWidget {
                 onPlay: (mixTracks) => playTrackAt(ref, mixTracks, 0),
               ),
             ),
+          // For you — taste shelf computed per build above; hides
+          // entirely when the domain layer returns no tracks (e.g.
+          // no listen history yet).
+          if (tasteTracks.isNotEmpty)
+            _Stagger(
+              index: 4,
+              motion: motion,
+              child: _TasteShelf(
+                tracks: tasteTracks,
+                reasonsById: tasteReasons,
+                arabic: arabic,
+                onPlay: (i) => playTrackAt(ref, tasteTracks, i),
+              ),
+            ),
           // On this device — freshest collection tracks.
           _Stagger(
-            index: 4,
+            index: 5,
             motion: motion,
             child: _TrackRail(
               title: arabic ? 'على هذا الجهاز' : 'On this device',
@@ -641,6 +678,103 @@ class _HomeMixes extends StatelessWidget {
                         ],
                       ),
                     ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Localised label for a taste-shelf reason key ([TasteReason] names
+/// from `lib/domain/taste.dart`): English and Arabic, following the
+/// inline EN/AR pattern of this file; unknown keys read as-is.
+String tasteReasonLabel(String reasonKey, {required bool arabic}) =>
+    switch (reasonKey) {
+      'genreAffinity' =>
+        arabic ? 'تستمع كثيراً إلى هذا النوع' : 'You replay this genre',
+      'artistAffinity' =>
+        arabic ? 'المزيد من هذا الفنان' : 'More from this artist',
+      'tempoMatch' =>
+        arabic ? 'إيقاع مشابه لمفضلاتك' : 'Similar tempo to your favorites',
+      'familiar' => arabic ? 'مألوفة لديك' : 'You know this one',
+      'novel' => arabic ? 'جديد بالنسبة لك' : 'New for you',
+      _ => reasonKey,
+    };
+
+/// Horizontal "For you" taste shelf: square-cover cards like the
+/// track rails, but each card's subtitle is the top taste reason for
+/// that track (localised via [tasteReasonLabel]; the artist is the
+/// fallback when a track has no reason). Tapping a card plays the
+/// shelf from that card (the host wires this via `playTrackAt`).
+class _TasteShelf extends StatelessWidget {
+  const _TasteShelf({
+    required this.tracks,
+    required this.reasonsById,
+    required this.arabic,
+    required this.onPlay,
+  });
+
+  final List<Track> tracks;
+
+  /// Top reason key per track id (tracks without one are absent).
+  final Map<String, String> reasonsById;
+  final bool arabic;
+
+  /// Receives the tapped card index; the host owns the play context.
+  final void Function(int index) onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<SonataTokens>() ?? SonataTokens.standard;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(title: arabic ? 'لك' : 'For you'),
+        SizedBox(
+          height: 182,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsetsDirectional.only(start: tokens.spacingMd),
+            itemCount: tracks.length,
+            separatorBuilder: (_, _) => SizedBox(width: tokens.spacingSm),
+            itemBuilder: (context, i) {
+              final track = tracks[i];
+              final reasonKey = reasonsById[track.id];
+              final subtitle = reasonKey != null
+                  ? tasteReasonLabel(reasonKey, arabic: arabic)
+                  : track.artist;
+              return InkWell(
+                onTap: () => onPlay(i),
+                borderRadius: BorderRadius.circular(tokens.artworkRadius),
+                child: SizedBox(
+                  width: 132,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Cover(track: track, size: 132),
+                      SizedBox(height: tokens.spacingXs),
+                      Text(
+                        track.title.trim().isNotEmpty
+                            ? track.title
+                            : track.artist,
+                        style: theme.textTheme.titleSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
               );
