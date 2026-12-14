@@ -13,6 +13,7 @@ import '../data/widget_bridge.dart';
 import '../data/youtube.dart';
 import '../domain/track.dart';
 import 'queue_store.dart';
+import 'sound_control.dart';
 
 /// One player shared by Android's media session and all the Flutter routes.
 class Conductor extends BaseAudioHandler with QueueHandler {
@@ -28,6 +29,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       }),
       engine.positionStream.listen(_position),
     ]);
+    _loadSoundPrefs();
+    _subscriptions.add(
+      equalizer.parametersStream.listen((params) {
+        _liveBandGainsDb = [for (final band in params.bands) band.gain];
+      }, onError: (_) {}),
+    );
     unawaited(() async {
       try {
         await scrobbler.flush();
@@ -49,6 +56,31 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   late final YoutubeStreams streams = YoutubeStreams(http);
   late final Scrobbler scrobbler = Scrobbler(prefs: prefs, http: http);
   late final WidgetBridge widgetBridge;
+
+  // --- Sound Control (Wave 7): per-item/global sound state. Pure model
+  // and JSON/prefs formats live in sound_control.dart; this conductor
+  // owns applying the resolved settings to the engine. ---
+  late final SoundStore _soundStore = SoundStore(
+    read: (key) => prefs.getString(key),
+    write: (key, value) async {
+      await prefs.setString(key, value);
+    },
+    remove: (key) async {
+      await prefs.remove(key);
+    },
+  );
+  SoundSettings _globalSound = SoundSettings();
+  bool _globalSoundPersisted = false;
+  Map<String, SoundOverrides> _itemSounds = {};
+  List<SoundPreset> _soundPresets = [];
+
+  /// Latest EQ band gains reported by the device equalizer, used by
+  /// [effectiveSoundFor] as the live-band fallback (see there).
+  List<double>? _liveBandGainsDb;
+
+  /// A sound apply was deferred because a crossfade was running; flushed
+  /// by the next [_publish] once the crossfade finishes.
+  bool _soundPending = false;
 
   /// Manual-skip crossfade length in seconds (0 = instant gapless skip).
   int get crossfadeSeconds => prefs.getInt('crossfade') ?? 0;
@@ -151,7 +183,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (_last?.id != t?.id) {
       _flush();
       _last = t;
-      if (!_xfRunning) unawaited(engine.setVolume(gainFor(t)));
+      unawaited(_applySoundFor(t));
       pointA = pointB = null;
       _savePosition();
       final next = tracks.elementAtOrNull(index + 1);
@@ -226,6 +258,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
         nextArtist: upNext?.artist,
       ),
     );
+    if (_soundPending && !_xfRunning) unawaited(_applySoundFor(current));
     _notify();
   }
 
@@ -406,6 +439,260 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       return 1.0;
     }
     return replayGainFactor(t.replayGainDb);
+  }
+
+  // --- Sound Control region (Wave 7) ---
+
+  void _loadSoundPrefs() {
+    try {
+      _globalSound = _soundStore.loadGlobal();
+      _globalSoundPersisted = _soundStore.hasGlobal;
+      _itemSounds = _soundStore.loadItems();
+      _soundPresets = _soundStore.loadPresets();
+    } catch (e) {
+      // Sound state is best-effort; defaults keep playback untouched.
+      if (kDebugMode) debugPrint('SOUND: load failed: $e');
+    }
+  }
+
+  /// The persisted global sound profile (defaults when never set).
+  SoundSettings get globalSound => _globalSound;
+
+  /// Saved sound presets, in stored order.
+  List<SoundPreset> get presets => List.unmodifiable(_soundPresets);
+
+  /// Per-track overrides keyed by track id (unmodifiable snapshot).
+  Map<String, SoundOverrides> get itemSounds => Map.unmodifiable(_itemSounds);
+
+  /// The stored override for [trackId], or null when none is set.
+  SoundOverrides? itemSoundFor(String trackId) => _itemSounds[trackId];
+
+  /// Effective settings for [track]: its override (if any) merged over
+  /// the global profile, field by field.
+  ///
+  /// Live-band mitigation: until the Sound screen is wired to
+  /// [setGlobalSound] (next wave) it drives the equalizer directly, so
+  /// while no global profile has been persisted and the track override
+  /// sets no band gains, the device's live band gains are reported
+  /// instead of the implicit-default (null) bands — keeping the cached
+  /// global from going stale against Sound-screen tweaks. Once a global
+  /// profile is persisted it is authoritative and wins as stored.
+  SoundSettings effectiveSoundFor(Track? track) {
+    final override = track == null ? null : _itemSounds[track.id];
+    final resolved = resolveSound(global: _globalSound, perItem: override);
+    if (override?.bandGainsDb == null &&
+        !_globalSoundPersisted &&
+        _liveBandGainsDb != null) {
+      return resolved.copyWith(bandGainsDb: _liveBandGainsDb);
+    }
+    return resolved;
+  }
+
+  /// Persists [settings] as the global profile and applies it to the
+  /// current track. The future Sound screen calls this; until then the
+  /// screen's direct engine calls keep working (see
+  /// [effectiveSoundFor] for the band-gain mitigation).
+  Future<void> setGlobalSound(SoundSettings settings) async {
+    _globalSound = settings;
+    _globalSoundPersisted = true;
+    try {
+      await _soundStore.saveGlobal(settings);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: persist global failed: $e');
+    }
+    await _applySoundFor(current);
+    _notify();
+  }
+
+  /// Stores (replacing) the per-track [overrides] for [trackId]; an
+  /// empty override clears the entry instead. Applies immediately when
+  /// [trackId] is the current track.
+  Future<void> setItemSound(String trackId, SoundOverrides overrides) async {
+    if (trackId.isEmpty) return;
+    if (overrides.isEmpty) {
+      await clearItemSound(trackId);
+      return;
+    }
+    _itemSounds = {..._itemSounds, trackId: overrides};
+    try {
+      await _soundStore.saveItems(_itemSounds);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: persist item failed: $e');
+    }
+    if (current?.id == trackId) await _applySoundFor(current);
+    _notify();
+  }
+
+  /// Removes any per-track override for [trackId] (the track falls back
+  /// to the global profile). Re-applies immediately for the current track.
+  Future<void> clearItemSound(String trackId) async {
+    if (!_itemSounds.containsKey(trackId)) return;
+    _itemSounds = {..._itemSounds}..remove(trackId);
+    try {
+      await _soundStore.saveItems(_itemSounds);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: persist item failed: $e');
+    }
+    if (current?.id == trackId) await _applySoundFor(current);
+    _notify();
+  }
+
+  /// Saves [settings] under [name] (trimmed; replaces same-name preset
+  /// case-insensitively). Throws [ArgumentError] on an invalid name.
+  Future<void> savePreset(String name, SoundSettings settings) async {
+    final clean = validateSoundPresetName(name);
+    _soundPresets = upsertSoundPreset(
+      _soundPresets,
+      SoundPreset(clean, settings),
+    );
+    try {
+      await _soundStore.savePresets(_soundPresets);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: persist presets failed: $e');
+    }
+    _notify();
+  }
+
+  /// Deletes the named preset (case-insensitive); no-op when absent.
+  Future<void> deletePreset(String name) async {
+    final next = removeSoundPreset(_soundPresets, name);
+    if (identical(next, _soundPresets) || next.length == _soundPresets.length) {
+      _soundPresets = next;
+      return;
+    }
+    _soundPresets = next;
+    try {
+      await _soundStore.savePresets(_soundPresets);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: persist presets failed: $e');
+    }
+    _notify();
+  }
+
+  /// Applies the named preset: globally via [setGlobalSound], or — with
+  /// [perItem] — as the current track's override (no-op when nothing is
+  /// playing). Unknown names are a no-op.
+  Future<void> applySoundPreset(String name, {bool perItem = false}) async {
+    final preset = findSoundPreset(_soundPresets, name);
+    if (preset == null) return;
+    if (!perItem) {
+      await setGlobalSound(preset.settings);
+      return;
+    }
+    final trackId = current?.id;
+    if (trackId != null) {
+      await setItemSound(trackId, preset.settings.toOverrides());
+    }
+  }
+
+  /// Re-applies the effective sound profile for the current track.
+  Future<void> refreshSoundForCurrent() => _applySoundFor(current);
+
+  /// Applies [effectiveSoundFor] for [t] to the engine, best-effort per
+  /// effect (a failing effect never breaks playback or the others).
+  ///
+  /// Called from the [_publish] track-change branch (the same hook that
+  /// resets volume and fetches SponsorBlock segments) and after global /
+  /// per-item edits. During a crossfade (`_xfRunning`) the apply is
+  /// deferred (`_soundPending`) and flushed by the next [_publish] after
+  /// the fade — volume in particular must not fight the fade ramps.
+  ///
+  /// When no profile is configured (no persisted global, no override for
+  /// [t]) this keeps the exact legacy behavior: ReplayGain-only volume
+  /// (unclamped, as before) and no EQ/speed/pitch/loudness/skip-silence
+  /// changes, so the existing Sound screen keeps full ownership of the
+  /// engine. When Sound Control does own the track, volume becomes
+  /// ReplayGain × sound volume clamped to 0..1 (see [effectiveGainFor]);
+  /// the legacy ramp sites (`play`/`pause`/fade-skip) still target the
+  /// raw ReplayGain gain and are consolidated when the Sound screen is
+  /// wired to this API (next wave).
+  Future<void> _applySoundFor(Track? t) async {
+    if (_xfRunning) {
+      _soundPending = true;
+      return;
+    }
+    _soundPending = false;
+    final override = t == null ? null : _itemSounds[t.id];
+    if (override == null && !_globalSoundPersisted) {
+      try {
+        await engine.setVolume(gainFor(t));
+      } catch (e) {
+        if (kDebugMode) debugPrint('SOUND: volume failed: $e');
+      }
+      return;
+    }
+    final eff = effectiveSoundFor(t);
+    try {
+      await engine.setVolume(effectiveGainFor(gainFor(t), eff));
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: volume failed: $e');
+    }
+    try {
+      await engine.setSpeed(eff.speed);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: speed failed: $e');
+    }
+    try {
+      await engine.setPitch(eff.pitch);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: pitch failed: $e');
+    }
+    try {
+      await engine.setSkipSilenceEnabled(eff.skipSilence);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: skip-silence failed: $e');
+    }
+    // Loudness (millibels -> dB) and the EQ enable flag are only pushed
+    // when Sound Control owns them (track override or persisted global);
+    // otherwise the Sound screen's setup is left alone.
+    if (override?.loudnessMb != null || _globalSoundPersisted) {
+      try {
+        await loudness.setTargetGain(eff.loudnessMb / 100);
+        await loudness.setEnabled(eff.loudnessMb > 0);
+      } catch (e) {
+        if (kDebugMode) debugPrint('SOUND: loudness failed: $e');
+      }
+    }
+    try {
+      if (override?.eqEnabled != null || _globalSoundPersisted) {
+        await equalizer.setEnabled(eff.eqEnabled);
+      }
+      // Band gains are pushed only when owned; with no owned bands the
+      // live device bands stay untouched (see effectiveSoundFor).
+      final gains =
+          override?.bandGainsDb ??
+          (_globalSoundPersisted ? eff.bandGainsDb : null);
+      if (gains != null) await _pushBandGains(gains);
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: equalizer failed: $e');
+    }
+  }
+
+  /// Pushes [gainsDb] onto the device equalizer bands (mapped/clamped
+  /// via [mapBandGainsDb]); best-effort when parameters are unavailable.
+  Future<void> _pushBandGains(List<double> gainsDb) async {
+    try {
+      final eq = await equalizer.parameters.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => null,
+      );
+      if (eq == null || eq.bands.isEmpty) return;
+      final mapped = mapBandGainsDb(
+        gainsDb,
+        [for (final band in eq.bands) band.centerFrequency],
+        minDb: eq.minDecibels,
+        maxDb: eq.maxDecibels,
+      );
+      for (var i = 0; i < eq.bands.length && i < mapped.length; i++) {
+        try {
+          await eq.bands[i].setGain(mapped[i]);
+        } catch (_) {
+          // One failing band must not block the rest.
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('SOUND: band gains failed: $e');
+    }
   }
 
   /// Debounced session-queue persist: bursts (shuffle/insert/remove
