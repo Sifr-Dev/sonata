@@ -3,7 +3,10 @@ package app.sifrmusic.sonata
 import android.Manifest
 import android.content.ContentUris
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore.Audio.Media
 import android.util.Log
 import android.util.Size
@@ -25,8 +28,67 @@ class MainActivity : AudioServiceActivity() {
     private val permission get() = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
+    // MediaStore change tracking for cheap scan skipping. On API 30+
+    // MediaStore.getGeneration is authoritative (it persists across
+    // processes); the observer counter is the pre-30 fallback, seeded
+    // per-process so a restart never collides with a value stored by a
+    // previous process.
+    @Volatile private var mediaObserverGeneration: Long = System.currentTimeMillis()
+    private var mediaObserver: ContentObserver? = null
+
+    /** Registers (once) observers on the audio and video collections. */
+    private fun ensureMediaObserver() {
+        if (mediaObserver != null) return
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                mediaObserverGeneration++
+            }
+        }
+        var registered = false
+        try {
+            contentResolver.registerContentObserver(Media.EXTERNAL_CONTENT_URI, true, observer)
+            registered = true
+        } catch (t: Throwable) {
+            Log.w("sonata/library", "audio media observer registration failed", t)
+        }
+        try {
+            contentResolver.registerContentObserver(
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        } catch (t: Throwable) {
+            Log.w("sonata/library", "video media observer registration failed", t)
+        }
+        if (registered) mediaObserver = observer
+    }
+
+    private fun unregisterMediaObserver() {
+        val observer = mediaObserver ?: return
+        mediaObserver = null
+        try {
+            contentResolver.unregisterContentObserver(observer)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Current MediaStore generation for the primary external volume
+     * (the volume the audio scan reads): the persistent MediaStore
+     * generation on API 30+, else the in-process observer counter.
+     */
+    private fun mediaGeneration(): Long {
+        ensureMediaObserver()
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                return android.provider.MediaStore.getGeneration(
+                    applicationContext, android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } catch (t: Throwable) {
+                Log.w("sonata/library", "MediaStore.getGeneration failed", t)
+            }
+        }
+        return mediaObserverGeneration
+    }
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        ensureMediaObserver()
         // Finish any tag save a killed process left half-written, off the UI
         // thread. Best-effort: a failure here must never break the engine.
         worker.execute {
@@ -60,6 +122,7 @@ class MainActivity : AudioServiceActivity() {
                         result.success(false)
                     } else result.success(true)
                 }
+                "mediaGeneration" -> result.success(mediaGeneration())
                 "scan", "scanVideos", "cover", "waveform" -> worker.execute {
                     try {
                         val data: Any? = when (call.method) { "scan" -> scan(); "scanVideos" -> scanVideos(); "waveform" -> waveform(call.arguments as String); else -> cover(call.arguments as String) }
@@ -442,6 +505,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        unregisterMediaObserver()
         worker.shutdown()
         super.onDestroy()
     }

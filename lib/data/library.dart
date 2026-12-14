@@ -42,6 +42,18 @@ class DeviceMusic {
         .toList();
   }
 
+  /// Current MediaStore generation for the primary external volume
+  /// (the one the audio scan reads). 0 means unknown (channel
+  /// unavailable, older native side, or any error); callers must never
+  /// skip a scan on 0. See [shouldSkipScan].
+  Future<int> generation() async {
+    try {
+      return (await channel.invokeMethod<num>('mediaGeneration'))?.toInt() ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   static const _tagChannel = MethodChannel('sonata/tags');
 
   /// Rewrites the file's own ID3 tags (MP3). Returns false when the file
@@ -67,6 +79,30 @@ class DeviceMusic {
     }
   }
 }
+
+/// Modified stamps (MediaStore `DATE_MODIFIED`) by track id.
+Map<String, int> modifiedById(List<Track> tracks) => {
+  for (final t in tracks) t.id: t.modified,
+};
+
+/// Scanned tracks needing (re-)enrichment: new ids, or a modified stamp
+/// differing from the stored track. Unchanged tracks are left out — their
+/// stored rows already carry TagLib enrichment (see [Library.index]).
+List<Track> pathsNeedingEnrichment(List<Track> scanned, List<Track> existing) {
+  final known = modifiedById(existing);
+  return scanned
+      .where((t) => known[t.id] != t.modified)
+      .toList(growable: false);
+}
+
+/// Whether a MediaStore + TagLib rescan can be skipped: the generation is
+/// known (non-zero; 0 means unavailable), unchanged since the last
+/// successful scan, and the library is already populated.
+bool shouldSkipScan(int generation, int? lastGeneration, bool hasTracks) =>
+    hasTracks &&
+    generation != 0 &&
+    lastGeneration != null &&
+    generation == lastGeneration;
 
 typedef Playlists = Map<String, List<Track>>;
 typedef Listen = ({Track track, int count, int seconds, int last});
@@ -123,12 +159,16 @@ class Library {
     };
     final batch = tx.batch();
     for (final t in tracks) {
+      // Seen tracks leave [known] either way, so they stay available;
+      // only ids never seen below are marked unavailable.
       final existing = known.remove(t.id);
-      // Skip only when file and stored metadata both match, so TagLib
-      // enrichment (and metadata edits) actually persist on rescan.
-      if (existing != null &&
-          existing['modified'] == t.modified &&
-          existing['json'] == jsonEncode(t.toJson())) {
+      // Cheap pre-check: unchanged file (same modified stamp) keeps the
+      // stored row verbatim, with no jsonEncode compare. This preserves
+      // TagLib enrichment and metadata edits (updateMetadata writes only
+      // json) when a rescan carries the plain MediaStore row for an
+      // unchanged file — exactly what diff-before-TagLib sends. Changed
+      // rows (different modified) take the replace path below, unchanged.
+      if (existing != null && existing['modified'] == t.modified) {
         continue;
       }
       batch.insert('songs', {
