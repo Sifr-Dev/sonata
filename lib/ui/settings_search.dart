@@ -32,8 +32,10 @@ abstract final class SettingsSections {
   static const idFilters = 'filters';
   static const idAccess = 'access';
   static const idServer = 'server';
+  static const idJellyfin = 'jellyfin';
   static const idAi = 'ai';
   static const idBackup = 'backup';
+  static const idIntegrations = 'integrations';
   static const idLicences = 'licences';
 
   static const appearance = SettingsSection(
@@ -58,6 +60,11 @@ abstract final class SettingsSections {
     'Personal server',
     'خادمك الشخصي',
   );
+  static const jellyfin = SettingsSection(
+    idJellyfin,
+    'Jellyfin server',
+    'خادم Jellyfin',
+  );
   static const ai = SettingsSection(
     idAi,
     'AI provider',
@@ -68,6 +75,11 @@ abstract final class SettingsSections {
     'Online playlist backup',
     'نسخ قوائم الإنترنت',
   );
+  static const integrations = SettingsSection(
+    idIntegrations,
+    'Integrations',
+    'التكاملات',
+  );
   static const licences = SettingsSection(idLicences, 'Licences', 'التراخيص');
 
   static const all = <SettingsSection>[
@@ -77,8 +89,10 @@ abstract final class SettingsSections {
     filters,
     access,
     server,
+    jellyfin,
     ai,
     backup,
+    integrations,
     licences,
   ];
 }
@@ -273,6 +287,61 @@ const settingsEntries = <SettingsEntry>[
     'حفظ الخادم',
     keywords: ['store', 'connect', 'apply'],
   ),
+  // Jellyfin server.
+  SettingsEntry(
+    'jellyfin.server',
+    SettingsSections.idJellyfin,
+    'Jellyfin server',
+    'خادم Jellyfin',
+    keywords: [
+      'jellyfin',
+      'emby',
+      'media server',
+      'streaming',
+      'music library',
+    ],
+  ),
+  SettingsEntry(
+    'jellyfin.address',
+    SettingsSections.idJellyfin,
+    'Jellyfin server address',
+    'عنوان خادم Jellyfin',
+    keywords: ['url', 'endpoint', 'host', 'http', 'port', '8096'],
+  ),
+  SettingsEntry(
+    'jellyfin.username',
+    SettingsSections.idJellyfin,
+    'Jellyfin username',
+    'اسم مستخدم Jellyfin',
+    keywords: ['login', 'credentials', 'account', 'user'],
+  ),
+  SettingsEntry(
+    'jellyfin.password',
+    SettingsSections.idJellyfin,
+    'Jellyfin password',
+    'كلمة مرور Jellyfin',
+    keywords: ['login', 'credentials', 'secret', 'pass'],
+  ),
+  SettingsEntry(
+    'jellyfin.connect',
+    SettingsSections.idJellyfin,
+    'Connect to Jellyfin',
+    'الاتصال بـ Jellyfin',
+    keywords: [
+      'connect',
+      'sign in',
+      'login',
+      'authenticate',
+      'test connection',
+    ],
+  ),
+  SettingsEntry(
+    'jellyfin.disconnect',
+    SettingsSections.idJellyfin,
+    'Disconnect from Jellyfin',
+    'قطع الاتصال بـ Jellyfin',
+    keywords: ['disconnect', 'sign out', 'logout', 'remove', 'clear'],
+  ),
   // AI provider.
   SettingsEntry(
     'ai.provider',
@@ -344,6 +413,42 @@ const settingsEntries = <SettingsEntry>[
     'Sign out',
     'خروج',
     keywords: ['logout', 'account'],
+  ),
+  // Integrations (scrobbling).
+  SettingsEntry(
+    'integrations.listenbrainz',
+    SettingsSections.idIntegrations,
+    'ListenBrainz scrobbling',
+    'تسجيل الاستماع في ListenBrainz',
+    keywords: ['listenbrainz', 'scrobble', 'musicbrainz', 'listens'],
+  ),
+  SettingsEntry(
+    'integrations.token',
+    SettingsSections.idIntegrations,
+    'ListenBrainz token',
+    'رمز ListenBrainz',
+    keywords: ['listenbrainz token', 'api token', 'access token', 'secret'],
+  ),
+  SettingsEntry(
+    'integrations.test',
+    SettingsSections.idIntegrations,
+    'Test ListenBrainz connection',
+    'اختبار اتصال ListenBrainz',
+    keywords: ['validate token', 'ping', 'verify', 'valid'],
+  ),
+  SettingsEntry(
+    'integrations.pending',
+    SettingsSections.idIntegrations,
+    'Pending listens',
+    'الاستماعات المعلقة',
+    keywords: ['queue', 'pending', 'submit now', 'flush', 'unsent'],
+  ),
+  SettingsEntry(
+    'integrations.subsonic',
+    SettingsSections.idIntegrations,
+    'Subsonic scrobbling',
+    'تسجيل الاستماع في Subsonic',
+    keywords: ['subsonic', 'opensubsonic', 'scrobble', 'personal server'],
   ),
   // Licences.
   SettingsEntry(

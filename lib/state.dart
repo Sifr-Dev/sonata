@@ -19,6 +19,7 @@ import 'data/library.dart';
 import 'data/color_util.dart';
 import 'data/db/repositories.dart';
 import 'ui/sonata_profile.dart';
+import 'data/jellyfin.dart';
 import 'data/server.dart';
 import 'domain/track.dart';
 import 'domain/smart_playlists.dart';
@@ -43,8 +44,11 @@ final http = Provider((ref) {
   return client;
 });
 final catalog = Provider(
-  (ref) =>
-      Catalog(ref.watch(http), loadServer: () => ref.read(serverStore).read()),
+  (ref) => Catalog(
+    ref.watch(http),
+    loadServer: () => ref.read(serverStore).read(),
+    loadJellyfin: () async => JellyfinStore().read(),
+  ),
 );
 final device = Provider((_) => DeviceMusic());
 final serverStore = Provider((_) => ServerStore());

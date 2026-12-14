@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,10 +11,12 @@ import '../data/importers.dart';
 import '../data/library.dart' show Library;
 import '../data/studio.dart';
 import '../data/cloud.dart';
+import '../data/scrobble.dart';
 import '../data/server.dart';
 import '../domain/track.dart';
 import 'sonata_profile.dart';
 import 'style.dart';
+import 'jellyfin_settings.dart';
 import 'settings_search.dart';
 
 /// EN/AR labels for the Wave-3 gesture action ids (dropdown display).
@@ -600,6 +603,11 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
                   key: _anchors[SettingsSections.idServer],
                   child: const _ServerBox(),
                 ),
+                const SizedBox(height: 28),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idJellyfin],
+                  child: const JellyfinSection(),
+                ),
                 const Divider(height: 38),
                 KeyedSubtree(
                   key: _anchors[SettingsSections.idAi],
@@ -608,6 +616,10 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
                 KeyedSubtree(
                   key: _anchors[SettingsSections.idBackup],
                   child: const _BackupSection(),
+                ),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idIntegrations],
+                  child: const _IntegrationsSection(),
                 ),
                 const Divider(height: 36),
                 KeyedSubtree(
@@ -1921,4 +1933,295 @@ class _BackupState extends ConsumerState<_Backup> {
           ],
         ),
       );
+}
+
+/// EN/AR pending-listen count for the Integrations section.
+/// Pure helper (negative counts clamp to 0) so it is unit-testable.
+(String, String) pendingScrobblesText(int count) {
+  final n = count < 0 ? 0 : count;
+  return (
+    n == 1 ? '1 listen pending submission' : '$n listens pending submission',
+    n == 1 ? 'استماع واحد بانتظار الإرسال' : '$n استماعاً بانتظار الإرسال',
+  );
+}
+
+/// Whether a ListenBrainz `validate-token` payload reports a valid token.
+bool listenBrainzTokenValid(Object? data) =>
+    data is Map && data['valid'] == true;
+
+/// Calls `GET /1/validate-token` with [token] on [client]; true only when
+/// the API reports the token as valid in its JSON payload. Never throws:
+/// transport errors and non-2xx replies read the `valid` flag when the
+/// error body carries one, and otherwise return false.
+Future<bool> validateListenBrainzToken(Dio client, String token) async {
+  final trimmed = token.trim();
+  if (trimmed.isEmpty) return false;
+  try {
+    final response = await client.get(
+      'https://api.listenbrainz.org/1/validate-token',
+      options: Options(headers: {'Authorization': 'Token $trimmed'}),
+    );
+    final code = response.statusCode;
+    if (code != null && (code < 200 || code >= 300)) return false;
+    return listenBrainzTokenValid(response.data);
+  } on DioException catch (e) {
+    return listenBrainzTokenValid(e.response?.data);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Integrations section (scrobbling): ListenBrainz toggle/token/test/
+/// flush plus the personal-server (Subsonic) toggle. Anchored for settings
+/// search under [SettingsSections.idIntegrations].
+class _IntegrationsSection extends ConsumerStatefulWidget {
+  const _IntegrationsSection();
+  @override
+  ConsumerState<_IntegrationsSection> createState() =>
+      _IntegrationsSectionState();
+}
+
+class _IntegrationsSectionState extends ConsumerState<_IntegrationsSection> {
+  final _token = TextEditingController();
+  bool _lbEnabled = false;
+  bool _subsonicEnabled = false;
+  bool _busy = false;
+  int _pending = 0;
+  Scrobbler? _scrobbler;
+
+  Scrobbler get _scrobblerInstance => _scrobbler ??= Scrobbler(
+    prefs: ref.read(preferences),
+    http: ref.read(http),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _token.dispose();
+    super.dispose();
+  }
+
+  void _refreshPending() {
+    _pending = ScrobbleQueue(ref.read(preferences)).length;
+  }
+
+  Future<void> _load() async {
+    try {
+      final scrobbler = _scrobblerInstance;
+      final token = await scrobbler.readToken();
+      if (!mounted) return;
+      setState(() {
+        _lbEnabled = scrobbler.lbEnabled;
+        _subsonicEnabled = scrobbler.subsonicEnabled;
+        _refreshPending();
+        if (token != null && token.isNotEmpty) _token.text = token;
+      });
+    } catch (e) {
+      if (mounted) context.notice(context.error(e));
+    }
+  }
+
+  Future<void> _setLbEnabled(bool enabled) async {
+    setState(() => _lbEnabled = enabled);
+    try {
+      await _scrobblerInstance.setLbEnabled(enabled);
+      if (!mounted) return;
+      setState(() {
+        _lbEnabled = _scrobblerInstance.lbEnabled;
+        _refreshPending();
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _lbEnabled = _scrobblerInstance.lbEnabled);
+        context.notice(context.error(e));
+      }
+    }
+  }
+
+  Future<void> _setSubsonicEnabled(bool enabled) async {
+    setState(() => _subsonicEnabled = enabled);
+    try {
+      await _scrobblerInstance.setSubsonicEnabled(enabled);
+      if (!mounted) return;
+      setState(() => _subsonicEnabled = _scrobblerInstance.subsonicEnabled);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _subsonicEnabled = _scrobblerInstance.subsonicEnabled);
+        context.notice(context.error(e));
+      }
+    }
+  }
+
+  Future<void> _saveToken() async {
+    setState(() => _busy = true);
+    try {
+      await _scrobblerInstance.writeToken(_token.text.trim());
+      if (!mounted) return;
+      context.notice(
+        context.tr('ListenBrainz token saved', 'حُفظ رمز ListenBrainz'),
+      );
+    } catch (e) {
+      if (mounted) context.notice(context.error(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _testToken() async {
+    final typed = _token.text.trim();
+    String token = typed;
+    if (token.isEmpty) {
+      try {
+        token = (await _scrobblerInstance.readToken() ?? '').trim();
+      } catch (e) {
+        if (mounted) context.notice(context.error(e));
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (token.isEmpty) {
+      context.notice(
+        context.tr(
+          'Enter a ListenBrainz token first',
+          'أدخل رمز ListenBrainz أولاً',
+        ),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final ok = await validateListenBrainzToken(ref.read(http), token);
+      if (!mounted) return;
+      context.notice(
+        ok
+            ? context.tr('ListenBrainz token is valid', 'رمز ListenBrainz صالح')
+            : context.tr(
+                'ListenBrainz token is invalid',
+                'رمز ListenBrainz غير صالح',
+              ),
+      );
+    } catch (e) {
+      if (mounted) context.notice(context.error(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _submitNow() async {
+    setState(() => _busy = true);
+    try {
+      final submitted = await _scrobblerInstance.flush();
+      if (!mounted) return;
+      setState(_refreshPending);
+      context.notice(
+        context.tr(
+          submitted == 1
+              ? 'Submitted 1 listen'
+              : 'Submitted $submitted listens',
+          submitted == 1
+              ? 'تم إرسال استماع واحد'
+              : 'تم إرسال $submitted استماعاً',
+        ),
+      );
+    } catch (e) {
+      if (mounted) context.notice(context.error(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final (pendingEn, pendingAr) = pendingScrobblesText(_pending);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(),
+        Text(c.tr('Integrations', 'التكاملات'), style: c.type.titleLarge),
+        const SizedBox(height: 6),
+        Text(
+          c.tr(
+            'Scrobbling reports your finished listens to the services you '
+                'choose. Nothing is sent unless you turn a service on here.',
+            'تسجيل الاستماع يرسل استماعاتك المنتهية إلى الخدمات التي '
+                'تختارها. لا يُرسل شيء ما لم تشغّل خدمة هنا.',
+          ),
+          style: c.type.bodySmall,
+        ),
+        const SizedBox(height: 10),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            c.tr('ListenBrainz scrobbling', 'تسجيل الاستماع في ListenBrainz'),
+          ),
+          subtitle: Text(
+            c.tr(
+              'Queue finished listens and send them to ListenBrainz. '
+                  'The token stays in secure storage on this device.',
+              'ضع الاستماعات المنتهية في قائمة وأرسلها إلى ListenBrainz. '
+                  'يبقى الرمز في التخزين الآمن على هذا الجهاز.',
+            ),
+          ),
+          value: _lbEnabled,
+          onChanged: _busy ? null : _setLbEnabled,
+        ),
+        TextField(
+          controller: _token,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: c.tr('ListenBrainz token', 'رمز ListenBrainz'),
+            helperText: c.tr(
+              'Leave empty and save to remove the saved token.',
+              'اتركه فارغاً واحفظ لإزالة الرمز المحفوظ.',
+            ),
+          ),
+        ),
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: _busy ? null : _saveToken,
+              child: Text(c.tr('Save token', 'حفظ الرمز')),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _testToken,
+              child: Text(c.tr('Test connection', 'اختبار الاتصال')),
+            ),
+          ],
+        ),
+        Text(c.tr(pendingEn, pendingAr), style: c.type.bodyMedium),
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: _busy ? null : _submitNow,
+              child: Text(c.tr('Submit now', 'أرسل الآن')),
+            ),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            c.tr('Subsonic scrobbling', 'تسجيل الاستماع في Subsonic'),
+          ),
+          subtitle: Text(
+            c.tr(
+              'Report finished listens to your personal server, using '
+                  'your personal server configuration above.',
+              'أبلغ عن الاستماعات المنتهية إلى خادمك الشخصي، باستخدام '
+                  'إعدادات خادمك الشخصي أعلاه.',
+            ),
+          ),
+          value: _subsonicEnabled,
+          onChanged: _busy ? null : _setSubsonicEnabled,
+        ),
+        if (_busy) const LinearProgressIndicator(),
+      ],
+    );
+  }
 }
