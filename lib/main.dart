@@ -1,3 +1,7 @@
+// Re-export so the TV entrypoint (tvMain) is reachable from the root
+// library and retained in release AOT builds (TvActivity boots it).
+export 'tv_main.dart';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
