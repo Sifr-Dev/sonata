@@ -1,7 +1,7 @@
 name: sonata
 description: "Sonata — a beautiful audiophile-grade music player for Android."
 publish_to: 'none'
-version: 1.2.0+24
+version: 1.2.1+25
 
 environment:
   sdk: ^3.14.3
@@ -52,3 +52,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/lyre.png
+  fonts:
+    - family: Noto Sans
+      fonts:
+        - asset: assets/fonts/NotoSans.ttf
+    - family: Noto Naskh Arabic
+      fonts:
+        - asset: assets/fonts/NotoNaskhArabic.ttf
