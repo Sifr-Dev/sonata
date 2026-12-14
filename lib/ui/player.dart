@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../audio/conductor.dart';
 import '../audio/eq_presets.dart';
+import '../audio/sound_control.dart';
 import '../data/catalog.dart' show Failure;
 import '../data/library.dart' show Library;
 import '../domain/chapters.dart';
@@ -17,6 +18,7 @@ import '../domain/track.dart';
 import '../domain/verse.dart';
 import '../state.dart';
 import 'music.dart';
+import 'queue_helpers.dart';
 import 'sonata_profile.dart';
 import 'style.dart';
 
@@ -711,9 +713,7 @@ class _TransportRow extends StatelessWidget {
               onPressed: p.shuffle,
               icon: Icon(
                 Icons.shuffle,
-                color: p.shuffleOn
-                    ? c.colors.primary
-                    : c.colors.outline,
+                color: p.shuffleOn ? c.colors.primary : c.colors.outline,
               ),
             ),
             IconButton(
@@ -1225,15 +1225,438 @@ class _BarsPainter extends CustomPainter {
       !_sameFractions(old.chapterFractions, chapterFractions);
 }
 
-class QueueView extends ConsumerWidget {
+class QueueView extends ConsumerStatefulWidget {
   const QueueView({super.key});
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
+  ConsumerState<QueueView> createState() => _QueueViewState();
+}
+
+class _QueueViewState extends ConsumerState<QueueView> {
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+  final _rowKeys = <int, GlobalKey>{};
+  String _query = '';
+  List<String>? _namedQueues;
+  bool _namedLoading = true;
+  bool _namedFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadNamedQueues());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  GlobalKey _keyFor(int originalIndex) =>
+      _rowKeys.putIfAbsent(originalIndex, GlobalKey.new);
+
+  void _clearSearch() {
+    _search.clear();
+    if (mounted) setState(() => _query = '');
+  }
+
+  /// Scrolls the current track into the middle of the queue list.
+  ///
+  /// Rows carry a per-original-index [GlobalKey] (nested inside the
+  /// top-level [ValueKey] the reorderable list requires), so a built
+  /// row can be targeted exactly with [Scrollable.ensureVisible]. A
+  /// far-off current row is not built by the lazy list and has no
+  /// context yet: fall back to animating by the estimated row height
+  /// ([kQueueRowHeightEstimate] × visible position), then refine with
+  /// ensureVisible once the row exists. While a search filter hides
+  /// the current track, jumping clears the filter first and retries
+  /// on the rebuilt full list.
+  void _scrollToCurrent() {
+    if (!mounted) return;
+    final p = ref.read(conductor);
+    if (p.tracks.isEmpty) return;
+    final visible = queueFilterIndices(p.tracks, _query);
+    final pos = queueVisibleIndexOf(visible, p.index);
+    if (pos < 0) {
+      if (isQueueFiltering(_query)) {
+        _clearSearch();
+        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
+      }
+      return;
+    }
+    final currentIndex = p.index;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _rowKeys[currentIndex]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 300),
+          curve: sifrEaseOut,
+        );
+        return;
+      }
+      if (!_scroll.hasClients) return;
+      final target = (pos * kQueueRowHeightEstimate)
+          .clamp(0.0, _scroll.position.maxScrollExtent)
+          .toDouble();
+      unawaited(
+        _scroll
+            .animateTo(
+              target,
+              duration: const Duration(milliseconds: 300),
+              curve: sifrEaseOut,
+            )
+            .whenComplete(() {
+              if (!mounted) return;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                final ctx2 =
+                    _rowKeys[ref.read(conductor).index]?.currentContext;
+                if (ctx2 != null) {
+                  Scrollable.ensureVisible(
+                    ctx2,
+                    alignment: 0.5,
+                    duration: const Duration(milliseconds: 300),
+                    curve: sifrEaseOut,
+                  );
+                }
+              });
+            }),
+      );
+    });
+  }
+
+  Future<void> _loadNamedQueues() async {
+    final p = ref.read(conductor);
+    try {
+      final names = await p.namedQueues();
+      if (!mounted) return;
+      setState(() {
+        _namedQueues = names;
+        _namedLoading = false;
+        _namedFailed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _namedLoading = false;
+        _namedFailed = true;
+        _namedQueues ??= const [];
+      });
+    }
+  }
+
+  Future<bool> _confirm({
+    required String titleEn,
+    required String titleAr,
+    required String contentEn,
+    required String contentAr,
+    required String confirmEn,
+    required String confirmAr,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(d.tr(titleEn, titleAr)),
+        content: Text(d.tr(contentEn, contentAr)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: Text(d.tr('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(d.tr(confirmEn, confirmAr)),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<void> _loadQueue(String name) async {
+    final replace = await _confirm(
+      titleEn: 'Replace current queue?',
+      titleAr: 'استبدال الطابور الحالي؟',
+      contentEn: 'Load "$name"? Your current queue will be replaced.',
+      contentAr: 'تحميل "$name"؟ سيُستبدل طابورك الحالي.',
+      confirmEn: 'Load',
+      confirmAr: 'تحميل',
+    );
+    if (!replace || !mounted) return;
+    final p = ref.read(conductor);
+    final ok = await p.loadQueue(name);
+    if (!mounted) return;
+    if (ok) {
+      // Stay on this screen with the loaded queue; drop any search
+      // that referred to the replaced queue, then follow its cursor.
+      _clearSearch();
+      unawaited(_loadNamedQueues());
+      context.notice(
+        '${context.tr('Queue loaded', 'تم تحميل القائمة')} · $name',
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
+    } else {
+      context.notice(
+        context.tr(
+          'That queue is empty or no longer available',
+          'تلك القائمة فارغة أو غير متاحة بعد',
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteQueue(String name) async {
+    final confirm = await _confirm(
+      titleEn: 'Delete queue?',
+      titleAr: 'حذف القائمة؟',
+      contentEn: 'Delete "$name"? This cannot be undone.',
+      contentAr: 'حذف "$name"؟ لا يمكن التراجع عن هذا.',
+      confirmEn: 'Delete',
+      confirmAr: 'حذف',
+    );
+    if (!confirm || !mounted) return;
+    try {
+      await ref.read(conductor).deleteQueue(name);
+    } on ArgumentError {
+      if (mounted) {
+        context.notice(
+          context.tr(
+            'Enter a queue name up to 40 characters',
+            'أدخل اسم قائمة حتى ٤٠ حرفاً',
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    unawaited(_loadNamedQueues());
+    context.notice('${context.tr('Queue deleted', 'تم حذف القائمة')} · $name');
+  }
+
+  /// Long-press menu for a named-queue chip: load (with the replace
+  /// confirmation) or delete (with its own confirmation).
+  Future<void> _showQueueMenu(String name) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (s) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.play_arrow),
+              title: Text(s.tr('Load', 'تحميل')),
+              onTap: () => Navigator.pop(s, 'load'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: Text(s.tr('Delete', 'حذف')),
+              onTap: () => Navigator.pop(s, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'load') {
+      unawaited(_loadQueue(name));
+    } else if (choice == 'delete') {
+      unawaited(_deleteQueue(name));
+    }
+  }
+
+  Future<void> _saveQueueAs() async {
+    final p = ref.read(conductor);
+    final controller = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(d.tr('Save queue as', 'حفظ الطابور باسم')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: InputDecoration(
+            labelText: d.tr('Queue name', 'اسم القائمة'),
+            hintText: d.tr('Queue name', 'اسم القائمة'),
+          ),
+          onSubmitted: (v) => Navigator.pop(d, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: Text(d.tr('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, controller.text),
+            child: Text(d.tr('Save', 'حفظ')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || raw == null) return;
+    // Same validation the backend applies (QueueStore.validateName via
+    // saveQueueAs): reject here, and again on ArgumentError below.
+    final clean = tryCleanQueueName(raw);
+    if (clean == null) {
+      context.notice(
+        context.tr(
+          'Enter a queue name up to 40 characters',
+          'أدخل اسم قائمة حتى ٤٠ حرفاً',
+        ),
+      );
+      return;
+    }
+    try {
+      await p.saveQueueAs(clean);
+    } on ArgumentError {
+      if (mounted) {
+        context.notice(
+          context.tr(
+            'Enter a queue name up to 40 characters',
+            'أدخل اسم قائمة حتى ٤٠ حرفاً',
+          ),
+        );
+      }
+      return;
+    } catch (_) {
+      if (mounted) {
+        context.notice(context.tr('Could not save queue', 'تعذر حفظ القائمة'));
+      }
+      return;
+    }
+    if (!mounted) return;
+    unawaited(_loadNamedQueues());
+    context.notice('${context.tr('Queue saved', 'تم حفظ القائمة')} · $clean');
+  }
+
+  Widget _queuesBar(BuildContext c) {
+    final names = _namedQueues ?? const <String>[];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(c.tr('Queues', 'قوائم الانتظار'), style: c.type.titleSmall),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              // The active session queue is not a named queue; shown
+              // as a passive indicator only.
+              Chip(
+                avatar: const Icon(Icons.play_circle_outline, size: 18),
+                label: Text(
+                  c.tr('Current session', 'الجلسة الحالية'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              for (final name in names)
+                GestureDetector(
+                  onTap: () => unawaited(_loadQueue(name)),
+                  onLongPress: () => unawaited(_showQueueMenu(name)),
+                  child: Tooltip(
+                    message: c.tr(
+                      'Tap to load, long-press for more',
+                      'اضغط للتحميل، واضغط مطولاً للمزيد',
+                    ),
+                    child: Chip(
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.add, size: 18),
+                label: Text(c.tr('Save', 'حفظ')),
+                onPressed: () => unawaited(_saveQueueAs()),
+              ),
+              if (_namedLoading)
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+            ],
+          ),
+          if (!_namedLoading && _namedFailed)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    c.tr(
+                      'Could not load saved queues',
+                      'تعذر تحميل القوائم المحفوظة',
+                    ),
+                    style: c.type.bodySmall,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(_loadNamedQueues()),
+                  child: Text(c.retry),
+                ),
+              ],
+            )
+          else if (!_namedLoading && names.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                c.tr('No saved queues yet', 'لا توجد قوائم محفوظة بعد'),
+                style: c.type.bodySmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchField(BuildContext c) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+    child: TextField(
+      controller: _search,
+      onChanged: (v) => setState(() => _query = v),
+      textInputAction: TextInputAction.search,
+      autocorrect: false,
+      decoration: InputDecoration(
+        hintText: c.tr('Search queue', 'بحث في الطابور'),
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: isQueueFiltering(_query)
+            ? IconButton(
+                tooltip: c.tr('Clear', 'مسح'),
+                icon: const Icon(Icons.close),
+                onPressed: _clearSearch,
+              )
+            : null,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext c) {
     ref.watch(playback);
     final p = ref.watch(conductor);
+    // Drop row keys for tracks that no longer exist after shrinks.
+    _rowKeys.removeWhere((index, _) => index >= p.tracks.length);
     final remaining = p.tracks
         .skip(p.index + 1)
         .fold<int>(0, (sum, t) => sum + t.ms);
+    final filtering = isQueueFiltering(_query);
+    final visible = queueFilterIndices(p.tracks, _query);
     return Scaffold(
       appBar: AppBar(
         title: Text(c.tr('Play queue', 'طابور التشغيل')),
@@ -1260,6 +1683,11 @@ class QueueView extends ConsumerWidget {
                         ),
                       ),
                       IconButton(
+                        tooltip: c.tr('Jump to current', 'الانتقال إلى الحالي'),
+                        onPressed: p.tracks.isEmpty ? null : _scrollToCurrent,
+                        icon: const Icon(Icons.my_location),
+                      ),
+                      IconButton(
                         tooltip: c.tr('Remove played', 'إزالة ما سُمع'),
                         onPressed: p.index > 0 ? p.removePlayed : null,
                         icon: const Icon(Icons.done_all),
@@ -1279,53 +1707,181 @@ class QueueView extends ConsumerWidget {
                     ],
                   ),
                 ),
+                _queuesBar(c),
+                _searchField(c),
                 Expanded(
-                  child: ReorderableListView.builder(
-                    buildDefaultDragHandles: false,
-                    itemCount: p.tracks.length,
-                    onReorderItem: (from, to) =>
-                        p.move(from, to > from ? to + 1 : to),
-                    // Key must be on the TOP-LEVEL returned widget or
-                    // ReorderableListView throws (blank page in release).
-                    // Occurrence suffix keeps duplicate tracks unique.
-                    itemBuilder: (c, i) {
-                      var occ = 0;
-                      for (var j = 0; j < i; j++) {
-                        if (p.tracks[j].id == p.tracks[i].id) occ++;
-                      }
-                      return Opacity(
-                        key: ValueKey('${p.tracks[i].id}#$occ'),
-                        opacity: i < p.index ? 0.35 : 1,
-                        child: Song(
-                          p.tracks,
-                          i,
-                        onTap: () => p.skipToQueueItem(i),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              onPressed: () => p.remove(i),
-                              icon: const Icon(Icons.close),
-                            ),
-                            ReorderableDragStartListener(
-                              index: i,
-                              child: const Padding(
-                                padding: EdgeInsets.all(6),
-                                child: Icon(Icons.drag_handle),
+                  child: visible.isEmpty
+                      ? Message(
+                          c.tr(
+                            'No tracks match your search',
+                            'لا توجد مقاطع مطابقة لبحثك',
+                          ),
+                        )
+                      : ReorderableListView.builder(
+                          buildDefaultDragHandles: false,
+                          scrollController: _scroll,
+                          itemCount: visible.length,
+                          // Reorder is disabled while filtering: the
+                          // visible subset would make from/to lie
+                          // about original positions (drag handles
+                          // are hidden too), corrupting the queue.
+                          // Unfiltered, visible positions are the
+                          // original indices, so the mapping holds.
+                          onReorderItem: (from, to) {
+                            if (filtering) return;
+                            p.move(from, to > from ? to + 1 : to);
+                          },
+                          // Key must be on the TOP-LEVEL returned widget or
+                          // ReorderableListView throws (blank page in release).
+                          // Occurrence suffix keeps duplicate tracks unique.
+                          // The per-row GlobalKey (for follow-current
+                          // scrolling) nests inside KeyedSubtree so it
+                          // never replaces that required top-level key.
+                          itemBuilder: (c, visibleIndex) {
+                            final i = visible[visibleIndex];
+                            return Opacity(
+                              key: ValueKey(queueRowKey(p.tracks, i)),
+                              opacity: i < p.index ? 0.35 : 1,
+                              child: KeyedSubtree(
+                                key: _keyFor(i),
+                                child: Song(
+                                  p.tracks,
+                                  i,
+                                  onTap: () => p.skipToQueueItem(i),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        onPressed: () => p.remove(i),
+                                        icon: const Icon(Icons.close),
+                                      ),
+                                      if (!filtering)
+                                        ReorderableDragStartListener(
+                                          index: i,
+                                          child: const Padding(
+                                            padding: EdgeInsets.all(6),
+                                            child: Icon(Icons.drag_handle),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            );
+                          },
                         ),
-                        ),
-                      );
-                    },
-                  ),
                 ),
               ],
             ),
     );
   }
 }
+
+// --- Sound Control UI helpers (Wave 8) ---
+//
+// Pure display<->model mapping for the Sound screen below, extracted so
+// the rules are unit-testable without a widget tree or a live engine
+// (test/wave8_sound_ui_test.dart). Loudness: [SoundSettings.loudnessMb]
+// is 0..1000 non-negative millibels (100 mb = 1 dB, 0 = enhancer off);
+// the legacy screen allowed -6..12 dB, so the negative part has no
+// representation and is clamped to 0 (the UI slider is 0..10 dB).
+
+/// Loudness display value in dB for [loudnessMb] (0..10), clamped.
+double soundLoudnessDb(double loudnessMb) =>
+    clampSoundValue(loudnessMb, 0, 0, 1000) / 100;
+
+/// Stored loudness in millibels for a display value in dB (0..1000);
+/// negative dB clamps to 0 (off), NaN degrades to 0 (off).
+double soundLoudnessMb(double db) => clampSoundValue(db * 100, 0, 0, 1000);
+
+/// Device-length band gains to display: [storedGainsDb] mapped onto the
+/// device bands via [mapBandGainsDb] (device-length 1:1, 10 canonical
+/// `eq_presets` gains by nearest log band — the same rule as
+/// `gainsForPreset` — other lengths proportionally), falling back to the
+/// live device gains when nothing is stored (the pre-feature display,
+/// when the screen drove the bands directly), else zeros. An empty
+/// device band list yields an empty display list.
+List<double> soundBandGainsForDisplay({
+  required List<double>? storedGainsDb,
+  required List<double>? liveGainsDb,
+  required List<double> bandFrequenciesHz,
+  required double minDb,
+  required double maxDb,
+}) {
+  if (bandFrequenciesHz.isEmpty) return const [];
+  if (storedGainsDb != null && storedGainsDb.isNotEmpty) {
+    return mapBandGainsDb(
+      storedGainsDb,
+      bandFrequenciesHz,
+      minDb: minDb,
+      maxDb: maxDb,
+    );
+  }
+  if (liveGainsDb != null && liveGainsDb.isNotEmpty) {
+    return mapBandGainsDb(
+      liveGainsDb,
+      bandFrequenciesHz,
+      minDb: minDb,
+      maxDb: maxDb,
+    );
+  }
+  return [for (var i = 0; i < bandFrequenciesHz.length; i++) 0.0];
+}
+
+/// [displayGainsDb] with band [index] replaced by [gainDb] clamped to the
+/// device range; an out-of-range index (or empty display) returns a copy
+/// unchanged. The result keeps the display (device) length, which is what
+/// gets stored as `bandGainsDb` on commit.
+List<double> soundBandGainsWithBand(
+  List<double> displayGainsDb,
+  int index,
+  double gainDb, {
+  required double minDb,
+  required double maxDb,
+}) {
+  if (displayGainsDb.isEmpty) return const [];
+  final next = [...displayGainsDb];
+  if (index < 0 || index >= next.length) return next;
+  next[index] = clampSoundValue(gainDb, 0, minDb, maxDb);
+  return next;
+}
+
+/// Sparse per-track patch helpers: merge a single-field patch over the
+/// stored override (null = none yet) so untouched fields stay unset and
+/// fall through to the global profile in `resolveSound`.
+SoundOverrides soundOverrideWithEqEnabled(
+  SoundOverrides? current,
+  bool eqEnabled,
+) => (current ?? SoundOverrides.empty()).merge(
+  SoundOverrides(eqEnabled: eqEnabled),
+);
+
+SoundOverrides soundOverrideWithSpeed(SoundOverrides? current, double speed) =>
+    (current ?? SoundOverrides.empty()).merge(SoundOverrides(speed: speed));
+
+SoundOverrides soundOverrideWithPitch(SoundOverrides? current, double pitch) =>
+    (current ?? SoundOverrides.empty()).merge(SoundOverrides(pitch: pitch));
+
+SoundOverrides soundOverrideWithLoudnessMb(
+  SoundOverrides? current,
+  double loudnessMb,
+) => (current ?? SoundOverrides.empty()).merge(
+  SoundOverrides(loudnessMb: loudnessMb),
+);
+
+SoundOverrides soundOverrideWithSkipSilence(
+  SoundOverrides? current,
+  bool skipSilence,
+) => (current ?? SoundOverrides.empty()).merge(
+  SoundOverrides(skipSilence: skipSilence),
+);
+
+SoundOverrides soundOverrideWithBandGains(
+  SoundOverrides? current,
+  List<double> bandGainsDb,
+) => (current ?? SoundOverrides.empty()).merge(
+  SoundOverrides(bandGainsDb: bandGainsDb),
+);
 
 class Sound extends ConsumerStatefulWidget {
   const Sound({super.key});
@@ -1334,51 +1890,525 @@ class Sound extends ConsumerStatefulWidget {
 }
 
 class _SoundState extends ConsumerState<Sound> {
-  late final bands = ref
+  late final _bandsFuture = ref
       .read(conductor)
       .equalizer
       .parameters
       .timeout(const Duration(seconds: 3));
+  AndroidEqualizerParameters? _eq;
+  bool _eqFailed = false;
+
+  /// In-progress slider drags, by control key (`g.speed`, `t.bands`, ...).
+  /// Sliders are controlled widgets: without these the thumb would snap
+  /// back during a drag because commits only happen onChangeEnd.
+  final _dragValues = <String, double>{};
+  final _dragBands = <String, List<double>>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadEq());
+  }
+
+  Future<void> _loadEq() async {
+    try {
+      final eq = await _bandsFuture;
+      if (!mounted) return;
+      setState(() {
+        _eq = eq;
+        _eqFailed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _eqFailed = true);
+    }
+  }
+
+  Widget _slider({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required ValueChanged<double> onChanged,
+    required ValueChanged<double> onChangeEnd,
+  }) => Column(
+    children: [
+      Text(label),
+      Slider(
+        min: min,
+        max: max,
+        divisions: divisions,
+        value: value.clamp(min, max).toDouble(),
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
+      ),
+    ],
+  );
+
+  /// Scalar slider bound to a drag key; [commit] runs onChangeEnd only
+  /// (debounced save). The conductor updates its in-memory settings
+  /// synchronously when called, so clearing the drag right after invoking
+  /// [commit] shows the committed value without waiting on persistence.
+  Widget _boundSlider(
+    String dragKey,
+    String Function(double shown) label,
+    double value, {
+    required double min,
+    required double max,
+    required int divisions,
+    required Future<void> Function(double) commit,
+  }) {
+    final shown = (_dragValues[dragKey] ?? value).clamp(min, max).toDouble();
+    return _slider(
+      label: label(shown),
+      value: shown,
+      min: min,
+      max: max,
+      divisions: divisions,
+      onChanged: (v) => setState(() => _dragValues[dragKey] = v),
+      onChangeEnd: (v) {
+        final pending = commit(v);
+        setState(() => _dragValues.remove(dragKey));
+        unawaited(pending);
+      },
+    );
+  }
+
+  Widget _boundBandSlider(
+    String dragKey,
+    int index,
+    List<double> displayGainsDb, {
+    required String title,
+    required double min,
+    required double max,
+    required Future<void> Function(List<double>) commit,
+  }) {
+    final gains = _dragBands[dragKey] ?? displayGainsDb;
+    if (index >= gains.length) return const SizedBox.shrink();
+    final shown = gains[index].clamp(min, max).toDouble();
+    return _slider(
+      label: '$title   ${shown.toStringAsFixed(2)}',
+      value: shown,
+      min: min,
+      max: max,
+      divisions: 30,
+      onChanged: (v) => setState(() {
+        final next = [...(_dragBands[dragKey] ?? displayGainsDb)];
+        if (index < next.length) next[index] = v;
+        _dragBands[dragKey] = next;
+      }),
+      onChangeEnd: (v) {
+        final edited = soundBandGainsWithBand(
+          _dragBands[dragKey] ?? displayGainsDb,
+          index,
+          v,
+          minDb: min,
+          maxDb: max,
+        );
+        final pending = commit(edited);
+        setState(() => _dragBands.remove(dragKey));
+        unawaited(pending);
+      },
+    );
+  }
+
+  /// EQ switch + band sliders for one section, bound to [enabled] /
+  /// [displayGainsDb] for display and [onEqChanged] / [onBandsCommit] for
+  /// commits. Device band metadata comes from the one equalizer
+  /// parameters snapshot; while it loads (or if it fails) only the global
+  /// block ([showStatus]) shows the status, the track block stays hidden.
+  Widget _eqControls(
+    BuildContext c, {
+    required bool showStatus,
+    required String bandDragKey,
+    required bool enabled,
+    required List<double> displayGainsDb,
+    required ValueChanged<bool> onEqChanged,
+    required Future<void> Function(List<double>) onBandsCommit,
+  }) {
+    if (_eqFailed) {
+      return showStatus
+          ? Message(
+              c.tr(
+                'Equalizer unavailable. Start a track and reopen Sound.',
+                'المعادل غير متاح. شغّل مقطعاً وأعد فتح الصوت.',
+              ),
+            )
+          : const SizedBox.shrink();
+    }
+    final eq = _eq;
+    if (eq == null) {
+      return showStatus
+          ? const LinearProgressIndicator()
+          : const SizedBox.shrink();
+    }
+    return Column(
+      children: [
+        SwitchListTile(
+          title: Text(c.tr('Equalizer', 'المعادل')),
+          value: enabled,
+          onChanged: onEqChanged,
+        ),
+        if (enabled)
+          for (var i = 0; i < eq.bands.length; i++)
+            _boundBandSlider(
+              bandDragKey,
+              i,
+              displayGainsDb,
+              title: '${eq.bands[i].centerFrequency.round()} Hz',
+              min: eq.minDecibels,
+              max: eq.maxDecibels,
+              commit: onBandsCommit,
+            ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader(BuildContext c, String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
+    child: Text(title, style: c.type.titleMedium),
+  );
+
+  Future<void> _savePresetDialog(BuildContext c, Conductor p) async {
+    final formKey = GlobalKey<FormState>();
+    var name = '';
+    final picked = await showDialog<String>(
+      context: c,
+      builder: (d) => AlertDialog(
+        title: Text(d.tr('Save current as preset', 'حفظ الحالي كإعداد مسبق')),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            autofocus: true,
+            maxLength: maxSoundPresetNameLength,
+            decoration: InputDecoration(
+              labelText: d.tr('Preset name', 'اسم الإعداد المسبق'),
+            ),
+            onSaved: (s) => name = s?.trim() ?? '',
+            validator: (s) {
+              try {
+                validateSoundPresetName(s ?? '');
+                return null;
+              } on ArgumentError {
+                return d.tr(
+                  'Enter a name up to $maxSoundPresetNameLength characters',
+                  'أدخل اسماً حتى $maxSoundPresetNameLength حرفاً',
+                );
+              }
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: Text(d.tr('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                formKey.currentState!.save();
+                Navigator.pop(d, name);
+              }
+            },
+            child: Text(d.tr('Save', 'حفظ')),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await p.savePreset(picked, p.globalSound);
+    } on ArgumentError {
+      if (c.mounted) {
+        c.notice(c.tr('Invalid preset name', 'اسم غير صالح'));
+      }
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _confirmDeletePreset(
+    BuildContext c,
+    Conductor p,
+    String name,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: c,
+      builder: (d) => AlertDialog(
+        title: Text(d.tr('Delete preset?', 'حذف الإعداد المسبق؟')),
+        content: Text(name),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: Text(d.tr('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(d.tr('Delete', 'حذف')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await p.deletePreset(name);
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext c) {
     final p = ref.watch(conductor);
-    final e = p.engine;
-    Widget slider(
-      String title,
-      double value,
-      ValueChanged<double> change, {
-      double min = .5,
-      double max = 2,
-    }) => Column(
-      children: [
-        Text('$title   ${value.toStringAsFixed(2)}'),
-        Slider(
-          min: min,
-          max: max,
-          divisions: 30,
-          value: value.clamp(min, max),
-          onChanged: (v) {
-            change(v);
-            setState(() {});
-          },
-        ),
-      ],
-    );
+    // Rebuild on conductor notifications (track/sound changes) so the
+    // bound values below track external applies, not just local drags.
+    ref.watch(playback);
+    final global = p.globalSound;
+    final track = p.current;
+    final trackId = track?.id ?? '';
+    final effective = p.effectiveSoundFor(track);
+    final trackOverride = trackId.isEmpty ? null : p.itemSoundFor(trackId);
+    final eq = _eq;
+    final eqMinDb = eq?.minDecibels ?? 0;
+    final eqMaxDb = eq?.maxDecibels ?? 0;
+    final bandFrequencies = eq == null
+        ? const <double>[]
+        : [for (final b in eq.bands) b.centerFrequency];
+    final liveGains = eq == null
+        ? const <double>[]
+        : [for (final b in eq.bands) b.gain];
+    // Global bands display the stored global gains, falling back to the
+    // live device gains while none are stored (the pre-feature display,
+    // when the screen drove the bands directly). effectiveSoundFor is
+    // deliberately not used here so a per-track band override cannot
+    // leak into the global display or its commits.
+    final globalBandDisplay = eq == null
+        ? const <double>[]
+        : soundBandGainsForDisplay(
+            storedGainsDb: global.bandGainsDb,
+            liveGainsDb: liveGains,
+            bandFrequenciesHz: bandFrequencies,
+            minDb: eq.minDecibels,
+            maxDb: eq.maxDecibels,
+          );
+    final trackBandDisplay = eq == null
+        ? const <double>[]
+        : soundBandGainsForDisplay(
+            storedGainsDb: effective.bandGainsDb,
+            liveGainsDb: liveGains,
+            bandFrequenciesHz: bandFrequencies,
+            minDb: eq.minDecibels,
+            maxDb: eq.maxDecibels,
+          );
     return Scaffold(
       appBar: AppBar(title: Text(c.tr('Sound', 'الصوت'))),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          slider(c.tr('Speed', 'السرعة'), e.speed, e.setSpeed),
-          slider(c.tr('Pitch', 'الطبقة'), e.pitch, e.setPitch),
+          // --- All tracks (global profile) ---
+          _sectionHeader(c, c.tr('All tracks', 'جميع المقاطع')),
+          _boundSlider(
+            'g.speed',
+            (v) => '${c.tr('Speed', 'السرعة')}   ${v.toStringAsFixed(2)}',
+            global.speed,
+            min: .5,
+            max: 2,
+            divisions: 30,
+            commit: (v) => p.setGlobalSound(p.globalSound.copyWith(speed: v)),
+          ),
+          _boundSlider(
+            'g.pitch',
+            (v) => '${c.tr('Pitch', 'الطبقة')}   ${v.toStringAsFixed(2)}',
+            global.pitch,
+            min: .5,
+            max: 2,
+            divisions: 30,
+            commit: (v) => p.setGlobalSound(p.globalSound.copyWith(pitch: v)),
+          ),
           SwitchListTile(
             title: Text(c.tr('Skip silence', 'تخطّ الصمت')),
-            value: e.skipSilenceEnabled,
+            value: global.skipSilence,
             onChanged: (v) {
-              e.setSkipSilenceEnabled(v);
+              unawaited(
+                p.setGlobalSound(p.globalSound.copyWith(skipSilence: v)),
+              );
               setState(() {});
             },
           ),
+          _boundSlider(
+            'g.loudness',
+            (v) =>
+                '${c.tr('Loudness enhancer', 'معزز الجهارة')}   ${v.toStringAsFixed(1)} dB',
+            soundLoudnessDb(global.loudnessMb),
+            min: 0,
+            max: 10,
+            divisions: 20,
+            commit: (v) => p.setGlobalSound(
+              p.globalSound.copyWith(loudnessMb: soundLoudnessMb(v)),
+            ),
+          ),
+          _eqControls(
+            c,
+            showStatus: true,
+            bandDragKey: 'g.bands',
+            enabled: global.eqEnabled,
+            displayGainsDb: globalBandDisplay,
+            onEqChanged: (v) {
+              unawaited(p.setGlobalSound(p.globalSound.copyWith(eqEnabled: v)));
+              setState(() {});
+            },
+            onBandsCommit: (gains) =>
+                p.setGlobalSound(p.globalSound.copyWith(bandGainsDb: gains)),
+          ),
+          // --- This track (sparse override over the global profile) ---
+          if (track != null) ...[
+            _sectionHeader(c, c.tr('This track', 'هذا المقطع')),
+            Text(track.title, style: c.type.bodyMedium),
+            if (trackOverride != null && !trackOverride.isEmpty)
+              Text(
+                c.tr(
+                  'Has custom settings for this track',
+                  'لديه إعدادات مخصصة لهذا المقطع',
+                ),
+                style: c.type.bodySmall,
+              ),
+            _boundSlider(
+              't.speed',
+              (v) => '${c.tr('Speed', 'السرعة')}   ${v.toStringAsFixed(2)}',
+              effective.speed,
+              min: .5,
+              max: 2,
+              divisions: 30,
+              commit: (v) => p.setItemSound(
+                trackId,
+                soundOverrideWithSpeed(p.itemSoundFor(trackId), v),
+              ),
+            ),
+            _boundSlider(
+              't.pitch',
+              (v) => '${c.tr('Pitch', 'الطبقة')}   ${v.toStringAsFixed(2)}',
+              effective.pitch,
+              min: .5,
+              max: 2,
+              divisions: 30,
+              commit: (v) => p.setItemSound(
+                trackId,
+                soundOverrideWithPitch(p.itemSoundFor(trackId), v),
+              ),
+            ),
+            SwitchListTile(
+              title: Text(c.tr('Skip silence', 'تخطّ الصمت')),
+              value: effective.skipSilence,
+              onChanged: (v) {
+                unawaited(
+                  p.setItemSound(
+                    trackId,
+                    soundOverrideWithSkipSilence(p.itemSoundFor(trackId), v),
+                  ),
+                );
+                setState(() {});
+              },
+            ),
+            _boundSlider(
+              't.loudness',
+              (v) =>
+                  '${c.tr('Loudness enhancer', 'معزز الجهارة')}   ${v.toStringAsFixed(1)} dB',
+              soundLoudnessDb(effective.loudnessMb),
+              min: 0,
+              max: 10,
+              divisions: 20,
+              commit: (v) => p.setItemSound(
+                trackId,
+                soundOverrideWithLoudnessMb(
+                  p.itemSoundFor(trackId),
+                  soundLoudnessMb(v),
+                ),
+              ),
+            ),
+            _eqControls(
+              c,
+              showStatus: false,
+              bandDragKey: 't.bands',
+              enabled: effective.eqEnabled,
+              displayGainsDb: trackBandDisplay,
+              onEqChanged: (v) {
+                unawaited(
+                  p.setItemSound(
+                    trackId,
+                    soundOverrideWithEqEnabled(p.itemSoundFor(trackId), v),
+                  ),
+                );
+                setState(() {});
+              },
+              onBandsCommit: (gains) => p.setItemSound(
+                trackId,
+                soundOverrideWithBandGains(p.itemSoundFor(trackId), gains),
+              ),
+            ),
+            // Shown whenever a current track exists (this whole section
+            // is gated on that); clearing with no override set is a
+            // conductor no-op.
+            TextButton(
+              onPressed: () {
+                unawaited(p.clearItemSound(trackId));
+                setState(() {
+                  _dragValues.removeWhere((k, _) => k.startsWith('t.'));
+                  _dragBands.remove('t.bands');
+                });
+              },
+              child: Text(
+                c.tr('Clear this track settings', 'مسح إعدادات هذا المقطع'),
+              ),
+            ),
+          ],
+          // --- Presets (device EQ presets + saved user presets) ---
+          _sectionHeader(c, c.tr('Presets', 'الإعدادات المسبقة')),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (eq != null)
+                for (final preset in eqPresets)
+                  ActionChip(
+                    label: Text(preset.name),
+                    onPressed: () {
+                      final gains = gainsForPreset(
+                        preset,
+                        bandFrequencies,
+                        minDb: eqMinDb,
+                        maxDb: eqMaxDb,
+                      );
+                      unawaited(
+                        p.setGlobalSound(
+                          p.globalSound.copyWith(
+                            eqEnabled: true,
+                            bandGainsDb: gains,
+                          ),
+                        ),
+                      );
+                      setState(() {});
+                    },
+                  ),
+              for (final preset in p.presets)
+                GestureDetector(
+                  onLongPress: () =>
+                      unawaited(_confirmDeletePreset(c, p, preset.name)),
+                  child: ActionChip(
+                    label: Text(preset.name),
+                    onPressed: () {
+                      unawaited(p.applySoundPreset(preset.name));
+                      setState(() {});
+                    },
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () => unawaited(_savePresetDialog(c, p)),
+            child: Text(
+              c.tr('Save current as preset', 'حفظ الحالي كإعداد مسبق'),
+            ),
+          ),
+          // --- Non-sound controls (unchanged behavior) ---
           Text(
             c.tr('Crossfade on skip', 'تلاشي عند التخطي'),
             style: c.type.titleMedium,
@@ -1396,22 +2426,6 @@ class _SoundState extends ConsumerState<Sound> {
             ],
           ),
           const SizedBox(height: 12),
-          SwitchListTile(
-            title: Text(c.tr('Loudness enhancer', 'معزز الجهارة')),
-            value: p.loudness.enabled,
-            onChanged: (v) {
-              p.loudness.setEnabled(v);
-              setState(() {});
-            },
-          ),
-          if (p.loudness.enabled)
-            slider(
-              '${c.tr('Gain', 'الكسب')} ${p.loudness.targetGain.toStringAsFixed(1)} dB',
-              p.loudness.targetGain,
-              p.loudness.setTargetGain,
-              min: -6,
-              max: 12,
-            ),
           SwitchListTile(
             title: Text(c.tr('ReplayGain', 'موازنة الصوت')),
             subtitle: Text(
@@ -1443,77 +2457,19 @@ class _SoundState extends ConsumerState<Sound> {
               setState(() {});
             },
           ),
-          FutureBuilder(
-            future: bands,
-            builder: (c, s) {
-              if (s.hasError) {
-                return Message(
-                  c.tr(
-                    'Equalizer unavailable. Start a track and reopen Sound.',
-                    'المعادل غير متاح. شغّل مقطعاً وأعد فتح الصوت.',
-                  ),
-                );
-              }
-              if (!s.hasData) return const LinearProgressIndicator();
-              final eq = s.data!;
-              return Column(
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final preset in eqPresets)
-                        ActionChip(
-                          label: Text(preset.name),
-                          onPressed: () {
-                            final gains = gainsForPreset(
-                              preset,
-                              eq.bands.map((b) => b.centerFrequency).toList(),
-                              minDb: eq.minDecibels,
-                              maxDb: eq.maxDecibels,
-                            );
-                            for (var i = 0; i < eq.bands.length; i++) {
-                              unawaited(eq.bands[i].setGain(gains[i]));
-                            }
-                            if (!p.equalizer.enabled) {
-                              unawaited(p.equalizer.setEnabled(true));
-                            }
-                            setState(() {});
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    title: Text(c.tr('Equalizer', 'المعادل')),
-                    value: p.equalizer.enabled,
-                    onChanged: (v) {
-                      p.equalizer.setEnabled(v);
-                      setState(() {});
-                    },
-                  ),
-                  if (p.equalizer.enabled)
-                    for (final b in eq.bands)
-                      slider(
-                        '${b.centerFrequency.round()} Hz',
-                        b.gain,
-                        b.setGain,
-                        min: eq.minDecibels,
-                        max: eq.maxDecibels,
-                      ),
-                ],
-              );
-            },
-          ),
           TextButton(
             onPressed: () {
-              e.setPitch(1);
-              e.setSpeed(1);
-              e.setSkipSilenceEnabled(false);
-              p.equalizer.setEnabled(false);
-              p.loudness.setEnabled(false);
-              p.loudness.setTargetGain(0);
+              // Global defaults via Sound Control (was: direct engine
+              // calls); the crossfade reset keeps its previous behavior
+              // and the ReplayGain/SponsorBlock prefs stay untouched. A
+              // per-track override, if any, is left alone — the This
+              // track section has its own clear button.
+              unawaited(p.setGlobalSound(SoundSettings.defaults()));
               p.setCrossfadeSeconds(0);
-              setState(() {});
+              setState(() {
+                _dragValues.clear();
+                _dragBands.clear();
+              });
             },
             child: Text(c.tr('Reset sound', 'إعادة ضبط الصوت')),
           ),
