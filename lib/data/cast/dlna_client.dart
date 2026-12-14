@@ -376,7 +376,10 @@ Future<String> _defaultPost(
   try {
     final request = await client.postUrl(url);
     headers?.forEach((name, value) => request.headers.set(name, value));
-    if (body != null && body.isNotEmpty) request.write(body);
+    if (body != null && body.isNotEmpty) {
+      request.contentLength = utf8.encode(body).length;
+      request.write(body);
+    }
     final response = await request.close();
     final text = await response.transform(utf8.decoder).join();
     if (response.statusCode < 200 || response.statusCode >= 300) {
