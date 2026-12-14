@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state.dart';
 import '../data/backup.dart';
+import '../data/importers.dart';
 import '../data/library.dart' show Library;
 import '../data/studio.dart';
 import '../data/cloud.dart';
@@ -1411,6 +1412,328 @@ class _LocalBackupState extends ConsumerState<_LocalBackup> {
     }
   }
 
+  // --- Import from service (Wave 6) --------------------------------------
+  //
+  // Parsers live in data/importers.dart (pure); this section only picks
+  // a file, confirms, offers a pre-import local backup, applies the
+  // plan against the library, and reports counts.
+
+  (String, String) _importKindLabel(ImportKind kind) => switch (kind) {
+    ImportKind.spotifyHistory => (
+      'Spotify streaming history',
+      'سجل استماع Spotify',
+    ),
+    ImportKind.spotifyLiked => ('Spotify liked songs', 'أغاني Spotify المفضلة'),
+    ImportKind.lastFm => ('Last.fm scrobbles', 'سجلات استماع Last.fm'),
+    ImportKind.listenBrainz => (
+      'ListenBrainz listens',
+      'استماعات ListenBrainz',
+    ),
+    ImportKind.listenBrainzPlaylist => (
+      'ListenBrainz playlist',
+      'قائمة ListenBrainz',
+    ),
+    ImportKind.youtubeHistory => (
+      'YouTube watch history',
+      'سجل مشاهدات YouTube',
+    ),
+    ImportKind.youtubeLiked => (
+      'YouTube liked videos',
+      'فيديوهات YouTube المفضلة',
+    ),
+    ImportKind.appleMusic => (
+      'Apple Music play history',
+      'سجل تشغيل Apple Music',
+    ),
+    ImportKind.unknown => ('Unknown format', 'تنسيق غير معروف'),
+  };
+
+  Future<bool?> _confirmServiceImport(ImportPlan plan) {
+    final (kindEn, kindAr) = _importKindLabel(plan.source);
+    final lines = <String>[
+      context.tr(kindEn, kindAr),
+      context.tr(
+        'Found ${plan.listens.length} listens, ${plan.likedKeys.length} '
+            'liked songs and ${plan.playlistItemCount} tracks in '
+            '${plan.playlists.length} playlists.',
+        'وُجد ${plan.listens.length} استماعاً و${plan.likedKeys.length} '
+            'أغنية مفضلة و${plan.playlistItemCount} مقطعاً في '
+            '${plan.playlists.length} قائمة.',
+      ),
+      context.tr(
+        'A local backup will be offered before importing. Imported plays '
+            'are stamped with today\'s date (original dates are not stored).',
+        'سيُعرض حفظ نسخة محلية قبل الاستيراد. تُختم الاستماعات المستوردة '
+            'بتاريخ اليوم ولا تُحفظ تواريخها الأصلية.',
+      ),
+    ];
+    return showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(context.tr('Import from service?', 'الاستيراد من خدمة؟')),
+        content: Text(lines.join('\n')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d),
+            child: Text(context.tr('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(context.tr('Import', 'استيراد')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Best-effort safety snapshot (same sections as [_export]) offered
+  /// via a save dialog before a service import is applied. Returns
+  /// false when the user cancels the save or collection fails, in
+  /// which case the import is aborted rather than applied blind.
+  Future<bool> _offerPreImportBackup() async {
+    try {
+      final bytes = await createBackup(sectionsData: await _collect());
+      if (!mounted) return false;
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final saved = await FilePicker.saveFile(
+        dialogTitle: context.tr(
+          'Save pre-import backup',
+          'حفظ نسخة قبل الاستيراد',
+        ),
+        fileName:
+            'sonata-pre-import-${now.year}-${two(now.month)}-${two(now.day)}.sonatabak',
+        bytes: bytes,
+      );
+      return saved != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Applies a parsed plan. Returns the (EN, AR) report text.
+  ///
+  /// Matching is by [matchKey] against an in-memory index over
+  /// `device()` plus every shelf track. Unmatched listens carrying a
+  /// YouTube video id become `youtube:` stub tracks (cached by
+  /// `Library.record`); other unmatched listens are skipped. Plays go
+  /// through `Library.record(track, seconds)` ONE row per listen, with
+  /// `playedSec ?? durationSec ?? 30` seconds — but `record` stamps
+  /// rows with *now* and has no stamp override, so the original
+  /// `listenedAtMs` is lost (documented in the confirm/report text).
+  Future<(String, String)> _applyServiceImport(ImportPlan plan) async {
+    final db = ref.read(library);
+    final listsNow = await db.lists();
+    final index = <String, Track>{};
+    final titleIndex = <String, Track?>{};
+    void indexTrack(Track t) {
+      index.putIfAbsent(matchKey(t.artist, t.title), () => t);
+      final part = normalizeMatchPart(t.title);
+      if (part.isEmpty) return;
+      if (!titleIndex.containsKey(part)) {
+        titleIndex[part] = t;
+      } else if (titleIndex[part] case final existing?
+          when existing.id != t.id) {
+        titleIndex[part] = null; // Ambiguous title: no title-only match.
+      }
+    }
+
+    for (final t in await db.device()) {
+      indexTrack(t);
+    }
+    for (final tracks in listsNow.values) {
+      for (final t in tracks) {
+        indexTrack(t);
+      }
+    }
+
+    final createdStubIds = <String>{};
+    (Track, bool)? resolve(ImportedListen item) {
+      final exact = index[matchKey(item.artist, item.title)];
+      if (exact != null) return (exact, false);
+      if ((item.artist ?? '').trim().isEmpty) {
+        final byTitle = titleIndex[normalizeMatchPart(item.title)];
+        if (byTitle != null) return (byTitle, false);
+      }
+      final videoId = item.videoId;
+      if (videoId != null) {
+        final stub = Track.youtube({
+          'videoId': videoId,
+          'title': item.title ?? 'Unknown title',
+          'author': item.artist ?? 'Unknown artist',
+        });
+        if (stub != null) {
+          indexTrack(stub);
+          return (stub, createdStubIds.add(stub.id));
+        }
+      }
+      return null;
+    }
+
+    var matched = 0, stubbed = 0, skipped = 0;
+    for (final item in plan.listens) {
+      final resolved = resolve(item);
+      if (resolved == null) {
+        skipped++;
+        continue;
+      }
+      final (track, isNewStub) = resolved;
+      final seconds = item.playedSec ?? item.durationSec ?? 30;
+      await db.record(track, seconds);
+      if (isNewStub) {
+        stubbed++;
+      } else {
+        matched++;
+      }
+    }
+    if (plan.listens.isNotEmpty) ref.invalidate(history(0));
+
+    var likedAdded = 0, likedSkipped = 0;
+    final existingLikes = listsNow[Library.likes] ?? const <Track>[];
+    final mergedLikes = [...existingLikes];
+    final likeIds = {for (final t in existingLikes) t.id};
+    for (final key in plan.likedKeys) {
+      final track = index[key];
+      if (track == null) {
+        likedSkipped++;
+        continue;
+      }
+      if (likeIds.add(track.id)) {
+        mergedLikes.add(track);
+        likedAdded++;
+      }
+    }
+    if (likedAdded > 0) {
+      await ref.read(shelves.notifier).save(Library.likes, mergedLikes);
+      listsNow[Library.likes] = mergedLikes;
+    }
+
+    var playlistsSaved = 0, playlistsCreated = 0;
+    var playlistAdded = 0, playlistSkipped = 0;
+    List<Track> existingFor(String name) {
+      final wanted = name.trim().toLowerCase();
+      for (final e in listsNow.entries) {
+        if (e.key.trim().toLowerCase() == wanted) return e.value;
+      }
+      return const [];
+    }
+
+    for (final playlist in plan.playlists) {
+      final name = playlist.name.trim();
+      if (name.isEmpty || name == Library.session) {
+        playlistSkipped += playlist.items.length;
+        continue;
+      }
+      final hadExisting = listsNow.keys.any(
+        (k) => k.trim().toLowerCase() == name.toLowerCase(),
+      );
+      final existing = name == Library.likes ? mergedLikes : existingFor(name);
+      final merged = [...existing];
+      final ids = {for (final t in existing) t.id};
+      for (final item in playlist.items) {
+        final resolved = resolve(item);
+        if (resolved == null) {
+          playlistSkipped++;
+          continue;
+        }
+        if (ids.add(resolved.$1.id)) {
+          merged.add(resolved.$1);
+          playlistAdded++;
+        }
+      }
+      if (merged.isEmpty) continue;
+      await ref.read(shelves.notifier).save(name, merged);
+      listsNow[name] = merged;
+      playlistsSaved++;
+      if (!hadExisting) playlistsCreated++;
+    }
+
+    return (
+      'Imported: $matched matched plays, $stubbed new YouTube tracks, '
+          '$skipped skipped plays; $likedAdded liked songs added '
+          '($likedSkipped not found); $playlistsSaved playlists updated '
+          '($playlistsCreated new, $playlistAdded tracks added, '
+          '$playlistSkipped skipped). Plays are stamped with today\'s date.',
+      'تم الاستيراد: $matched استماعاً مطابقاً، $stubbed مقطع يوتيوب جديداً، '
+          '$skipped استماعاً متخطى؛ أُضيفت $likedAdded أغنية مفضلة '
+          '($likedSkipped غير موجودة)؛ حُدّثت $playlistsSaved قائمة '
+          '($playlistsCreated جديدة، أُضيف $playlistAdded مقطعاً، '
+          'تُخطي $playlistSkipped). تُختم الاستماعات بتاريخ اليوم.',
+    );
+  }
+
+  Future<void> _showImportReport(String en, String ar) => showDialog<void>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text(context.tr('Import complete', 'اكتمل الاستيراد')),
+      content: SingleChildScrollView(child: Text(context.tr(en, ar))),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(d),
+          child: Text(context.tr('Done', 'تم')),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _importFromService() async {
+    setState(() => _busy = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json', 'csv', 'html', 'htm'],
+        dialogTitle: context.tr('Choose an export file', 'اختر ملف تصدير'),
+      );
+      if (picked.isEmpty || !mounted) return;
+      final fileName = picked.first.name;
+      final bytes = await picked.first.readAsBytes();
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        context.notice(context.tr('That file is empty.', 'ذلك الملف فارغ.'));
+        return;
+      }
+      final plan = parseImport(bytes, fileName: fileName);
+      if (!mounted) return;
+      if (plan.isEmpty) {
+        context.notice(
+          context.tr(
+            'No listens, liked songs or playlists were found in that '
+                'file. Supported: Spotify, Last.fm, ListenBrainz, YouTube '
+                'Takeout and Apple Music exports (JSON, CSV or HTML).',
+            'لم يُعثر على استماعات أو أغانٍ مفضلة أو قوائم في ذلك الملف. '
+                'المدعوم: تصديرات Spotify وLast.fm وListenBrainz وYouTube '
+                'وApple Music بصيغ JSON وCSV وHTML.',
+          ),
+        );
+        return;
+      }
+      if (await _confirmServiceImport(plan) != true || !mounted) return;
+      if (await _offerPreImportBackup() != true) {
+        if (mounted) {
+          context.notice(
+            context.tr(
+              'Import cancelled: pre-import backup not saved.',
+              'أُلغي الاستيراد: لم تُحفظ النسخة السابقة للاستيراد.',
+            ),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      final (en, ar) = await _applyServiceImport(plan);
+      if (!mounted) return;
+      await _showImportReport(en, ar);
+    } catch (_) {
+      if (mounted) {
+        context.notice(
+          context.tr('Import from service failed', 'فشل الاستيراد من الخدمة'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext c) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1457,6 +1780,11 @@ class _LocalBackupState extends ConsumerState<_LocalBackup> {
             onPressed: _busy ? null : _import,
             icon: const Icon(Icons.file_download_outlined),
             label: Text(c.tr('Import local backup', 'استيراد نسخة محلية')),
+          ),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _importFromService,
+            icon: const Icon(Icons.playlist_add),
+            label: Text(c.tr('Import from service', 'استيراد من خدمة')),
           ),
         ],
       ),
