@@ -19,6 +19,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
@@ -70,6 +71,47 @@ const String kCrossfadeSecondsKey = 'crossfadeSeconds';
 const String kReplayGainEnabledKey = 'replayGainEnabled';
 const String kLoopModePrefsKey = 'loopMode';
 const String kShufflePrefsKey = 'shuffleOn';
+
+/// Persisted taste-skip counts (JSON `{trackId: count}`): the signal
+/// [TasteInput.skips] always lacked. Written by the Conductor on
+/// manual early skips; read by Home's taste shelf.
+const String kTasteSkipsPrefsKey = 'taste.skips.v1';
+
+/// A manual skip counts as an early skip when the track played less
+/// than this long (and at least [_kTasteSkipMinMs]).
+const int kTasteSkipEarlyMs = 10000;
+const int _kTasteSkipMinMs = 1000;
+
+/// Cap on persisted skip entries (oldest insertion order dropped).
+const int kTasteSkipsMaxEntries = 500;
+
+/// Decodes persisted taste-skip counts; tolerant of missing/corrupt
+/// payloads (empty map) and non-integer values (dropped).
+Map<String, int> decodeTasteSkips(String? raw) {
+  if (raw == null || raw.isEmpty) return const {};
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return const {};
+    return {
+      for (final entry in decoded.entries)
+        if (entry.value is int && (entry.value as int) > 0)
+          '${entry.key}': entry.value as int,
+    };
+  } catch (_) {
+    return const {};
+  }
+}
+
+/// Returns [skips] with [id]'s count incremented, capped at
+/// [kTasteSkipsMaxEntries] entries (earliest-inserted dropped).
+Map<String, int> bumpTasteSkip(Map<String, int> skips, String id) {
+  final next = Map<String, int>.of(skips);
+  next[id] = (next[id] ?? 0) + 1;
+  while (next.length > kTasteSkipsMaxEntries) {
+    next.remove(next.keys.first);
+  }
+  return next;
+}
 
 /// ReplayGain amplitude factor for [db] decibels: `10^(db/20)`, with
 /// 0 dB (unknown) mapping to 1.0 and the result clamped to `0.1..10`.
@@ -609,6 +651,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   @override
   Future<void> skipToNext() async {
     if (!_hasNext) return;
+    _noteTasteSkip();
     final target = index >= tracks.length - 1 ? 0 : index + 1;
     final wraps = target == 0 && index == tracks.length - 1;
     // _fadeSkipTo resolves the effective transition spec for this
@@ -634,6 +677,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       return;
     }
     if (!_hasPrevious) return;
+    _noteTasteSkip();
     final target = index <= 0 ? tracks.length - 1 : index - 1;
     final wraps = target == tracks.length - 1 && index == 0;
     await _fadeSkipTo(
@@ -652,6 +696,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   @override
   Future<void> skipToQueueItem(int index) async {
     if (index < 0 || index >= tracks.length || index == this.index) return;
+    _noteTasteSkip();
     await _fadeSkipTo(index, hardSkip: () => engine.seekToIndex(index));
     _publish();
   }
@@ -1618,6 +1663,27 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _playedMs = 0;
     _lastPosition = null;
     return taken;
+  }
+
+  /// Persisted taste-skip counts for the Home taste shelf.
+  Map<String, int> tasteSkips() =>
+      decodeTasteSkips(prefs.getString(kTasteSkipsPrefsKey));
+
+  /// Records an early manual skip of the current track for the taste
+  /// learner: played at least [_kTasteSkipMinMs] but less than
+  /// [kTasteSkipEarlyMs] (or the first quarter of a short track).
+  /// Natural track-end advances and SponsorBlock segment skips never
+  /// reach here — only the manual skip entry points call this.
+  void _noteTasteSkip() {
+    final id = _listenTrackId;
+    if (id == null || id.isEmpty) return;
+    final durationMs = _effectiveDuration()?.inMilliseconds ?? 0;
+    final earlyMs = durationMs > 0
+        ? min(kTasteSkipEarlyMs, durationMs ~/ 4)
+        : kTasteSkipEarlyMs;
+    if (_playedMs < _kTasteSkipMinMs || _playedMs >= earlyMs) return;
+    final next = bumpTasteSkip(tasteSkips(), id);
+    unawaited(prefs.setString(kTasteSkipsPrefsKey, jsonEncode(next)));
   }
 
   Future<void> _flushListen() async {

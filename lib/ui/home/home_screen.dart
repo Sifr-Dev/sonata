@@ -148,12 +148,13 @@ class HomeScreen extends ConsumerWidget {
     // For-you taste shelf (lib/domain/taste.dart): same inputs and
     // providers as the mixes above, recomputed fresh per build. The
     // profile is built once here for the per-card top-reason labels;
-    // tasteShelf rebuilds it internally for the ranking. Skips are
-    // not wired yet (no conductor skip signal exists — see TasteInput).
+    // tasteShelf rebuilds it internally for the ranking. Skip counts
+    // come from the Conductor's persisted early-skip signal.
     final tasteInput = TasteInput(
       tracks: tracks,
       listens: listensById,
       favouriteIds: favouriteIds,
+      skips: ref.read(conductorProvider).tasteSkips(),
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     final tasteProfile = buildTasteProfile(tasteInput);

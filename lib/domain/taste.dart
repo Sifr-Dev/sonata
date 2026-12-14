@@ -31,15 +31,15 @@
 /// counts collection tracks that were both played (`count > 0`) and
 /// favourited.
 ///
-/// Skips: there is no skip data source yet (conductor skip tracking is
-/// future work), so [TasteInput.skips] defaults to empty and home
-/// wiring passes none. The optional map is already honoured above as a
-/// mild damp so a future conductor-fed signal needs no API change.
+/// Skips: per-track early-skip counts recorded by the Conductor on
+/// manual skips (played <10s or <25% of the track) and persisted in
+/// prefs (`taste.skips.v1`); Home passes them via
+/// `Conductor.tasteSkips()`. Each skip damps the track's score by
+/// `1 + log1p(skips)` — a mild signal, never a hard exclusion.
 ///
 /// v2 candidates (not in v1): embedding/neighbour affinity in place of
 /// (or alongside) genre/artist buckets, completion ratio from
-/// `ListenAgg.seconds` vs track length, hourly/contextual taste, and a
-/// real per-skip-event signal from the conductor.
+/// `ListenAgg.seconds` vs track length, hourly/contextual taste.
 library;
 
 import 'dart:math';
@@ -201,10 +201,9 @@ class TasteInput {
   /// Reference instant in epoch milliseconds (recency decay anchor).
   final int nowMs;
 
-  /// Per-track skip counts. No data source exists yet (future signal
-  /// from conductor skip tracking); defaults to empty (= no effect).
-  /// When present in v1, a track's affinity contribution is damped by
-  /// `1 + log1p(skips)`.
+  /// Per-track early-skip counts from the Conductor (prefs
+  /// `taste.skips.v1`); empty = no effect. A track's affinity
+  /// contribution is damped by `1 + log1p(skips)`.
   final Map<String, int> skips;
 }
 

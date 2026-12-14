@@ -714,6 +714,58 @@ void main() {
       expect(conductor.current, a);
     });
 
+    test('early manual skip records a taste skip; late/end do not', () async {
+      final a = _device(1);
+      final b = _device(2);
+      final c = _device(3);
+      await conductor.start([a, b, c], 0);
+      await _pump();
+
+      // Play a for ~5s (position deltas must stay under 2s to count).
+      for (var s = 1; s <= 5; s++) {
+        engine.emitPosition(Duration(seconds: s));
+        await _pump();
+      }
+      await conductor.skipToNext();
+      await _pump();
+      expect(conductor.tasteSkips()[a.id], 1);
+
+      // Play b for ~30s, then skip: past the early threshold, no record.
+      for (var s = 1; s <= 30; s++) {
+        engine.emitPosition(Duration(seconds: s));
+        await _pump();
+      }
+      await conductor.skipToNext();
+      await _pump();
+      expect(conductor.tasteSkips()[b.id], isNull);
+      expect(conductor.tasteSkips()[a.id], 1);
+
+      // Natural track end on c is not a skip either.
+      for (var s = 1; s <= 5; s++) {
+        engine.emitPosition(Duration(seconds: s));
+        await _pump();
+      }
+      await engine.simulateTrackEnd();
+      await _pump();
+      // simulateTrackEnd at the last index does not advance; still,
+      // no skip may be recorded for c via any path above.
+      expect(conductor.tasteSkips()[c.id], isNull);
+    });
+
+    test('taste skip helpers decode/bump/cap', () {
+      expect(decodeTasteSkips(null), isEmpty);
+      expect(decodeTasteSkips('not json'), isEmpty);
+      expect(decodeTasteSkips('{"a":2,"b":"x","c":0,"d":-1}'), {'a': 2});
+      expect(bumpTasteSkip({'a': 1}, 'a'), {'a': 2});
+      expect(bumpTasteSkip({'a': 1}, 'b'), {'a': 1, 'b': 1});
+      final capped = bumpTasteSkip({
+        for (var i = 0; i < kTasteSkipsMaxEntries; i++) 't$i': 1,
+      }, 'tNew');
+      expect(capped, hasLength(kTasteSkipsMaxEntries));
+      expect(capped.containsKey('t0'), isFalse);
+      expect(capped['tNew'], 1);
+    });
+
     test(
       'queue edits keep conductor + engine order in sync and persist',
       () async {
