@@ -39,11 +39,11 @@
             </intent-filter>
         </activity>
         <!-- Android TV entrypoint. Same theme/config as MainActivity.
-             ONE intent-filter carries MAIN + LAUNCHER + LEANBACK_LAUNCHER,
-             so this also shows a phone launcher icon (accepted/documented
-             for v1). The activity only overrides getInitialRoute() ->
-             "/tv" on the shared cached engine; see TvActivity.kt and
-             lib/tv_main.dart. -->
+             LEANBACK_LAUNCHER only (no phone LAUNCHER category), so
+             phones show a single Sonata icon and TVs show Sonata in
+             the leanback launcher. The activity only overrides
+             getInitialRoute() -> "/tv" on the shared cached engine;
+             see TvActivity.kt and lib/tv_main.dart. -->
         <activity
             android:name=".TvActivity"
             android:banner="@drawable/tv_banner"
@@ -60,7 +60,6 @@
               />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
