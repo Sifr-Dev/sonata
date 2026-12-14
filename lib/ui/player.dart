@@ -11,6 +11,7 @@ import '../audio/conductor.dart';
 import '../audio/eq_presets.dart';
 import '../data/catalog.dart' show Failure;
 import '../data/library.dart' show Library;
+import '../domain/chapters.dart';
 import '../domain/lyrics.dart';
 import '../domain/track.dart';
 import '../domain/verse.dart';
@@ -741,83 +742,290 @@ class _TransportRow extends StatelessWidget {
   }
 }
 
+/// Track in the conductor queue with [trackId], or null when it is no
+/// longer queued (the id-keyed chapters provider below then has no
+/// source/duration to work with and falls back to persisted chapters).
+Track? _trackById(Conductor p, String trackId) {
+  for (final track in p.tracks) {
+    if (track.id == trackId) return track;
+  }
+  return p.current?.id == trackId ? p.current : null;
+}
+
+/// Chapters for a track id, fetched lazily by the player layer (defined
+/// here, not in `state.dart`, so the conductor stays untouched):
+///
+///  * manual chapters persisted by a future editing UI as JSON under the
+///    preferences key `chapters.<trackId>` win when present and valid
+///    (sorted by start, ends filled from the track duration when known);
+///  * otherwise YouTube tracks fetch description chapters via
+///    `YoutubeStreams.fetchChapters`;
+///  * anything else (or every fetch failing) yields `[]`, which hides the
+///    Chapters button and draws no seekbar ticks.
+final _trackChapters = FutureProvider.autoDispose.family<List<Chapter>, String>(
+  (ref, trackId) async {
+    final p = ref.watch(conductor);
+    final track = _trackById(p, trackId);
+    final durationMs = track != null && track.ms > 0 ? track.ms : null;
+    final manual = chaptersFromJson(p.prefs.getString('chapters.$trackId'));
+    if (manual.isNotEmpty) {
+      final sorted = [...manual]
+        ..sort((a, b) => a.startMs.compareTo(b.startMs));
+      return withEnds(sorted, durationMs);
+    }
+    if (track == null || track.source != Source.youtube) return const [];
+    final fetched = await p.streams.fetchChapters(
+      track.id.substring('youtube:'.length),
+    );
+    if (fetched.isEmpty) return const [];
+    return withEnds(fetched, durationMs);
+  },
+);
+
 /// Divider plus bookmark/lyrics/loop/sleep actions, shared by the classic
-/// controls and the lyricsFirst layout.
-class _ActionRow extends StatelessWidget {
+/// controls and the lyricsFirst layout. The Chapters button appears only
+/// when [_trackChapters] has chapters for the current track.
+class _ActionRow extends ConsumerWidget {
   const _ActionRow(this.p, this.t);
   final Conductor p;
   final Track t;
   @override
-  Widget build(BuildContext c) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const Divider(),
-      Wrap(
-        alignment: WrapAlignment.spaceEvenly,
-        children: [
-          IconButton(
-            tooltip: c.tr('Bookmark', 'إشارة مرجعية'),
-            icon: const Icon(Icons.bookmark_add_outlined),
-            onPressed: () async {
-              await p.bookmark();
-              if (c.mounted) {
-                c.notice(
-                  '${c.tr('Bookmark', 'إشارة مرجعية')} · ${clock(p.engine.position)}',
-                );
-              }
-            },
-          ),
-          if (!t.live)
-            TextButton.icon(
-              onPressed: () => c.push('/lyrics', extra: t),
-              icon: const Icon(Icons.lyrics_outlined),
-              label: Text(c.tr('Lyrics', 'الكلمات')),
+  Widget build(BuildContext c, WidgetRef ref) {
+    final chapters = t.live
+        ? const <Chapter>[]
+        : ref.watch(_trackChapters(t.id)).value ?? const <Chapter>[];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Divider(),
+        Wrap(
+          alignment: WrapAlignment.spaceEvenly,
+          children: [
+            IconButton(
+              tooltip: c.tr('Bookmark', 'إشارة مرجعية'),
+              icon: const Icon(Icons.bookmark_add_outlined),
+              onPressed: () async {
+                await p.bookmark();
+                if (c.mounted) {
+                  c.notice(
+                    '${c.tr('Bookmark', 'إشارة مرجعية')} · ${clock(p.engine.position)}',
+                  );
+                }
+              },
             ),
-          if (!t.live)
-            TextButton(
-              onPressed: p.loopPoints,
-              child: Text(
-                p.pointA == null
-                    ? 'A – B'
-                    : p.pointB == null
-                    ? '${clock(p.pointA!)} – B'
-                    : '${clock(p.pointA!)} – ${clock(p.pointB!)} ×',
+            if (!t.live)
+              TextButton.icon(
+                onPressed: () => c.push('/lyrics', extra: t),
+                icon: const Icon(Icons.lyrics_outlined),
+                label: Text(c.tr('Lyrics', 'الكلمات')),
               ),
-            ),
-          TextButton.icon(
-            icon: const Icon(Icons.bedtime_outlined),
-            label: Text(
-              p.sleepAt == null
-                  ? c.tr('Sleep', 'النوم')
-                  : TimeOfDay.fromDateTime(p.sleepAt!).format(c),
-            ),
-            onPressed: () => showModalBottomSheet(
-              context: c,
-              builder: (s) => SafeArea(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final m in [15, 30, 45, 60, 90, 0])
-                      ListTile(
-                        title: Text(
-                          m == 0
-                              ? c.tr('Cancel timer', 'إلغاء المؤقت')
-                              : c.tr('$m minutes', '$m دقيقة'),
+            if (!t.live && chapters.isNotEmpty)
+              TextButton.icon(
+                onPressed: () => showModalBottomSheet(
+                  context: c,
+                  builder: (s) => _ChaptersSheet(p, chapters),
+                ),
+                icon: const Icon(Icons.list),
+                label: Text(c.tr('Chapters', 'الفصول')),
+              ),
+            if (!t.live)
+              TextButton(
+                onPressed: p.loopPoints,
+                child: Text(
+                  p.pointA == null
+                      ? 'A – B'
+                      : p.pointB == null
+                      ? '${clock(p.pointA!)} – B'
+                      : '${clock(p.pointA!)} – ${clock(p.pointB!)} ×',
+                ),
+              ),
+            TextButton.icon(
+              icon: const Icon(Icons.bedtime_outlined),
+              label: Text(
+                p.sleepAt == null
+                    ? c.tr('Sleep', 'النوم')
+                    : TimeOfDay.fromDateTime(p.sleepAt!).format(c),
+              ),
+              onPressed: () => showModalBottomSheet(
+                context: c,
+                builder: (s) => SafeArea(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final m in [15, 30, 45, 60, 90, 0])
+                        ListTile(
+                          title: Text(
+                            m == 0
+                                ? c.tr('Cancel timer', 'إلغاء المؤقت')
+                                : c.tr('$m minutes', '$m دقيقة'),
+                          ),
+                          onTap: () {
+                            p.sleep(m);
+                            Navigator.pop(s);
+                          },
                         ),
-                        onTap: () {
-                          p.sleep(m);
-                          Navigator.pop(s);
-                        },
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Chapters bottom sheet: every chapter with tap-to-seek, the playing
+/// chapter highlighted (following the position stream, like the lyrics
+/// view), auto-scroll to it, and previous/next-chapter buttons in the
+/// header (the [prevChapter] 3-second restart rule applies). Row taps
+/// seek via `Conductor.seek` and close the sheet; header prev/next stay.
+///
+/// V1 scope: sheet-only navigation prev/next. Long-pressing the seekbar
+/// to jump chapters and manual-chapter editing are future waves.
+class _ChaptersSheet extends StatefulWidget {
+  const _ChaptersSheet(this.p, this.chapters);
+
+  final Conductor p;
+  final List<Chapter> chapters;
+
+  @override
+  State<_ChaptersSheet> createState() => _ChaptersSheetState();
+}
+
+class _ChaptersSheetState extends State<_ChaptersSheet> {
+  final _controller = ScrollController();
+  StreamSubscription<Duration>? _posSub;
+  int _lastActive = -1;
+  DateTime _pauseFollowUntil = DateTime(2000);
+
+  @override
+  void initState() {
+    super.initState();
+    _posSub = widget.p.engine.positionStream.listen((pos) {
+      final active = chapterAt(widget.chapters, pos.inMilliseconds);
+      if (active == _lastActive || active < 0) return;
+      _lastActive = active;
+      if (DateTime.now().isBefore(_pauseFollowUntil)) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.hasClients) return;
+        final target =
+            (active * 72 - _controller.position.viewportDimension * 0.4)
+                .clamp(0.0, _controller.position.maxScrollExtent)
+                .toDouble();
+        _controller.animateTo(
+          target,
+          duration: const Duration(milliseconds: 300),
+          curve: sifrEaseOut,
+        );
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final p = widget.p;
+    final chapters = widget.chapters;
+    void seekTo(int index) {
+      if (index < 0 || index >= chapters.length) return;
+      p.seek(Duration(milliseconds: chapters[index].startMs));
+    }
+
+    return StreamBuilder<Duration>(
+      stream: p.engine.positionStream,
+      initialData: p.engine.position,
+      builder: (c, snap) {
+        final posMs = snap.data?.inMilliseconds ?? 0;
+        final active = chapterAt(chapters, posMs);
+        final prev = prevChapter(chapters, posMs);
+        final next = nextChapter(chapters, posMs);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Text(
+                      c.tr('Chapters', 'الفصول'),
+                      style: c.type.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: c.tr('Previous chapter', 'الفصل السابق'),
+                    onPressed: prev < 0 ? null : () => seekTo(prev),
+                    icon: const Icon(Icons.skip_previous_rounded),
+                  ),
+                  IconButton(
+                    tooltip: c.tr('Next chapter', 'الفصل التالي'),
+                    onPressed: next < 0 ? null : () => seekTo(next),
+                    icon: const Icon(Icons.skip_next_rounded),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+              Flexible(
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (n is UserScrollNotification) {
+                      _pauseFollowUntil = DateTime.now().add(
+                        const Duration(seconds: 3),
+                      );
+                    }
+                    return false;
+                  },
+                  child: ListView.builder(
+                    controller: _controller,
+                    shrinkWrap: true,
+                    itemCount: chapters.length,
+                    itemBuilder: (c, i) {
+                      final chapter = chapters[i];
+                      final isActive = i == active;
+                      return ListTile(
+                        selected: isActive,
+                        selectedTileColor: c.colors.primary.withValues(
+                          alpha: 0.12,
+                        ),
+                        leading: Icon(
+                          isActive
+                              ? Icons.play_circle_filled
+                              : Icons.circle_outlined,
+                          color: isActive ? c.colors.primary : c.colors.outline,
+                        ),
+                        title: Text(
+                          chapter.title,
+                          style: c.type.titleSmall?.copyWith(
+                            color: isActive ? c.colors.primary : null,
+                            fontWeight: isActive ? FontWeight.bold : null,
+                          ),
+                        ),
+                        subtitle: Text(
+                          clock(Duration(milliseconds: chapter.startMs)),
+                        ),
+                        onTap: () {
+                          seekTo(i);
+                          Navigator.pop(c);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    ],
-  );
+        );
+      },
+    );
+  }
 }
 
 class _Seek extends ConsumerStatefulWidget {
@@ -855,6 +1063,9 @@ class _SeekState extends ConsumerState<_Seek> {
     final marks = track != null
         ? (ref.watch(bookmarks(track.id)).value ?? const <int>[])
         : const <int>[];
+    final chapters = track != null
+        ? ref.watch(_trackChapters(track.id)).value ?? const <Chapter>[]
+        : const <Chapter>[];
     return StreamBuilder(
       stream: engine.positionStream,
       initialData: engine.position,
@@ -908,6 +1119,13 @@ class _SeekState extends ConsumerState<_Seek> {
                           c.colors.primary,
                           c.colors.onSurfaceVariant.withValues(alpha: 0.35),
                           marks: [for (final m in marks) ms > 0 ? m / ms : 0.0],
+                          chapterFractions: [
+                            for (final chapter in chapters)
+                              if (ms > 0 &&
+                                  chapter.startMs > 0 &&
+                                  chapter.startMs < ms)
+                                chapter.startMs / ms,
+                          ],
                         ),
                       ),
                     ),
@@ -936,11 +1154,16 @@ class _BarsPainter extends CustomPainter {
     this.played,
     this.rest, {
     this.marks = const [],
+    this.chapterFractions = const [],
   });
   final List<double> bars;
   final double progress;
   final Color played, rest;
   final List<double> marks;
+
+  /// Chapter boundary fractions of the total width (0..1). Empty (the
+  /// default) keeps the pre-chapters rendering exactly.
+  final List<double> chapterFractions;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -968,11 +1191,38 @@ class _BarsPainter extends CustomPainter {
       final x = f.clamp(0.0, 1.0) * size.width;
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
     }
+    // Chapter boundaries: short filled ticks hanging from the top edge,
+    // distinct from the full-height bookmark lines above. Fractions at
+    // the very start/end are skipped (nothing to delimit there).
+    paint.color = played;
+    paint.style = PaintingStyle.fill;
+    for (final f in chapterFractions) {
+      if (f <= 0 || f >= 1) continue;
+      final x = f * size.width;
+      final tick = Path()
+        ..moveTo(x - 3, 0)
+        ..lineTo(x + 3, 0)
+        ..lineTo(x, 6)
+        ..close();
+      canvas.drawPath(tick, paint);
+    }
+  }
+
+  static bool _sameFractions(List<double> a, List<double> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
   bool shouldRepaint(_BarsPainter old) =>
-      old.progress != progress || !identical(old.bars, bars);
+      old.progress != progress ||
+      !identical(old.bars, bars) ||
+      !_sameFractions(old.marks, marks) ||
+      !_sameFractions(old.chapterFractions, chapterFractions);
 }
 
 class QueueView extends ConsumerWidget {

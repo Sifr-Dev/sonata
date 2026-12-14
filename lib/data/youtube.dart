@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import 'package:flutter/foundation.dart' show kReleaseMode, debugPrint;
 
+import '../domain/chapters.dart';
 import '../domain/track.dart';
 
 typedef Segment = ({int start, int end, String uuid});
@@ -537,6 +538,36 @@ class YoutubeStreams {
     return null;
   }
 
+  /// Fetches chapters written in the video description, if any.
+  ///
+  /// Chapters are description text, not player-response data, so this
+  /// deliberately does not go through the warmed-session `_player` path:
+  /// it GETs the watch page with the browser UA used by [_ensureSession]
+  /// (plain response, 10 s timeout), extracts the description JSON string
+  /// (see [extractVideoDescription]), and parses it with
+  /// [parseChaptersFromDescription]. Best-effort: any failure (network,
+  /// bot wall, no description, no chapter lines) returns `[]`.
+  Future<List<Chapter>> fetchChapters(String videoId) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return const [];
+    try {
+      final response = await http.get(
+        'https://www.youtube.com/watch?v=$videoId',
+        options: Options(
+          headers: {'User-Agent': _browserUa},
+          responseType: ResponseType.plain,
+          receiveTimeout: const Duration(seconds: 10),
+        ),
+      );
+      final html = response.data as String? ?? '';
+      if (html.isEmpty) return const [];
+      final description = extractVideoDescription(html);
+      if (description == null || description.isEmpty) return const [];
+      return parseChaptersFromDescription(description);
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<String?> _invidious(String videoId) async {
     for (final base in _invidiousBases) {
       try {
@@ -969,6 +1000,72 @@ int ytLengthSeconds(String label) {
 /// Extracts the visitorData token from a watch/embed page HTML.
 String? extractVisitorData(String html) =>
     RegExp(r'"visitorData":"([^"]+)"').firstMatch(html)?.group(1);
+
+/// Extracts the full video description text from watch-page HTML.
+///
+/// Two JSON-embedded shapes are probed, in order:
+///
+///  * `"shortDescription":"..."` (the `videoDetails` field, the complete
+///    authored description), and
+///  * `"description":{"simpleText":"..."}` (the description renderer's
+///    plain-text form).
+///
+/// Values are JSON string content (escape sequences still encoded); the
+/// capture pattern honours `\"`/`\\` pairs so escaped quotes do not end the
+/// match early, and the result is unescaped via [jsonDecode] with a manual
+/// single-pass fallback. The first non-empty match wins; pages carrying
+/// only the runs-form description (`"description":{"runs":[...]}`) or no
+/// description at all yield null. Shape variance is the known risk here:
+/// the watch page ships several description copies and a future layout can
+/// drop or truncate either field, in which case callers get no chapters
+/// (best-effort by design).
+String? extractVideoDescription(String html) {
+  final patterns = [
+    RegExp(r'"shortDescription"\s*:\s*"((?:\\.|[^"\\])*)"'),
+    RegExp(r'"description"\s*:\s*\{\s*"simpleText"\s*:\s*"((?:\\.|[^"\\])*)"'),
+  ];
+  for (final pattern in patterns) {
+    for (final match in pattern.allMatches(html)) {
+      final decoded = _decodeJsonStringContent(match.group(1)!);
+      if (decoded != null && decoded.trim().isNotEmpty) return decoded;
+    }
+  }
+  return null;
+}
+
+/// Decodes JSON string content (the inside of a `"..."` literal) back to
+/// the authored text. Falls back to a single-pass escape expansion when
+/// [jsonDecode] rejects the content (e.g. a truncated capture).
+String? _decodeJsonStringContent(String content) {
+  try {
+    final decoded = jsonDecode('"$content"');
+    return decoded is String ? decoded : null;
+  } catch (_) {
+    try {
+      return content.replaceAllMapped(
+        RegExp(r'\\(u[0-9a-fA-F]{4}|.)', dotAll: true),
+        (match) {
+          final escape = match.group(1)!;
+          if (escape.startsWith('u')) {
+            return String.fromCharCode(
+              int.parse(escape.substring(1), radix: 16),
+            );
+          }
+          return switch (escape) {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            'b' => '\b',
+            'f' => '\f',
+            _ => escape,
+          };
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
 
 /// Builds a Cookie header value from raw Set-Cookie header strings
 /// (name=value pairs only, attributes dropped).
