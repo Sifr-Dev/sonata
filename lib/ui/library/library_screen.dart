@@ -17,14 +17,17 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' show Random;
 
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../../core/providers.dart';
+import '../../data/import/m3u.dart';
 import '../../core/theme/sonata_tokens.dart';
 import '../../domain/track.dart';
 import '../widgets/cover.dart';
@@ -483,6 +486,75 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     _notice(_tr(arabic, 'Playlist created: $name', 'أُنشئت القائمة: $name'));
   }
 
+  /// Imports an .m3u/.m3u8 file: entries are matched against the
+  /// scanned library (path, then basename, then title/artist),
+  /// unmatched stream URLs become radio tracks, and the result is
+  /// saved as a new playlist.
+  Future<void> _importM3u() async {
+    final arabic = currentIsArabic(ref);
+    final picked = await FilePicker.pickFiles(
+      dialogTitle: _tr(arabic, 'Choose M3U playlist', 'اختر قائمة M3U'),
+      type: FileType.custom,
+      allowedExtensions: const ['m3u', 'm3u8', 'txt'],
+    );
+    if (picked.isEmpty || !mounted) return;
+    final file = picked.first;
+    final bytes = await file.readAsBytes();
+    if (!mounted) return;
+    if (bytes.isEmpty) {
+      _notice(
+        _tr(
+          arabic,
+          'Could not read the selected playlist file',
+          'تعذّرت قراءة ملف القائمة المحدد',
+        ),
+      );
+      return;
+    }
+    String content;
+    try {
+      content = utf8.decode(bytes);
+    } catch (_) {
+      content = latin1.decode(bytes);
+    }
+    final playlist = parseM3u(content);
+    final library = ref.read(collectionProvider).value ?? const <Track>[];
+    final resolved = resolveM3uEntries(playlist.entries, library);
+    if (resolved.tracks.isEmpty) {
+      _notice(
+        _tr(
+          arabic,
+          'No tracks from this playlist were found in your library',
+          'لم يتم العثور على مقاطع من هذه القائمة في مكتبتك',
+        ),
+      );
+      return;
+    }
+    final shelves = ref.read(shelvesProvider).value ?? const {};
+    final taken = {for (final key in shelves.keys) key.toLowerCase()};
+    var name = m3uPlaylistName(file.name, playlist.title);
+    var candidate = name;
+    var suffix = 2;
+    while (taken.contains(candidate.toLowerCase())) {
+      candidate = '$name (${suffix++})';
+    }
+    await saveShelf(ref, candidate, resolved.tracks);
+    if (!mounted) return;
+    setState(() {
+      _openPlaylist = candidate;
+      if (_tabs.index != _tabPlaylists) _tabs.animateTo(_tabPlaylists);
+    });
+    _notice(
+      _tr(
+        arabic,
+        'Imported ${resolved.tracks.length} tracks into $candidate'
+            '${resolved.skipped > 0 ? ' (${resolved.skipped} skipped)' : ''}',
+        'تم استيراد ${resolved.tracks.length} مقطعاً إلى $candidate'
+            '${resolved.skipped > 0 ? ' (تم تخطي ${resolved.skipped})' : ''}',
+      ),
+    );
+  }
+
   Future<void> _deletePlaylist(String name) async {
     final arabic = currentIsArabic(ref);
     final label = shelfDisplayName(name, arabic: arabic);
@@ -575,6 +647,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             tooltip: _tr(arabic, 'New playlist', 'قائمة جديدة'),
             onPressed: _createPlaylist,
             icon: const Icon(Icons.playlist_add_rounded),
+          ),
+          IconButton(
+            tooltip: _tr(arabic, 'Import M3U playlist', 'استيراد قائمة M3U'),
+            onPressed: _importM3u,
+            icon: const Icon(Icons.upload_file_rounded),
           ),
           IconButton(
             tooltip: _tr(arabic, 'Scan library', 'مسح المكتبة'),
