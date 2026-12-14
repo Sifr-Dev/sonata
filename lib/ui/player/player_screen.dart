@@ -38,6 +38,7 @@ import '../../domain/animated_art.dart';
 import '../../domain/track.dart';
 import '../profile/sonata_profile.dart';
 import '../widgets/cover.dart';
+import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
 import 'lyrics_view.dart';
 import 'queue_view.dart';
 import 'seekbar.dart';
@@ -99,6 +100,8 @@ bool trackHasVideo(Track track) =>
         (track.format.toLowerCase().startsWith('video/') ||
             track.id.contains('/video/')));
 
+String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
+
 SonataProfile _profileOf(WidgetRef ref) =>
     ref.watch(settingsProvider).value?.profile ?? const SonataProfile();
 
@@ -144,18 +147,28 @@ Future<void> _toggleLike(
         : [...entries, track];
     await repository.replaceEntries(kLikesList, updated);
   } catch (_) {
-    if (context.mounted) _notice(context, 'Could not update favourites');
+    if (context.mounted) {
+      _notice(
+        context,
+        _tr(
+          currentIsArabic(ref),
+          'Could not update favourites',
+          'تعذر تحديث المفضلة',
+        ),
+      );
+    }
     return;
   }
   ref.invalidate(trackLikedProvider(track.id));
 }
 
-String _sourceLabel(Track track) {
+String _sourceLabel(Track track, {bool arabic = false}) {
   return switch (track.source) {
     TrackSource.device => track.format.toUpperCase().replaceFirst('AUDIO/', ''),
-    TrackSource.radio => 'LIVE RADIO',
+    TrackSource.radio => arabic ? 'راديو مباشر' : 'LIVE RADIO',
+    // Brand/proper names stay in Latin script in both locales.
     TrackSource.youtube => 'YOUTUBE MUSIC',
-    TrackSource.server => 'YOUR SERVER',
+    TrackSource.server => arabic ? 'خادمك' : 'YOUR SERVER',
     TrackSource.archive => 'INTERNET ARCHIVE',
   };
 }
@@ -185,6 +198,9 @@ class PlayerScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(playbackProvider);
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final conductor = ref.watch(conductorProvider);
     final profile = _profileOf(ref);
     final track = conductor.current;
@@ -203,10 +219,10 @@ class PlayerScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Now playing'),
+        title: Text(_tr(arabic, 'Now playing', 'يتم التشغيل الآن')),
         actions: [
           IconButton(
-            tooltip: 'Sound',
+            tooltip: _tr(arabic, 'Sound', 'الصوت'),
             onPressed: () => _openRoute(
               context,
               '/sound',
@@ -218,7 +234,7 @@ class PlayerScreen extends ConsumerWidget {
             icon: const Icon(Icons.equalizer),
           ),
           IconButton(
-            tooltip: 'Queue',
+            tooltip: _tr(arabic, 'Queue', 'قائمة الانتظار'),
             onPressed: () =>
                 _openRoute(context, '/queue', (_) => const QueueView()),
             icon: const Icon(Icons.queue_music),
@@ -494,11 +510,14 @@ class PlayerScreen extends ConsumerWidget {
   }
 }
 
-class _EmptyQueue extends StatelessWidget {
+class _EmptyQueue extends ConsumerWidget {
   const _EmptyQueue();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final theme = Theme.of(context);
     return Center(
       child: Padding(
@@ -512,10 +531,17 @@ class _EmptyQueue extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 16),
-            Text('Your queue is empty', style: theme.textTheme.titleMedium),
+            Text(
+              _tr(arabic, 'Your queue is empty', 'قائمة الانتظار فارغة'),
+              style: theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             Text(
-              'Play something and it will show up here.',
+              _tr(
+                arabic,
+                'Play something and it will show up here.',
+                'شغّل شيئاً وسيظهر هنا.',
+              ),
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -735,7 +761,11 @@ void _runGestureAction(
       () async {
         await conductor.bookmark();
         if (context.mounted) {
-          _notice(context, 'Bookmark · ${clock(conductor.engine.position)}');
+          _notice(
+            context,
+            '${_tr(currentIsArabic(ref), 'Bookmark', 'إشارة مرجعية')} · '
+            '${clock(conductor.engine.position)}',
+          );
         }
       }();
     case 'openQueue':
@@ -751,7 +781,7 @@ void _runGestureAction(
     case 'open':
       _openRoute(context, '/player', (_) => const PlayerScreen());
     case 'showTrackMenu':
-      _showTrackMenu(context, conductor, track);
+      _showTrackMenu(context, conductor, track, currentIsArabic(ref));
     case 'expandArtwork':
       _showExpandedArtwork(context, track);
     default:
@@ -759,7 +789,12 @@ void _runGestureAction(
   }
 }
 
-void _showTrackMenu(BuildContext context, Conductor conductor, Track track) {
+void _showTrackMenu(
+  BuildContext context,
+  Conductor conductor,
+  Track track,
+  bool arabic,
+) {
   showModalBottomSheet<void>(
     context: context,
     builder: (sheetContext) => SafeArea(
@@ -770,7 +805,7 @@ void _showTrackMenu(BuildContext context, Conductor conductor, Track track) {
           if (!track.isLive)
             ListTile(
               leading: const Icon(Icons.lyrics_outlined),
-              title: const Text('Lyrics'),
+              title: Text(_tr(arabic, 'Lyrics', 'الكلمات')),
               onTap: () {
                 Navigator.pop(sheetContext);
                 _openRoute(
@@ -783,7 +818,7 @@ void _showTrackMenu(BuildContext context, Conductor conductor, Track track) {
             ),
           ListTile(
             leading: const Icon(Icons.queue_music),
-            title: const Text('Queue'),
+            title: Text(_tr(arabic, 'Queue', 'قائمة الانتظار')),
             onTap: () {
               Navigator.pop(sheetContext);
               _openRoute(context, '/queue', (_) => const QueueView());
@@ -791,7 +826,7 @@ void _showTrackMenu(BuildContext context, Conductor conductor, Track track) {
           ),
           ListTile(
             leading: const Icon(Icons.equalizer),
-            title: const Text('Sound'),
+            title: Text(_tr(arabic, 'Sound', 'الصوت')),
             onTap: () {
               Navigator.pop(sheetContext);
               _openRoute(
@@ -804,14 +839,15 @@ void _showTrackMenu(BuildContext context, Conductor conductor, Track track) {
           ),
           ListTile(
             leading: const Icon(Icons.bookmark_add_outlined),
-            title: const Text('Bookmark here'),
+            title: Text(_tr(arabic, 'Bookmark here', 'ضع إشارة مرجعية هنا')),
             onTap: () async {
               Navigator.pop(sheetContext);
               await conductor.bookmark();
               if (context.mounted) {
                 _notice(
                   context,
-                  'Bookmark · ${clock(conductor.engine.position)}',
+                  '${_tr(arabic, 'Bookmark', 'إشارة مرجعية')} · '
+                  '${clock(conductor.engine.position)}',
                 );
               }
             },
@@ -850,13 +886,16 @@ class _Controls extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final theme = Theme.of(context);
     final info = _trackInfoLine(track);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          '${_sourceLabel(track)}     •     '
+          '${_sourceLabel(track, arabic: arabic)}     •     '
           '${conductor.index + 1} / ${conductor.tracks.length}',
           style: theme.textTheme.labelSmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
@@ -877,7 +916,9 @@ class _Controls extends ConsumerWidget {
           ],
         ),
         Text(
-          track.artist.isNotEmpty ? track.artist : 'Unknown artist',
+          track.artist.isNotEmpty
+              ? track.artist
+              : _tr(arabic, 'Unknown artist', 'فنان غير معروف'),
           style: theme.textTheme.bodyLarge,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -929,13 +970,16 @@ class _Seek extends ConsumerWidget {
   }
 }
 
-class _FailedBanner extends StatelessWidget {
+class _FailedBanner extends ConsumerWidget {
   const _FailedBanner({required this.onRetry});
 
   final Future<void> Function() onRetry;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final theme = Theme.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -954,13 +998,16 @@ class _FailedBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Playback failed',
+              _tr(arabic, 'Playback failed', 'فشل التشغيل'),
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onErrorContainer,
               ),
             ),
           ),
-          TextButton(onPressed: onRetry, child: const Text('Retry')),
+          TextButton(
+            onPressed: onRetry,
+            child: Text(_tr(arabic, 'Retry', 'إعادة المحاولة')),
+          ),
         ],
       ),
     );
@@ -975,9 +1022,14 @@ class _LikeButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final liked = ref.watch(trackLikedProvider(track.id)).value ?? false;
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final primary = Theme.of(context).colorScheme.primary;
     return IconButton(
-      tooltip: liked ? 'Remove from favourites' : 'Add to favourites',
+      tooltip: liked
+          ? _tr(arabic, 'Remove from favourites', 'إزالة من المفضلة')
+          : _tr(arabic, 'Add to favourites', 'إضافة إلى المفضلة'),
       onPressed: () => _toggleLike(context, ref, track),
       icon: Icon(
         liked ? Icons.favorite : Icons.favorite_border,
@@ -989,14 +1041,17 @@ class _LikeButton extends ConsumerWidget {
 
 /// Circular play/pause transport button; shows a spinner while the
 /// conductor resolves a stream and a retry affordance after failure.
-class _PlayPauseButton extends StatelessWidget {
+class _PlayPauseButton extends ConsumerWidget {
   const _PlayPauseButton(this.conductor, {this.compact = false});
 
   final Conductor conductor;
   final bool compact;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final scheme = Theme.of(context).colorScheme;
     final failed = conductor.failed;
     final active = conductor.playing;
@@ -1020,10 +1075,10 @@ class _PlayPauseButton extends StatelessWidget {
     }
     return IconButton.filled(
       tooltip: failed
-          ? 'Retry'
+          ? _tr(arabic, 'Retry', 'إعادة المحاولة')
           : active
-          ? 'Pause'
-          : 'Play',
+          ? _tr(arabic, 'Pause', 'إيقاف مؤقت')
+          : _tr(arabic, 'Play', 'تشغيل'),
       onPressed: failed || !active ? conductor.play : conductor.pause,
       icon: icon,
     );
@@ -1031,13 +1086,16 @@ class _PlayPauseButton extends StatelessWidget {
 }
 
 /// Shuffle / previous / play-pause / next / repeat row.
-class _TransportRow extends StatelessWidget {
+class _TransportRow extends ConsumerWidget {
   const _TransportRow(this.conductor);
 
   final Conductor conductor;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final scheme = Theme.of(context).colorScheme;
     final loop = conductor.loopModeIndex;
     return Directionality(
@@ -1048,7 +1106,7 @@ class _TransportRow extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             IconButton(
-              tooltip: 'Shuffle',
+              tooltip: _tr(arabic, 'Shuffle', 'خلط'),
               onPressed: conductor.shuffle,
               icon: Icon(
                 Icons.shuffle,
@@ -1056,22 +1114,22 @@ class _TransportRow extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Previous',
+              tooltip: _tr(arabic, 'Previous', 'السابق'),
               onPressed: conductor.skipToPrevious,
               icon: const Icon(Icons.skip_previous_rounded, size: 36),
             ),
             _PlayPauseButton(conductor),
             IconButton(
-              tooltip: 'Next',
+              tooltip: _tr(arabic, 'Next', 'التالي'),
               onPressed: conductor.skipToNext,
               icon: const Icon(Icons.skip_next_rounded, size: 36),
             ),
             IconButton(
               tooltip: loop == 2
-                  ? 'Repeat one'
+                  ? _tr(arabic, 'Repeat one', 'تكرار واحد')
                   : loop == 1
-                  ? 'Repeat all'
-                  : 'Repeat off',
+                  ? _tr(arabic, 'Repeat all', 'تكرار الكل')
+                  : _tr(arabic, 'Repeat off', 'إيقاف التكرار'),
               onPressed: conductor.cycleRepeat,
               icon: Icon(
                 loop == 2 ? Icons.repeat_one : Icons.repeat,
@@ -1094,14 +1152,19 @@ class _ActionRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final chapters = track.isLive
         ? const <Chapter>[]
         : ref.watch(trackChaptersProvider(track.id)).value ?? const <Chapter>[];
     final sleepLabel = conductor.sleepActive
         ? conductor.sleepDuration != null
               ? clock(conductor.sleepDuration!)
+              : arabic
+              ? '${conductor.sleepTracksRemaining ?? 0} مقطوعة'
               : '${conductor.sleepTracksRemaining ?? 0} trk'
-        : 'Sleep';
+        : _tr(arabic, 'Sleep', 'مؤقت النوم');
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1110,14 +1173,15 @@ class _ActionRow extends ConsumerWidget {
           alignment: WrapAlignment.spaceEvenly,
           children: [
             IconButton(
-              tooltip: 'Bookmark',
+              tooltip: _tr(arabic, 'Bookmark', 'إشارة مرجعية'),
               icon: const Icon(Icons.bookmark_add_outlined),
               onPressed: () async {
                 await conductor.bookmark();
                 if (context.mounted) {
                   _notice(
                     context,
-                    'Bookmark · ${clock(conductor.engine.position)}',
+                    '${_tr(arabic, 'Bookmark', 'إشارة مرجعية')} · '
+                    '${clock(conductor.engine.position)}',
                   );
                 }
               },
@@ -1131,7 +1195,7 @@ class _ActionRow extends ConsumerWidget {
                   extra: track,
                 ),
                 icon: const Icon(Icons.lyrics_outlined),
-                label: const Text('Lyrics'),
+                label: Text(_tr(arabic, 'Lyrics', 'الكلمات')),
               ),
             if (!track.isLive && chapters.isNotEmpty)
               TextButton.icon(
@@ -1140,7 +1204,7 @@ class _ActionRow extends ConsumerWidget {
                   builder: (_) => _ChaptersSheet(conductor, chapters),
                 ),
                 icon: const Icon(Icons.list),
-                label: const Text('Chapters'),
+                label: Text(_tr(arabic, 'Chapters', 'الفصول')),
               ),
             if (!track.isLive)
               TextButton(
@@ -1158,7 +1222,7 @@ class _ActionRow extends ConsumerWidget {
               onPressed: () =>
                   _openRoute(context, '/queue', (_) => const QueueView()),
               icon: const Icon(Icons.queue_music),
-              label: const Text('Queue'),
+              label: Text(_tr(arabic, 'Queue', 'قائمة الانتظار')),
             ),
             TextButton.icon(
               onPressed: () => _openRoute(
@@ -1168,14 +1232,14 @@ class _ActionRow extends ConsumerWidget {
                 useRouter: false,
               ),
               icon: const Icon(Icons.equalizer),
-              label: const Text('Sound'),
+              label: Text(_tr(arabic, 'Sound', 'الصوت')),
             ),
             TextButton.icon(
-              onPressed: () => _showSleepSheet(context, conductor),
+              onPressed: () => _showSleepSheet(context, conductor, arabic),
               icon: const Icon(Icons.bedtime_outlined),
               label: Text(sleepLabel),
             ),
-            _CastButton(conductor, track),
+            _CastButton(conductor, track, arabic),
           ],
         ),
       ],
@@ -1191,10 +1255,14 @@ class _ActionRow extends ConsumerWidget {
 /// serving wave. Local playback is not paused when casting starts
 /// (position-sync handoff is a follow-up).
 class _CastButton extends StatefulWidget {
-  const _CastButton(this.conductor, this.track);
+  const _CastButton(this.conductor, this.track, this.arabic);
 
   final Conductor conductor;
   final Track track;
+
+  /// Locale flag supplied by [_ActionRow] (its Consumer parent), so
+  /// this stateful widget stays a plain [StatefulWidget].
+  final bool arabic;
 
   @override
   State<_CastButton> createState() => _CastButtonState();
@@ -1214,17 +1282,28 @@ class _CastButtonState extends State<_CastButton> {
       }
       if (mounted) {
         setState(() => _session = null);
-        _notice(context, 'Stopped casting to $name');
+        _notice(
+          context,
+          _tr(widget.arabic, 'Stopped casting to $name', 'توقف البث إلى $name'),
+        );
       }
       return;
     }
     final started = await showModalBottomSheet<DlnaCastSession>(
       context: context,
-      builder: (_) => _CastPickerSheet(widget.conductor, widget.track),
+      builder: (_) =>
+          _CastPickerSheet(widget.conductor, widget.track, widget.arabic),
     );
     if (!mounted || started == null) return;
     setState(() => _session = started);
-    _notice(context, 'Casting to ${started.device.name}');
+    _notice(
+      context,
+      _tr(
+        widget.arabic,
+        'Casting to ${started.device.name}',
+        'جارٍ البث إلى ${started.device.name}',
+      ),
+    );
   }
 
   @override
@@ -1234,7 +1313,7 @@ class _CastButtonState extends State<_CastButton> {
     return TextButton.icon(
       onPressed: _onPressed,
       icon: Icon(Icons.cast, color: active ? primary : null),
-      label: const Text('Cast'),
+      label: Text(_tr(widget.arabic, 'Cast', 'بث')),
     );
   }
 }
@@ -1244,10 +1323,13 @@ class _CastButtonState extends State<_CastButton> {
 /// cast, popping the live [DlnaCastSession] on success; failures
 /// stay in the sheet as an error line.
 class _CastPickerSheet extends StatefulWidget {
-  const _CastPickerSheet(this.conductor, this.track);
+  const _CastPickerSheet(this.conductor, this.track, this.arabic);
 
   final Conductor conductor;
   final Track track;
+
+  /// Locale flag forwarded from [_CastButton] / [_ActionRow].
+  final bool arabic;
 
   @override
   State<_CastPickerSheet> createState() => _CastPickerSheetState();
@@ -1275,8 +1357,16 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
         setState(() {
           _busy = null;
           _error = widget.track.source == TrackSource.device
-              ? 'Only streamed tracks can be cast in v1'
-              : 'Could not resolve a stream URL for this track';
+              ? _tr(
+                  widget.arabic,
+                  'Only streamed tracks can be cast in v1',
+                  'في الإصدار 1 لا يمكن بث إلا المقطوعات المتدفقة',
+                )
+              : _tr(
+                  widget.arabic,
+                  'Could not resolve a stream URL for this track',
+                  'تعذر الحصول على رابط بث لهذا المقطع',
+                );
         });
         return;
       }
@@ -1309,7 +1399,7 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
             child: Text(
-              'Cast to',
+              _tr(widget.arabic, 'Cast to', 'البث إلى'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
@@ -1333,11 +1423,16 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
                 }
                 final devices = snapshot.data ?? const <DlnaDevice>[];
                 if (devices.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                     child: Text(
-                      'No DLNA devices found on this network.\n'
-                      'Make sure the renderer is on the same Wi-Fi.',
+                      _tr(
+                        widget.arabic,
+                        'No DLNA devices found on this network.\n'
+                            'Make sure the renderer is on the same Wi-Fi.',
+                        'لم يتم العثور على أجهزة DLNA على هذه الشبكة.\n'
+                            'تأكد من أن جهاز التشغيل على نفس شبكة Wi-Fi.',
+                      ),
                     ),
                   );
                 }
@@ -1369,7 +1464,7 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
   }
 }
 
-void _showSleepSheet(BuildContext context, Conductor conductor) {
+void _showSleepSheet(BuildContext context, Conductor conductor, bool arabic) {
   showModalBottomSheet<void>(
     context: context,
     builder: (sheetContext) => SafeArea(
@@ -1378,14 +1473,14 @@ void _showSleepSheet(BuildContext context, Conductor conductor) {
         children: [
           for (final minutes in const [15, 30, 45, 60, 90])
             ListTile(
-              title: Text('$minutes minutes'),
+              title: Text(arabic ? '$minutes دقيقة' : '$minutes minutes'),
               onTap: () {
                 conductor.sleep(Duration(minutes: minutes));
                 Navigator.pop(sheetContext);
               },
             ),
           ListTile(
-            title: const Text('After this track'),
+            title: Text(_tr(arabic, 'After this track', 'بعد هذا المقطع')),
             onTap: () {
               conductor.sleepAfterTracks(1);
               Navigator.pop(sheetContext);
@@ -1393,7 +1488,7 @@ void _showSleepSheet(BuildContext context, Conductor conductor) {
           ),
           ListTile(
             leading: const Icon(Icons.timer_off_outlined),
-            title: const Text('Cancel timer'),
+            title: Text(_tr(arabic, 'Cancel timer', 'إلغاء المؤقت')),
             onTap: () {
               // Cancels the timed sleep; the conductor has no API to
               // clear a track-count sleep (see integration notes).
@@ -1408,14 +1503,17 @@ void _showSleepSheet(BuildContext context, Conductor conductor) {
 }
 
 /// Chapters list: tap seeks and closes.
-class _ChaptersSheet extends StatelessWidget {
+class _ChaptersSheet extends ConsumerWidget {
   const _ChaptersSheet(this.conductor, this.chapters);
 
   final Conductor conductor;
   final List<Chapter> chapters;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1425,7 +1523,7 @@ class _ChaptersSheet extends StatelessWidget {
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: Text(
-                'Chapters',
+                _tr(arabic, 'Chapters', 'الفصول'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
@@ -1462,14 +1560,17 @@ class _ChaptersSheet extends StatelessWidget {
 
 /// Driving mode: oversized targets only — title/artist at 28sp+,
 /// seekbar, and prev/play/next/like at ≥72dp.
-class _DrivingLayout extends StatelessWidget {
+class _DrivingLayout extends ConsumerWidget {
   const _DrivingLayout({required this.conductor, required this.track});
 
   final Conductor conductor;
   final Track track;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final theme = Theme.of(context);
     Widget bigButton({
       required IconData icon,
@@ -1539,21 +1640,23 @@ class _DrivingLayout extends StatelessWidget {
             bigButton(
               icon: Icons.skip_previous_rounded,
               onPressed: conductor.skipToPrevious,
-              tooltip: 'Previous',
+              tooltip: _tr(arabic, 'Previous', 'السابق'),
             ),
             bigButton(
               icon: conductor.playing
                   ? Icons.pause_rounded
                   : Icons.play_arrow_rounded,
               onPressed: conductor.playing ? conductor.pause : conductor.play,
-              tooltip: conductor.playing ? 'Pause' : 'Play',
+              tooltip: conductor.playing
+                  ? _tr(arabic, 'Pause', 'إيقاف مؤقت')
+                  : _tr(arabic, 'Play', 'تشغيل'),
               dimension: 88,
               filled: true,
             ),
             bigButton(
               icon: Icons.skip_next_rounded,
               onPressed: conductor.skipToNext,
-              tooltip: 'Next',
+              tooltip: _tr(arabic, 'Next', 'التالي'),
             ),
             _DrivingLikeButton(track, dimension: 72),
           ],
@@ -1572,8 +1675,13 @@ class _DrivingLikeButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final liked = ref.watch(trackLikedProvider(track.id)).value ?? false;
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     return IconButton(
-      tooltip: liked ? 'Remove from favourites' : 'Add to favourites',
+      tooltip: liked
+          ? _tr(arabic, 'Remove from favourites', 'إزالة من المفضلة')
+          : _tr(arabic, 'Add to favourites', 'إضافة إلى المفضلة'),
       onPressed: () => _toggleLike(context, ref, track),
       style: IconButton.styleFrom(minimumSize: Size.square(dimension)),
       icon: Icon(
@@ -1797,6 +1905,9 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
 
   @override
   Widget build(BuildContext context) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final theme = Theme.of(context);
     if (_error != null) {
       // Background mode degrades silently to the still artwork: an
@@ -1810,7 +1921,11 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
           Cover(track: widget.track, size: 200),
           const SizedBox(height: 16),
           Text(
-            'Video unavailable for this track.',
+            _tr(
+              arabic,
+              'Video unavailable for this track.',
+              'الفيديو غير متوفر لهذا المقطع.',
+            ),
             style: theme.textTheme.bodyMedium,
             textAlign: TextAlign.center,
           ),
@@ -1820,7 +1935,7 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
               setState(() => _error = null);
               unawaited(_start());
             },
-            child: const Text('Retry'),
+            child: Text(_tr(arabic, 'Retry', 'إعادة المحاولة')),
           ),
         ],
       );
@@ -1885,6 +2000,9 @@ class MiniPlayer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(playbackProvider);
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final conductor = ref.watch(conductorProvider);
     final profile = _profileOf(ref);
     final track = conductor.current;
@@ -1937,7 +2055,11 @@ class MiniPlayer extends ConsumerWidget {
                           ),
                           Text(
                             conductor.failed
-                                ? 'Playback failed — tap play to retry'
+                                ? _tr(
+                                    arabic,
+                                    'Playback failed — tap play to retry',
+                                    'فشل التشغيل — اضغط التشغيل للمحاولة مرة أخرى',
+                                  )
                                 : track.artist,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
@@ -1950,7 +2072,7 @@ class MiniPlayer extends ConsumerWidget {
                     ),
                     _PlayPauseButton(conductor, compact: true),
                     IconButton(
-                      tooltip: 'Next',
+                      tooltip: _tr(arabic, 'Next', 'التالي'),
                       onPressed: conductor.skipToNext,
                       icon: const Icon(Icons.skip_next),
                     ),

@@ -22,6 +22,9 @@ import '../../data/db/repositories.dart';
 import '../../data/lyrics_client.dart';
 import '../../domain/lyrics.dart';
 import '../../domain/track.dart';
+import '../widgets/track_tile.dart' show isArabicLocaleValue;
+
+String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
 /// LRCLIB client shared by [lyricsProvider]; overridable in tests.
 final lyricsClientProvider = Provider<LyricsClient>(
@@ -72,13 +75,22 @@ class LyricsView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final effective = track ?? ref.watch(conductorProvider).current;
     return Scaffold(
-      appBar: AppBar(title: Text(effective?.title ?? 'Lyrics')),
+      appBar: AppBar(
+        title: Text(effective?.title ?? _tr(arabic, 'Lyrics', 'الكلمات')),
+      ),
       body: effective == null
-          ? const _LyricsMessage(
+          ? _LyricsMessage(
               icon: Icons.lyrics_outlined,
-              text: 'Nothing is playing right now.',
+              text: _tr(
+                arabic,
+                'Nothing is playing right now.',
+                'لا يتم تشغيل أي شيء الآن.',
+              ),
             )
           : LyricsBody(effective),
     );
@@ -178,6 +190,9 @@ class _LyricsBodyState extends ConsumerState<LyricsBody> {
 
   @override
   Widget build(BuildContext context) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final conductor = ref.watch(conductorProvider);
     final track = widget.track;
     return ref
@@ -186,18 +201,26 @@ class _LyricsBodyState extends ConsumerState<LyricsBody> {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => _LyricsMessage(
             icon: Icons.cloud_off_outlined,
-            text: 'Could not load lyrics.',
-            actionLabel: 'Retry',
+            text: _tr(arabic, 'Could not load lyrics.', 'تعذر تحميل الكلمات.'),
+            actionLabel: _tr(arabic, 'Retry', 'إعادة المحاولة'),
             onAction: () => ref.invalidate(lyricsProvider(track)),
           ),
           data: (body) {
             if (body == null || body.trim().isEmpty) {
-              return const _LyricsMessage(
+              return _LyricsMessage(
                 icon: Icons.lyrics_outlined,
-                text: 'No lyrics found for this track.',
-                hint:
-                    'Lyrics are fetched from LRCLIB and matched by '
-                    'title, artist and duration.',
+                text: _tr(
+                  arabic,
+                  'No lyrics found for this track.',
+                  'لم يتم العثور على كلمات لهذا المقطع.',
+                ),
+                hint: _tr(
+                  arabic,
+                  'Lyrics are fetched from LRCLIB and matched by '
+                      'title, artist and duration.',
+                  'يتم جلب الكلمات من LRCLIB ومطابقتها '
+                      'بالعنوان والفنان والمدة.',
+                ),
               );
             }
             final parsed = parseEnhancedLrc(body);

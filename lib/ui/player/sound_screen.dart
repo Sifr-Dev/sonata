@@ -29,7 +29,10 @@ import '../../audio/conductor.dart' show Conductor, kReplayGainEnabledKey;
 import '../../audio/engine.dart';
 import '../../audio/sound_control.dart';
 import '../../core/providers.dart';
+import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
 import 'transitions_section.dart';
+
+String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
 // ---------------------------------------------------------------------------
 // Device EQ presets + pure mapping helpers (unit-tested)
@@ -355,13 +358,19 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
     required ValueChanged<bool> onEqChanged,
     required Future<void> Function(List<double> gains) onBandsCommit,
   }) {
+    final arabic = currentIsArabic(ref);
     if (bands.isEmpty) {
       return showStatus
-          ? const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
-                'Equalizer bands appear once playback starts. '
-                'Start a track and reopen Sound.',
+                _tr(
+                  arabic,
+                  'Equalizer bands appear once playback starts. '
+                      'Start a track and reopen Sound.',
+                  'تظهر نطاقات المعادل بمجرد بدء التشغيل. '
+                      'ابدأ مقطعاً وأعد فتح الصوت.',
+                ),
               ),
             )
           : const SizedBox.shrink();
@@ -371,7 +380,7 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
     return Column(
       children: [
         SwitchListTile(
-          title: const Text('Equalizer'),
+          title: Text(_tr(arabic, 'Equalizer', 'المعادل')),
           value: enabled,
           onChanged: onEqChanged,
         ),
@@ -396,26 +405,31 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
   );
 
   Future<void> _savePresetDialog(Conductor conductor) async {
+    final arabic = currentIsArabic(ref);
     final controller = TextEditingController();
     final picked = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Save current as preset'),
+        title: Text(
+          _tr(arabic, 'Save current as preset', 'حفظ الحالي كإعداد مسبق'),
+        ),
         content: TextField(
           controller: controller,
           autofocus: true,
           textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(labelText: 'Preset name'),
+          decoration: InputDecoration(
+            labelText: _tr(arabic, 'Preset name', 'اسم الإعداد المسبق'),
+          ),
           onSubmitted: (v) => Navigator.pop(dialogContext, v),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: const Text('Save'),
+            child: Text(_tr(arabic, 'Save', 'حفظ')),
           ),
         ],
       ),
@@ -424,32 +438,35 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
     if (!mounted || picked == null) return;
     final name = picked.trim();
     if (name.isEmpty) {
-      _notice('Enter a preset name');
+      _notice(_tr(arabic, 'Enter a preset name', 'أدخل اسم الإعداد المسبق'));
       return;
     }
     try {
       await conductor.savePreset(name, conductor.globalSound);
     } on ArgumentError {
-      _notice('Invalid preset name');
+      _notice(
+        _tr(arabic, 'Invalid preset name', 'اسم الإعداد المسبق غير صالح'),
+      );
       return;
     }
     if (mounted) setState(() {});
   }
 
   Future<void> _confirmDeletePreset(Conductor conductor, String name) async {
+    final arabic = currentIsArabic(ref);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete preset?'),
+        title: Text(_tr(arabic, 'Delete preset?', 'حذف الإعداد المسبق؟')),
         content: Text(name),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete'),
+            child: Text(_tr(arabic, 'Delete', 'حذف')),
           ),
         ],
       ),
@@ -461,6 +478,9 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     final conductor = ref.watch(conductorProvider);
     // Rebuild on conductor revisions so bound values track external
     // applies (preset taps, track changes), not just local drags.
@@ -474,7 +494,7 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
         : conductor.itemSoundFor(trackId);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Sound')),
+      appBar: AppBar(title: Text(_tr(arabic, 'Sound', 'الصوت'))),
       body: StreamBuilder<List<BandHandle>>(
         stream: conductor.equalizer.bandsStream,
         initialData: conductor.eqBands,
@@ -508,10 +528,14 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
             padding: const EdgeInsets.all(20),
             children: [
               // --- All tracks (global profile) ---
-              _sectionHeader(context, 'All tracks'),
+              _sectionHeader(
+                context,
+                _tr(arabic, 'All tracks', 'جميع المقاطع'),
+              ),
               _boundSlider(
                 'g.volume',
-                (v) => 'Volume   ${(v * 100).round()}%',
+                (v) =>
+                    '${_tr(arabic, 'Volume', 'مستوى الصوت')}   ${(v * 100).round()}%',
                 global.volume,
                 min: 0,
                 max: 1,
@@ -520,7 +544,8 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               ),
               _boundSlider(
                 'g.speed',
-                (v) => 'Speed   ${v.toStringAsFixed(2)}×',
+                (v) =>
+                    '${_tr(arabic, 'Speed', 'السرعة')}   ${v.toStringAsFixed(2)}×',
                 global.speed,
                 min: 0.5,
                 max: 2,
@@ -529,7 +554,8 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               ),
               _boundSlider(
                 'g.pitch',
-                (v) => 'Pitch   ${v.toStringAsFixed(2)}×',
+                (v) =>
+                    '${_tr(arabic, 'Pitch', 'النغمة')}   ${v.toStringAsFixed(2)}×',
                 global.pitch,
                 min: 0.5,
                 max: 2,
@@ -537,13 +563,19 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 commit: (v) => setGlobal(global.copyWith(pitch: v)),
               ),
               SwitchListTile(
-                title: const Text('Skip silence'),
+                title: Text(_tr(arabic, 'Skip silence', 'تجاوز الصمت')),
                 value: global.skipSilence,
                 onChanged: (v) => setGlobal(global.copyWith(skipSilence: v)),
               ),
               SwitchListTile(
-                title: const Text('Loudness enhancer'),
-                subtitle: const Text('Dynamic range compression'),
+                title: Text(_tr(arabic, 'Loudness enhancer', 'محسّن الجهارة')),
+                subtitle: Text(
+                  _tr(
+                    arabic,
+                    'Dynamic range compression',
+                    'ضغط النطاق الديناميكي',
+                  ),
+                ),
                 value: global.loudnessEnabled,
                 onChanged: (v) =>
                     setGlobal(global.copyWith(loudnessEnabled: v)),
@@ -551,7 +583,8 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               if (global.loudnessEnabled)
                 _boundSlider(
                   'g.loudness',
-                  (v) => 'Loudness   ${v.toStringAsFixed(1)} dB',
+                  (v) =>
+                      '${_tr(arabic, 'Loudness', 'الجهارة')}   ${v.toStringAsFixed(1)} dB',
                   global.loudnessGainDb,
                   min: -20,
                   max: 20,
@@ -572,19 +605,27 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
 
               // --- This track (sparse override over the global) ---
               if (track != null) ...[
-                _sectionHeader(context, 'This track'),
+                _sectionHeader(
+                  context,
+                  _tr(arabic, 'This track', 'هذا المقطع'),
+                ),
                 Text(
                   track.title,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 if (trackOverride != null && !trackOverride.isEmpty)
                   Text(
-                    'Has custom settings for this track',
+                    _tr(
+                      arabic,
+                      'Has custom settings for this track',
+                      'لديه إعدادات مخصصة لهذا المقطع',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 _boundSlider(
                   't.volume',
-                  (v) => 'Volume   ${(v * 100).round()}%',
+                  (v) =>
+                      '${_tr(arabic, 'Volume', 'مستوى الصوت')}   ${(v * 100).round()}%',
                   effective.volume,
                   min: 0,
                   max: 1,
@@ -594,7 +635,8 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 ),
                 _boundSlider(
                   't.speed',
-                  (v) => 'Speed   ${v.toStringAsFixed(2)}×',
+                  (v) =>
+                      '${_tr(arabic, 'Speed', 'السرعة')}   ${v.toStringAsFixed(2)}×',
                   effective.speed,
                   min: 0.5,
                   max: 2,
@@ -604,7 +646,8 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 ),
                 _boundSlider(
                   't.pitch',
-                  (v) => 'Pitch   ${v.toStringAsFixed(2)}×',
+                  (v) =>
+                      '${_tr(arabic, 'Pitch', 'النغمة')}   ${v.toStringAsFixed(2)}×',
                   effective.pitch,
                   min: 0.5,
                   max: 2,
@@ -613,13 +656,15 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                       setTrack(soundOverrideWithPitch(trackOverride, v)),
                 ),
                 SwitchListTile(
-                  title: const Text('Skip silence'),
+                  title: Text(_tr(arabic, 'Skip silence', 'تجاوز الصمت')),
                   value: effective.skipSilence,
                   onChanged: (v) =>
                       setTrack(soundOverrideWithSkipSilence(trackOverride, v)),
                 ),
                 SwitchListTile(
-                  title: const Text('Loudness enhancer'),
+                  title: Text(
+                    _tr(arabic, 'Loudness enhancer', 'محسّن الجهارة'),
+                  ),
                   value: effective.loudnessEnabled,
                   onChanged: (v) => setTrack(
                     soundOverrideWithLoudnessEnabled(trackOverride, v),
@@ -628,7 +673,8 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 if (effective.loudnessEnabled)
                   _boundSlider(
                     't.loudness',
-                    (v) => 'Loudness   ${v.toStringAsFixed(1)} dB',
+                    (v) =>
+                        '${_tr(arabic, 'Loudness', 'الجهارة')}   ${v.toStringAsFixed(1)} dB',
                     effective.loudnessGainDb,
                     min: -20,
                     max: 20,
@@ -657,13 +703,25 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                       _dragBands.remove('t.bands');
                     });
                   },
-                  child: const Text('Clear this track settings'),
+                  child: Text(
+                    _tr(
+                      arabic,
+                      'Clear this track settings',
+                      'مسح إعدادات هذا المقطع',
+                    ),
+                  ),
                 ),
               ],
 
               // --- Presets ---
-              _sectionHeader(context, 'Presets'),
-              Text('EQ presets', style: Theme.of(context).textTheme.labelLarge),
+              _sectionHeader(
+                context,
+                _tr(arabic, 'Presets', 'الإعدادات المسبقة'),
+              ),
+              Text(
+                _tr(arabic, 'EQ presets', 'إعدادات المعادل المسبقة'),
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -692,15 +750,19 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 ],
               ),
               if (bands.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    'EQ presets need the device bands — start a track first.',
+                    _tr(
+                      arabic,
+                      'EQ presets need the device bands — start a track first.',
+                      'تحتاج إعدادات المعادل المسبقة إلى نطاقات الجهاز — ابدأ مقطعاً أولاً.',
+                    ),
                   ),
                 ),
               const SizedBox(height: 16),
               Text(
-                'Saved presets',
+                _tr(arabic, 'Saved presets', 'الإعدادات المسبقة المحفوظة'),
                 style: Theme.of(context).textTheme.labelLarge,
               ),
               const SizedBox(height: 8),
@@ -723,19 +785,36 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () => _savePresetDialog(conductor),
-                child: const Text('Save current as preset'),
+                child: Text(
+                  _tr(
+                    arabic,
+                    'Save current as preset',
+                    'حفظ الحالي كإعداد مسبق',
+                  ),
+                ),
               ),
               Text(
-                'Long-press a saved preset to delete it.',
+                _tr(
+                  arabic,
+                  'Long-press a saved preset to delete it.',
+                  'اضغط مطولاً على إعداد مسبق محفوظ لحذفه.',
+                ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
 
               // --- Playback behaviour ---
-              _sectionHeader(context, 'Playback'),
-              const Text('Crossfade on skip'),
+              _sectionHeader(context, _tr(arabic, 'Playback', 'التشغيل')),
               Text(
-                'Base duration — used when no transition rule overrides '
-                'it. A rule duration of 0 inherits this base (smart fade).',
+                _tr(arabic, 'Crossfade on skip', 'انتقال تدريجي عند التخطي'),
+              ),
+              Text(
+                _tr(
+                  arabic,
+                  'Base duration — used when no transition rule overrides '
+                      'it. A rule duration of 0 inherits this base (smart fade).',
+                  'المدة الأساسية — تُستخدم عند عدم وجود قاعدة انتقال تتجاوزها. '
+                      'مدة القاعدة 0 ترث هذه القاعدة الأساسية (تلاشٍ ذكي).',
+                ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
@@ -744,7 +823,9 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 children: [
                   for (final s in const [0, 3, 6, 12])
                     ChoiceChip(
-                      label: Text(s == 0 ? 'Off' : '${s}s'),
+                      label: Text(
+                        s == 0 ? _tr(arabic, 'Off', 'إيقاف') : '${s}s',
+                      ),
                       selected: conductor.crossfadeSeconds == s,
                       onSelected: (_) => conductor.setCrossfadeSeconds(s),
                     ),
@@ -754,7 +835,13 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               const SizedBox(height: 12),
               SwitchListTile(
                 title: const Text('ReplayGain'),
-                subtitle: const Text('Match loudness between tracks'),
+                subtitle: Text(
+                  _tr(
+                    arabic,
+                    'Match loudness between tracks',
+                    'مطابقة مستوى الصوت بين المقاطع',
+                  ),
+                ),
                 value: _replayGain,
                 onChanged: (v) async {
                   setState(() => _replayGain = v);
@@ -767,8 +854,16 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 },
               ),
               SwitchListTile(
-                title: const Text('Skip sponsor segments'),
-                subtitle: const Text('YouTube only, via SponsorBlock'),
+                title: Text(
+                  _tr(arabic, 'Skip sponsor segments', 'تخطي المقاطع المموّلة'),
+                ),
+                subtitle: Text(
+                  _tr(
+                    arabic,
+                    'YouTube only, via SponsorBlock',
+                    'يوتيوب فقط، عبر SponsorBlock',
+                  ),
+                ),
                 value: _sponsorBlock,
                 onChanged: (v) {
                   setState(() => _sponsorBlock = v);
@@ -784,7 +879,7 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                     _dragBands.clear();
                   });
                 },
-                child: const Text('Reset sound'),
+                child: Text(_tr(arabic, 'Reset sound', 'إعادة ضبط الصوت')),
               ),
             ],
           );

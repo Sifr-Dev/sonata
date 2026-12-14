@@ -22,6 +22,9 @@ import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
 import '../../domain/track.dart';
 import '../widgets/cover.dart';
+import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
+
+String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested in test/wave8_player_test.dart)
@@ -207,6 +210,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
     required String content,
     required String confirmLabel,
   }) async {
+    final arabic = currentIsArabic(ref);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -215,7 +219,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
@@ -232,6 +236,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
     required String label,
     required String saveLabel,
   }) {
+    final arabic = currentIsArabic(ref);
     final controller = TextEditingController();
     return showDialog<String>(
       context: context,
@@ -247,7 +252,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, controller.text),
@@ -259,38 +264,59 @@ class _QueueViewState extends ConsumerState<QueueView> {
   }
 
   Future<void> _loadNamedQueue(String name) async {
+    final arabic = currentIsArabic(ref);
     final replace = await _confirm(
-      title: 'Replace current queue?',
-      content: 'Load "$name"? Your current queue will be replaced.',
-      confirmLabel: 'Load',
+      title: _tr(
+        arabic,
+        'Replace current queue?',
+        'استبدال قائمة الانتظار الحالية؟',
+      ),
+      content: _tr(
+        arabic,
+        'Load "$name"? Your current queue will be replaced.',
+        'تحميل "$name"؟ سيتم استبدال قائمة الانتظار الحالية.',
+      ),
+      confirmLabel: _tr(arabic, 'Load', 'تحميل'),
     );
     if (!replace || !mounted) return;
     final ok = await ref.read(conductorProvider).loadQueue(name);
     if (!mounted) return;
     if (!ok) {
-      _notice('That queue is empty or no longer available');
+      _notice(
+        _tr(
+          arabic,
+          'That queue is empty or no longer available',
+          'تلك القائمة فارغة أو لم تعد متاحة',
+        ),
+      );
       return;
     }
     _clearSearch();
     ref.invalidate(namedQueuesProvider);
-    _notice('Queue loaded · $name');
+    _notice(_tr(arabic, 'Queue loaded · $name', 'تم تحميل القائمة · $name'));
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
   }
 
   Future<void> _deleteNamedQueue(String name) async {
+    final arabic = currentIsArabic(ref);
     final confirm = await _confirm(
-      title: 'Delete queue?',
-      content: 'Delete "$name"? This cannot be undone.',
-      confirmLabel: 'Delete',
+      title: _tr(arabic, 'Delete queue?', 'حذف القائمة؟'),
+      content: _tr(
+        arabic,
+        'Delete "$name"? This cannot be undone.',
+        'حذف "$name"؟ لا يمكن التراجع عن هذا.',
+      ),
+      confirmLabel: _tr(arabic, 'Delete', 'حذف'),
     );
     if (!confirm || !mounted) return;
     await ref.read(conductorProvider).deleteQueue(name);
     if (!mounted) return;
     ref.invalidate(namedQueuesProvider);
-    _notice('Queue deleted · $name');
+    _notice(_tr(arabic, 'Queue deleted · $name', 'تم حذف القائمة · $name'));
   }
 
   Future<void> _showNamedQueueMenu(String name) async {
+    final arabic = currentIsArabic(ref);
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -299,12 +325,12 @@ class _QueueViewState extends ConsumerState<QueueView> {
           children: [
             ListTile(
               leading: const Icon(Icons.play_arrow),
-              title: const Text('Load'),
+              title: Text(_tr(arabic, 'Load', 'تحميل')),
               onTap: () => Navigator.pop(sheetContext, 'load'),
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline),
-              title: const Text('Delete'),
+              title: Text(_tr(arabic, 'Delete', 'حذف')),
               onTap: () => Navigator.pop(sheetContext, 'delete'),
             ),
           ],
@@ -320,66 +346,82 @@ class _QueueViewState extends ConsumerState<QueueView> {
   }
 
   Future<void> _saveQueueAs() async {
+    final arabic = currentIsArabic(ref);
     final raw = await _nameDialog(
-      title: 'Save queue as',
-      label: 'Queue name',
-      saveLabel: 'Save',
+      title: _tr(arabic, 'Save queue as', 'حفظ القائمة باسم'),
+      label: _tr(arabic, 'Queue name', 'اسم القائمة'),
+      saveLabel: _tr(arabic, 'Save', 'حفظ'),
     );
     if (!mounted || raw == null) return;
     final clean = tryCleanQueueName(raw);
     if (clean == null) {
-      _notice('Enter a queue name');
+      _notice(_tr(arabic, 'Enter a queue name', 'أدخل اسم القائمة'));
       return;
     }
     try {
       await ref.read(conductorProvider).saveQueueAs(clean);
     } on ArgumentError {
-      _notice('Enter a queue name');
+      _notice(_tr(arabic, 'Enter a queue name', 'أدخل اسم القائمة'));
       return;
     } catch (_) {
-      _notice('Could not save queue');
+      _notice(_tr(arabic, 'Could not save queue', 'تعذر حفظ القائمة'));
       return;
     }
     if (!mounted) return;
     ref.invalidate(namedQueuesProvider);
-    _notice('Queue saved · $clean');
+    _notice(_tr(arabic, 'Queue saved · $clean', 'تم حفظ القائمة · $clean'));
   }
 
   /// Save the live queue into a named playlist (replacing its
   /// contents). This is the queue screen's playlist-picker seam: a
   /// name field today, the library picker can replace it later.
   Future<void> _saveToPlaylist() async {
+    final arabic = currentIsArabic(ref);
     final tracks = ref.read(conductorProvider).tracks;
     if (tracks.isEmpty) return;
     final raw = await _nameDialog(
-      title: 'Save queue to playlist',
-      label: 'Playlist name',
-      saveLabel: 'Save',
+      title: _tr(
+        arabic,
+        'Save queue to playlist',
+        'حفظ القائمة في قائمة تشغيل',
+      ),
+      label: _tr(arabic, 'Playlist name', 'اسم قائمة التشغيل'),
+      saveLabel: _tr(arabic, 'Save', 'حفظ'),
     );
     if (!mounted || raw == null) return;
     final clean = tryCleanQueueName(raw);
     if (clean == null) {
-      _notice('Enter a playlist name');
+      _notice(_tr(arabic, 'Enter a playlist name', 'أدخل اسم قائمة التشغيل'));
       return;
     }
     try {
       await ref.read(playlistRepositoryProvider).replaceEntries(clean, tracks);
     } catch (_) {
-      _notice('Could not save playlist');
+      _notice(_tr(arabic, 'Could not save playlist', 'تعذر حفظ قائمة التشغيل'));
       return;
     }
     if (!mounted) return;
-    _notice('Saved ${tracks.length} tracks · $clean');
+    _notice(
+      _tr(
+        arabic,
+        'Saved ${tracks.length} tracks · $clean',
+        'تم حفظ ${tracks.length} مقطع · $clean',
+      ),
+    );
   }
 
   Widget _queuesBar(BuildContext context) {
+    final arabic = currentIsArabic(ref);
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Queues', style: theme.textTheme.titleSmall),
+          Text(
+            _tr(arabic, 'Queues', 'قوائم الانتظار'),
+            style: theme.textTheme.titleSmall,
+          ),
           const SizedBox(height: 8),
           ref
               .watch(namedQueuesProvider)
@@ -387,9 +429,11 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 loading: () => Wrap(
                   spacing: 8,
                   children: [
-                    const Chip(
-                      avatar: Icon(Icons.play_circle_outline, size: 18),
-                      label: Text('Current session'),
+                    Chip(
+                      avatar: const Icon(Icons.play_circle_outline, size: 18),
+                      label: Text(
+                        _tr(arabic, 'Current session', 'الجلسة الحالية'),
+                      ),
                     ),
                     const Padding(
                       padding: EdgeInsets.all(10),
@@ -402,10 +446,18 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 ),
                 error: (_, _) => Row(
                   children: [
-                    const Expanded(child: Text('Could not load saved queues')),
+                    Expanded(
+                      child: Text(
+                        _tr(
+                          arabic,
+                          'Could not load saved queues',
+                          'تعذر تحميل القوائم المحفوظة',
+                        ),
+                      ),
+                    ),
                     TextButton(
                       onPressed: () => ref.invalidate(namedQueuesProvider),
-                      child: const Text('Retry'),
+                      child: Text(_tr(arabic, 'Retry', 'إعادة المحاولة')),
                     ),
                   ],
                 ),
@@ -413,16 +465,22 @@ class _QueueViewState extends ConsumerState<QueueView> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    const Chip(
-                      avatar: Icon(Icons.play_circle_outline, size: 18),
-                      label: Text('Current session'),
+                    Chip(
+                      avatar: const Icon(Icons.play_circle_outline, size: 18),
+                      label: Text(
+                        _tr(arabic, 'Current session', 'الجلسة الحالية'),
+                      ),
                     ),
                     for (final name in names)
                       GestureDetector(
                         onTap: () => _loadNamedQueue(name),
                         onLongPress: () => _showNamedQueueMenu(name),
                         child: Tooltip(
-                          message: 'Tap to load, long-press for more',
+                          message: _tr(
+                            arabic,
+                            'Tap to load, long-press for more',
+                            'اضغط للتحميل، واضغط مطولاً للمزيد',
+                          ),
                           child: Chip(
                             label: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 220),
@@ -437,12 +495,16 @@ class _QueueViewState extends ConsumerState<QueueView> {
                       ),
                     ActionChip(
                       avatar: const Icon(Icons.add, size: 18),
-                      label: const Text('Save'),
+                      label: Text(_tr(arabic, 'Save', 'حفظ')),
                       onPressed: _saveQueueAs,
                     ),
                     if (names.isEmpty)
                       Text(
-                        'No saved queues yet',
+                        _tr(
+                          arabic,
+                          'No saved queues yet',
+                          'لا توجد قوائم محفوظة بعد',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                   ],
@@ -454,6 +516,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
   }
 
   Widget _searchField(BuildContext context) {
+    final arabic = currentIsArabic(ref);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
       child: TextField(
@@ -462,11 +525,11 @@ class _QueueViewState extends ConsumerState<QueueView> {
         textInputAction: TextInputAction.search,
         autocorrect: false,
         decoration: InputDecoration(
-          hintText: 'Search queue',
+          hintText: _tr(arabic, 'Search queue', 'بحث في القائمة'),
           prefixIcon: const Icon(Icons.search),
           suffixIcon: isQueueFiltering(_query)
               ? IconButton(
-                  tooltip: 'Clear',
+                  tooltip: _tr(arabic, 'Clear', 'مسح'),
                   icon: const Icon(Icons.close),
                   onPressed: _clearSearch,
                 )
@@ -478,6 +541,9 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
   @override
   Widget build(BuildContext context) {
+    final arabic = isArabicLocaleValue(
+      ref.watch(settingsProvider).value?.locale,
+    );
     ref.watch(playbackProvider);
     final conductor = ref.watch(conductorProvider);
     final theme = Theme.of(context);
@@ -527,7 +593,7 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 if (isCurrent)
                   Icon(Icons.play_circle_fill, color: scheme.primary, size: 20),
                 IconButton(
-                  tooltip: 'Remove',
+                  tooltip: _tr(arabic, 'Remove', 'إزالة'),
                   icon: const Icon(Icons.close),
                   onPressed: () => conductor.remove(i),
                 ),
@@ -549,20 +615,27 @@ class _QueueViewState extends ConsumerState<QueueView> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Play queue'),
+        title: Text(_tr(arabic, 'Play queue', 'تشغيل القائمة')),
         actions: [
           IconButton(
-            tooltip: 'Save queue to playlist',
+            tooltip: _tr(
+              arabic,
+              'Save queue to playlist',
+              'حفظ القائمة في قائمة تشغيل',
+            ),
             onPressed: tracks.isEmpty ? null : _saveToPlaylist,
             icon: const Icon(Icons.playlist_add),
           ),
         ],
       ),
       body: tracks.isEmpty
-          ? const Center(
+          ? Center(
               child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Your queue is empty', textAlign: TextAlign.center),
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  _tr(arabic, 'Your queue is empty', 'قائمة الانتظار فارغة'),
+                  textAlign: TextAlign.center,
+                ),
               ),
             )
           : Column(
@@ -574,29 +647,42 @@ class _QueueViewState extends ConsumerState<QueueView> {
                       Expanded(
                         child: Text(
                           '${index + 1} / ${tracks.length}  ·  '
-                          '${clock(Duration(milliseconds: remaining))} left',
+                          '${clock(Duration(milliseconds: remaining))} '
+                          '${_tr(arabic, 'left', 'متبقٍ')}',
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Jump to current',
+                        tooltip: _tr(
+                          arabic,
+                          'Jump to current',
+                          'الانتقال إلى الحالي',
+                        ),
                         onPressed: _scrollToCurrent,
                         icon: const Icon(Icons.my_location),
                       ),
                       IconButton(
-                        tooltip: 'Remove played',
+                        tooltip: _tr(arabic, 'Remove played', 'إزالة المشغّلة'),
                         onPressed: index > 0 ? conductor.removePlayed : null,
                         icon: const Icon(Icons.done_all),
                       ),
                       IconButton(
-                        tooltip: 'Remove upcoming',
+                        tooltip: _tr(
+                          arabic,
+                          'Remove upcoming',
+                          'إزالة القادمة',
+                        ),
                         onPressed: index < tracks.length - 1
                             ? conductor.removeUpcoming
                             : null,
                         icon: const Icon(Icons.playlist_remove),
                       ),
                       IconButton(
-                        tooltip: 'Shuffle queue',
+                        tooltip: _tr(
+                          arabic,
+                          'Shuffle queue',
+                          'خلط قائمة الانتظار',
+                        ),
                         onPressed: tracks.length > 2
                             ? conductor.shuffleQueue
                             : null,
@@ -609,7 +695,15 @@ class _QueueViewState extends ConsumerState<QueueView> {
                 _searchField(context),
                 Expanded(
                   child: visible.isEmpty
-                      ? const Center(child: Text('No tracks match your search'))
+                      ? Center(
+                          child: Text(
+                            _tr(
+                              arabic,
+                              'No tracks match your search',
+                              'لا توجد مقاطع مطابقة لبحثك',
+                            ),
+                          ),
+                        )
                       : filtering
                       ? ListView.builder(
                           controller: _scroll,
