@@ -203,8 +203,19 @@ class Sonata extends ConsumerWidget {
     return MaterialApp.router(
       title: 'Sonata',
       debugShowCheckedModeBanner: false,
-      theme: theme(false, seed: seed),
-      darkTheme: theme(true, black: p.black, seed: seed),
+      theme: theme(
+        false,
+        seed: seed,
+        variant: dynamicVariantForName(p.profile.variant),
+        contrastLevel: p.profile.contrastLevel,
+      ),
+      darkTheme: theme(
+        true,
+        black: p.black,
+        seed: seed,
+        variant: dynamicVariantForName(p.profile.variant),
+        contrastLevel: p.profile.contrastLevel,
+      ),
       themeMode: p.theme,
       locale: p.locale,
       supportedLocales: const [Locale('en'), Locale('ar')],

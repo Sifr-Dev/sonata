@@ -20,17 +20,50 @@ const sifrEaseOut = Cubic(0.23, 1, 0.32, 1),
     sifrEaseInOut = Cubic(0.77, 0, 0.175, 1);
 const sifrPressDuration = Duration(milliseconds: 140);
 
-ThemeData theme(bool dark, {bool black = false, Color? seed}) {
+/// Maps a [SonataProfile.variant] name to the SDK scheme variant; unknown
+/// names fall back to the default (tonalSpot).
+DynamicSchemeVariant dynamicVariantForName(String name) => switch (name) {
+  'fidelity' => DynamicSchemeVariant.fidelity,
+  'monochrome' => DynamicSchemeVariant.monochrome,
+  'neutral' => DynamicSchemeVariant.neutral,
+  'vibrant' => DynamicSchemeVariant.vibrant,
+  'expressive' => DynamicSchemeVariant.expressive,
+  'content' => DynamicSchemeVariant.content,
+  'rainbow' => DynamicSchemeVariant.rainbow,
+  'fruitSalad' => DynamicSchemeVariant.fruitSalad,
+  _ => DynamicSchemeVariant.tonalSpot,
+};
+
+ThemeData theme(
+  bool dark, {
+  bool black = false,
+  Color? seed,
+  DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+  double contrastLevel = 0,
+}) {
   final brightness = dark ? Brightness.dark : Brightness.light;
+  final contrast = contrastLevel.isNaN
+      ? 0.0
+      : (contrastLevel < -1 ? -1.0 : (contrastLevel > 1 ? 1.0 : contrastLevel));
   final base = ColorScheme.fromSeed(
     seedColor: seed ?? (dark ? ultraDark : ultraLight),
     brightness: brightness,
+    dynamicSchemeVariant: variant,
+    contrastLevel: contrast,
   );
+  // AMOLED: full surface ramp to blacks, scheme accents kept. Gated on dark
+  // exactly as before (the light theme never requested black), so enabling
+  // black only transforms the dark theme, as its label promises.
   final scheme = (black && dark)
       ? base.copyWith(
           surface: Colors.black,
-          surfaceContainer: const Color(0xff141414),
-          surfaceContainerHighest: const Color(0xff1f1f1f),
+          surfaceDim: Colors.black,
+          surfaceBright: const Color(0xff101010),
+          surfaceContainerLowest: const Color(0xff0a0a0a),
+          surfaceContainerLow: const Color(0xff101010),
+          surfaceContainer: const Color(0xff181818),
+          surfaceContainerHigh: const Color(0xff1f1f1f),
+          surfaceContainerHighest: const Color(0xff2a2a2a),
         )
       : base;
   final ink = scheme.onSurface;

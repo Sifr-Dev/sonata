@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +15,7 @@ import 'package:flutter_taglib/flutter_taglib.dart';
 
 import 'data/library.dart';
 import 'data/color_util.dart';
+import 'ui/sonata_profile.dart';
 import 'data/server.dart';
 import 'domain/track.dart';
 
@@ -48,6 +51,13 @@ final videos = FutureProvider.autoDispose<List<Track>>(
 /// Dominant artwork color of the current track (delightened for theming).
 final artworkAccent = FutureProvider.autoDispose<Color?>((ref) async {
   ref.watch(playback);
+  // Profile scope gate (app seed only): artwork may seed the whole app only
+  // when artworkScope is appWide. off/playerOnly return null (brand seed).
+  // miniOnly is a P1 stub: treated like playerOnly at app level until the
+  // mini-player consumes its own accent.
+  if (ref.watch(settings).profile.artworkScope != SonataArtworkScope.appWide) {
+    return null;
+  }
   final track = ref.watch(conductor).current;
   if (track == null) return null;
   ImageProvider? provider;
@@ -103,23 +113,65 @@ typedef Preferences = ({
   int minMs,
   int minKb,
   bool dynamicColor,
+  SonataProfile profile,
 });
+
+ThemeMode _themeModeFor(SonataColorMode mode) => switch (mode) {
+  SonataColorMode.system => ThemeMode.system,
+  SonataColorMode.light => ThemeMode.light,
+  SonataColorMode.dark => ThemeMode.dark,
+};
+
+SonataColorMode _colorModeFor(ThemeMode theme) => switch (theme) {
+  ThemeMode.system => SonataColorMode.system,
+  ThemeMode.light => SonataColorMode.light,
+  ThemeMode.dark => SonataColorMode.dark,
+};
+
+SonataProfile _legacyProfile(SharedPreferences p) => profileFromLegacy({
+  'theme': p.getInt('theme'),
+  'black': p.getBool('black'),
+  'dynamicColor': p.getBool('dynamicColor'),
+});
+
+/// Loads the v1 profile; on first read (or corrupt JSON) migrates the legacy
+/// keys and persists v1. Legacy keys are left in place, harmlessly.
+SonataProfile _loadProfile(SharedPreferences p) {
+  final raw = p.getString(sonataProfilePrefsKey);
+  if (raw != null) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return SonataProfile.fromJson(decoded.map((k, v) => MapEntry('$k', v)));
+      }
+    } catch (_) {
+      // Fall through to legacy migration; the v1 key is rewritten below.
+    }
+  }
+  final profile = _legacyProfile(p);
+  unawaited(p.setString(sonataProfilePrefsKey, jsonEncode(profile.toJson())));
+  return profile;
+}
 
 class Settings extends Notifier<Preferences> {
   @override
   Preferences build() {
     final p = ref.watch(preferences);
+    final profile = _loadProfile(p);
     return (
       name: p.getString('name') ?? '',
       locale: p.containsKey('language')
           ? Locale(p.getString('language')!)
           : null,
-      theme: ThemeMode.values[p.getInt('theme') ?? 0],
-      black: p.getBool('black') ?? false,
+      // theme/black/dynamicColor are derived from the profile (single
+      // source of truth) so existing readers keep working unchanged.
+      theme: _themeModeFor(profile.mode),
+      black: profile.amoled,
       excluded: p.getString('excludeFolders') ?? '',
       minMs: p.getInt('minMs') ?? 0,
       minKb: p.getInt('minKb') ?? 0,
-      dynamicColor: p.getBool('dynamicColor') ?? true,
+      dynamicColor: profile.artworkScope == SonataArtworkScope.appWide,
+      profile: profile,
     );
   }
 
@@ -132,16 +184,53 @@ class Settings extends Notifier<Preferences> {
     int? minMs,
     int? minKb,
     bool? dynamicColor,
+    SonataProfile? profile,
   }) async {
     final p = ref.read(preferences);
     if (name != null) await p.setString('name', name.trim());
     if (language != null) await p.setString('language', language);
-    if (theme != null) await p.setInt('theme', theme.index);
-    if (black != null) await p.setBool('black', black);
+    // Profile is the single source of truth; theme/black/dynamicColor are
+    // legacy-shaped views onto it and win over [profile] when both given.
+    SonataProfile? next;
+    if (profile != null ||
+        theme != null ||
+        black != null ||
+        dynamicColor != null) {
+      SonataProfile base;
+      try {
+        base = state.profile;
+      } catch (_) {
+        base = _loadProfile(p);
+      }
+      next = profile ?? base;
+      if (theme != null) {
+        next = next.copyWith(mode: _colorModeFor(theme));
+      }
+      if (black != null) next = next.copyWith(amoled: black);
+      if (dynamicColor != null) {
+        next = next.copyWith(
+          artworkScope: dynamicColor
+              ? SonataArtworkScope.appWide
+              : SonataArtworkScope.off,
+          seedSource: dynamicColor
+              ? SonataSeedSource.artwork
+              : SonataSeedSource.brand,
+        );
+      }
+    }
+    if (next != null) {
+      await p.setString(sonataProfilePrefsKey, jsonEncode(next.toJson()));
+      // Mirror the legacy keys so any external/older reader stays in sync.
+      await p.setInt('theme', _themeModeFor(next.mode).index);
+      await p.setBool('black', next.amoled);
+      await p.setBool(
+        'dynamicColor',
+        next.artworkScope == SonataArtworkScope.appWide,
+      );
+    }
     if (excluded != null) await p.setString('excludeFolders', excluded);
     if (minMs != null) await p.setInt('minMs', minMs);
     if (minKb != null) await p.setInt('minKb', minKb);
-    if (dynamicColor != null) await p.setBool('dynamicColor', dynamicColor);
     ref.invalidateSelf();
   }
 }
@@ -155,14 +244,32 @@ class Collection extends AsyncNotifier<List<Track>> {
     if (state.isLoading) return;
     final db = ref.read(library);
     final platform = ref.read(device);
+    final prefs = ref.read(preferences);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
+      // Stored tracks before any MediaStore scan: drives both the
+      // generation-skip decision and the diff-before-TagLib below.
+      final existing = await db.device();
+      final f = ref.read(settings);
+      // The media generation cannot see filter changes (the settings
+      // screen rescans after "Apply filters"), so the skip also requires
+      // the filters to match the last successful scan.
+      final filterKey = '${f.excluded}|${f.minMs}|${f.minKb}';
+      final generation = await platform.generation();
+      if (shouldSkipScan(
+            generation,
+            prefs.getInt('scanGeneration'),
+            existing.isNotEmpty,
+          ) &&
+          prefs.getString('scanFilterKey') == filterKey) {
+        ref.invalidate(shelves);
+        return existing;
+      }
       final rows = await platform.scan(prompt: prompt);
       if (rows == null) {
         if (prompt) throw Failure.access;
         return db.device();
       }
-      final f = ref.read(settings);
       final excluded = f.excluded
           .split(',')
           .map((e) => e.trim())
@@ -181,8 +288,12 @@ class Collection extends AsyncNotifier<List<Track>> {
       var enriched = filtered;
       try {
         if (TagLibFile.isSupported) {
+          // Diff before TagLib: only new/changed files are read from
+          // disk; unchanged tracks keep their stored enrichment via
+          // Library.index's modified pre-check.
+          final needing = pathsNeedingEnrichment(filtered, existing);
           final byPath = <String, Track>{
-            for (final t in filtered)
+            for (final t in needing)
               if (t.path.isNotEmpty) t.path: t,
           };
           if (byPath.isNotEmpty) {
@@ -210,6 +321,17 @@ class Collection extends AsyncNotifier<List<Track>> {
         // TagLib enrichment is best-effort; MediaStore data stands alone.
       }
       await db.index(enriched);
+      // Persist the generation read at scan start (not a fresh one): a
+      // media change mid-scan then mismatches on the next scan and
+      // forces a rescan instead of being silently absorbed. Best-effort:
+      // a failed write only costs a rescan next time. Generation 0
+      // (unknown) is never stored — it must not become a skip key.
+      if (generation != 0) {
+        try {
+          await prefs.setString('scanFilterKey', filterKey);
+          await prefs.setInt('scanGeneration', generation);
+        } catch (_) {}
+      }
       return db.device();
     });
   }

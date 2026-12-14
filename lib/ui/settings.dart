@@ -30,6 +30,9 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
 
   String _query = '';
 
+  /// Live contrast-slider value; persisted on drag end via the profile.
+  double? _contrastDraft;
+
   bool get _searching => _query.trim().isNotEmpty;
 
   @override
@@ -186,8 +189,10 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
                   title: Text(
                     c.tr('Pure black in dark mode', 'خلفية سوداء للوضع الليلي'),
                   ),
-                  value: p.black,
-                  onChanged: (v) => change.update(black: v),
+                  // Bound to the profile; update() mirrors legacy `black`.
+                  value: p.profile.amoled,
+                  onChanged: (v) =>
+                      change.update(profile: p.profile.copyWith(amoled: v)),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -199,6 +204,53 @@ class _PreferencesViewState extends ConsumerState<PreferencesView> {
                   ),
                   value: p.dynamicColor,
                   onChanged: (v) => change.update(dynamicColor: v),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  c.tr('Color variant', 'نمط اللون'),
+                  style: c.type.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (name, en, ar) in const [
+                      ('tonalSpot', 'Tonal Spot', 'نغمي هادئ'),
+                      ('fidelity', 'Fidelity', 'أصيل'),
+                      ('monochrome', 'Monochrome', 'أحادي اللون'),
+                      ('neutral', 'Neutral', 'محايد'),
+                      ('vibrant', 'Vibrant', 'نابض'),
+                      ('expressive', 'Expressive', 'معبّر'),
+                      ('content', 'Content', 'محتوى'),
+                      ('rainbow', 'Rainbow', 'قوس قزح'),
+                      ('fruitSalad', 'Fruit Salad', 'سلطة فواكه'),
+                    ])
+                      ChoiceChip(
+                        selected: p.profile.variant == name,
+                        onSelected: (_) => change.update(
+                          profile: p.profile.copyWith(variant: name),
+                        ),
+                        label: Text(c.tr(en, ar)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  c.tr('Color contrast', 'تباين اللون'),
+                  style: c.type.titleSmall,
+                ),
+                Slider(
+                  value: _contrastDraft ?? p.profile.contrastLevel,
+                  min: -1,
+                  max: 1,
+                  onChanged: (v) => setState(() => _contrastDraft = v),
+                  onChangeEnd: (v) {
+                    change.update(
+                      profile: p.profile.copyWith(contrastLevel: v),
+                    );
+                    setState(() => _contrastDraft = null);
+                  },
                 ),
                 KeyedSubtree(
                   key: _anchors[SettingsSections.idLanguage],
