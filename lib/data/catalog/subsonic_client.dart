@@ -226,3 +226,38 @@ class SubsonicClient {
     return result is Map && result['status'] == 'ok';
   }
 }
+
+/// Reports a finished listen to the server via `scrobble.view`
+/// (`submission=true`, `time` = epoch ms of the listen).
+///
+/// [serverTrackId] may carry the Sonata `server:` id prefix; it is
+/// stripped defensively. True iff the envelope status is `ok`; false
+/// on any failure — this never throws (best-effort by design).
+Future<bool> scrobbleSubsonic(
+  Dio http,
+  ServerConfig cfg,
+  String serverTrackId,
+  int listenedAtMs,
+) async {
+  try {
+    var id = serverTrackId.trim();
+    if (id.startsWith('server:')) id = id.substring('server:'.length);
+    if (id.isEmpty || cfg.serverUrl.trim().isEmpty || cfg.user.isEmpty) {
+      return false;
+    }
+    final response = await http.get(
+      serverEndpoint(cfg.serverUrl, 'scrobble.view', {
+        ...serverAuth(cfg),
+        'id': id,
+        'time': '$listenedAtMs',
+        'submission': 'true',
+      }),
+    );
+    final body = response.data;
+    if (body is! Map) return false;
+    final result = body['subsonic-response'];
+    return result is Map && result['status'] == 'ok';
+  } catch (_) {
+    return false;
+  }
+}
