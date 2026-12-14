@@ -42,10 +42,10 @@
              so this also shows a phone launcher icon (accepted/documented
              for v1). The activity only overrides getInitialRoute() ->
              "/tv" on the shared cached engine; see TvActivity.kt and
-             lib/tv_main.dart. A dedicated android:banner (320x180) asset
-             is a follow-up. -->
+             lib/tv_main.dart. -->
         <activity
             android:name=".TvActivity"
+            android:banner="@drawable/tv_banner"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

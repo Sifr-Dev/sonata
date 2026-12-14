@@ -576,6 +576,19 @@ List<Track> _tracksFromScanPayload(Object? raw) {
   return tracks;
 }
 
+/// Whether the native media permission is currently granted. Updated by
+/// the collection scan flow; empty states use it to show an Allow button.
+class MediaPermissionNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool value) => state = value;
+}
+
+final mediaPermissionProvider = NotifierProvider<MediaPermissionNotifier, bool>(
+  MediaPermissionNotifier.new,
+);
+
 class CollectionNotifier extends AsyncNotifier<List<Track>> {
   TrackRepository get _tracks => ref.read(trackRepositoryProvider);
   SharedPreferences get _prefs => ref.read(prefsProvider);
@@ -604,8 +617,34 @@ class CollectionNotifier extends AsyncNotifier<List<Track>> {
     }
   }
 
+  /// Asks the native side for media access (prompts on Android when
+  /// [request] is true). Desktop/tests without the channel are treated
+  /// as granted. Updates [mediaPermissionProvider] for empty states.
+  Future<bool> _ensureMediaAccess({required bool request}) async {
+    try {
+      final granted =
+          await _channel.invokeMethod<bool>('access', request) ?? !request;
+      ref.read(mediaPermissionProvider.notifier).set(granted);
+      return granted;
+    } on MissingPluginException {
+      ref.read(mediaPermissionProvider.notifier).set(true);
+      return true;
+    } catch (_) {
+      ref.read(mediaPermissionProvider.notifier).set(false);
+      return false;
+    }
+  }
+
   Future<List<Track>> _syncFromDevice({required bool force}) async {
     final current = await _tracks.available();
+
+    // Permission first: without it the MediaStore scan returns nothing
+    // and the library looks permanently empty. Prompting here makes the
+    // system dialog appear on first scan (post-onboarding) and whenever
+    // the user taps Scan from an empty state.
+    if (!await _ensureMediaAccess(request: true)) {
+      return current;
+    }
 
     String? generation;
     try {

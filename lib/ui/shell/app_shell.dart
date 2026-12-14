@@ -24,6 +24,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../domain/track.dart';
+import '../discover/discover_screen.dart';
 import '../home/home_screen.dart';
 import '../library/library_screen.dart';
 import '../player/lyrics_view.dart';
@@ -330,6 +331,7 @@ class WelcomeScreen extends ConsumerStatefulWidget {
 
 class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   final TextEditingController _nameController = TextEditingController();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   bool _starting = false;
 
   @override
@@ -339,6 +341,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   }
 
   Future<void> _start() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_starting) return;
     setState(() => _starting = true);
     final notifier = ref.read(settingsProvider.notifier);
@@ -351,6 +354,8 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final arabic =
+        ref.watch(settingsProvider).value?.locale.languageCode == 'ar';
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
@@ -361,20 +366,44 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Image.asset(
+                  'assets/images/lyre.png',
+                  height: 96,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: 16),
                 Text(
-                  'Welcome to Sonata',
+                  arabic ? 'مرحباً بك في Sonata' : 'Welcome to Sonata',
                   style: theme.textTheme.headlineMedium,
                   textAlign: TextAlign.center,
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  arabic
+                      ? 'سنطلب إذن الوصول إلى ملفات الموسيقى على جهازك لبناء مكتبتك.'
+                      : 'Sonata will ask for access to your music files to build your library.',
+                  style: theme.textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
                 const SizedBox(height: 24),
-                TextField(
-                  controller: _nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Your name',
-                    hintText: 'What should we call you?',
+                Form(
+                  key: _formKey,
+                  child: TextFormField(
+                    controller: _nameController,
+                    decoration: InputDecoration(
+                      labelText: arabic ? 'اسمك' : 'Your name',
+                      hintText: arabic
+                          ? 'ما الاسم الذي نناديك به؟'
+                          : 'What should we call you?',
+                    ),
+                    validator: (value) =>
+                        (value == null || value.trim().isEmpty)
+                        ? (arabic
+                              ? 'يرجى إدخال الاسم'
+                              : 'Please enter your name')
+                        : null,
+                    textInputAction: TextInputAction.done,
                   ),
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _start(),
                 ),
                 const SizedBox(height: 16),
                 FilledButton(
@@ -434,7 +463,7 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
         branches: [
           branch('/', (_) => const HomeScreen()),
           branch('/library', (_) => const LibraryScreen()),
-          branch('/discover', (_) => const DiscoverPlaceholder()),
+          branch('/discover', (_) => const DiscoverScreen()),
           branch('/studio', (_) => const StudioScreen()),
           branch('/settings', (_) => const SettingsScreen()),
         ],
@@ -457,7 +486,7 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
       GoRoute(
         path: '/lyrics',
         pageBuilder: (context, state) =>
-            const MaterialPage<void>(child: LyricsView()),
+            MaterialPage<void>(child: LyricsView(track: state.extra as Track?)),
       ),
       // TODO(shelf agent): replace ShelfPlaceholder next wave.
       GoRoute(
