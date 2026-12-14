@@ -6,109 +6,286 @@ import '../data/studio.dart';
 import '../data/cloud.dart';
 import '../data/server.dart';
 import 'style.dart';
+import 'settings_search.dart';
 
-class PreferencesView extends ConsumerWidget {
+class PreferencesView extends ConsumerStatefulWidget {
   const PreferencesView({super.key});
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
+  ConsumerState<PreferencesView> createState() => _PreferencesViewState();
+}
+
+class _PreferencesViewState extends ConsumerState<PreferencesView> {
+  /// Enough to show every match for a normal query without turning the screen
+  /// into a second settings list.
+  static const _resultLimit = 14;
+
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+
+  /// One anchor per section; [SettingsSections.all] is the single source of ids
+  /// shared with the search registry.
+  final _anchors = {
+    for (final section in SettingsSections.all) section.id: GlobalKey(),
+  };
+
+  String _query = '';
+
+  bool get _searching => _query.trim().isNotEmpty;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _typed(String value) {
+    setState(() => _query = value);
+    // Results render at the top, so pull the list back up when a search starts.
+    if (value.trim().isNotEmpty && _scroll.hasClients && _scroll.offset > 0) {
+      _scroll.jumpTo(0);
+    }
+  }
+
+  void _clear() {
+    _search.clear();
+    setState(() => _query = '');
+  }
+
+  /// Closes search, then scrolls to the section the chosen row lives in.
+  void _reveal(BuildContext c, ScoredEntry hit) {
+    final section = hit.entry.section;
+    FocusScope.of(c).unfocus();
+    _clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _anchors[section]?.currentContext;
+      if (target == null) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.04,
+        duration: const Duration(milliseconds: 420),
+        curve: sifrEaseOut,
+      );
+    });
+  }
+
+  Widget _searchField(BuildContext c) => TextField(
+    controller: _search,
+    onChanged: _typed,
+    textInputAction: TextInputAction.search,
+    autocorrect: false,
+    decoration: InputDecoration(
+      hintText: c.tr('Search settings', 'ابحث في الإعدادات'),
+      prefixIcon: const Icon(Icons.search),
+      suffixIcon: _query.isEmpty
+          ? null
+          : IconButton(
+              tooltip: c.tr('Clear', 'مسح'),
+              icon: const Icon(Icons.close),
+              onPressed: _clear,
+            ),
+    ),
+  );
+
+  Widget _resultTile(BuildContext c, ScoredEntry hit) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: Icon(
+      hit.related ? Icons.subdirectory_arrow_right : Icons.tune,
+      size: 20,
+    ),
+    title: Text(hit.entry.title(c.arabic)),
+    subtitle: Text(settingsSectionTitle(hit.entry.section, c.arabic)),
+    onTap: () => _reveal(c, hit),
+  );
+
+  @override
+  Widget build(BuildContext c) {
     final p = ref.watch(settings);
     final change = ref.read(settings.notifier);
+    final searching = _searching;
+    final hits = searching
+        ? searchSettings(settingsEntries, _query, limit: _resultLimit)
+        : const <ScoredEntry>[];
+    final direct = [
+      for (final hit in hits)
+        if (!hit.related) hit,
+    ];
+    final related = [
+      for (final hit in hits)
+        if (hit.related) hit,
+    ];
     return Scaffold(
       appBar: AppBar(title: Text(c.tr('Settings', 'الإعدادات'))),
       body: ListView(
+        controller: _scroll,
         padding: const EdgeInsets.all(20),
         children: [
-          Text(p.name, style: c.type.headlineMedium),
-          const SizedBox(height: 24),
-          Text(c.tr('Appearance', 'المظهر'), style: c.type.titleLarge),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final mode in ThemeMode.values)
-                ChoiceChip(
-                  selected: mode == p.theme,
-                  onSelected: (_) => change.update(theme: mode),
-                  label: Text(
-                    [
-                      c.tr('System', 'النظام'),
-                      c.tr('Paper', 'ورقي'),
-                      c.tr('Midnight', 'ليلي'),
-                    ][mode.index],
+          _searchField(c),
+          if (searching) ...[
+            const SizedBox(height: 8),
+            if (hits.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  c.tr(
+                    'No settings match that search.',
+                    'لا توجد إعدادات مطابقة لهذا البحث.',
+                  ),
+                  style: c.type.bodyMedium,
+                ),
+              )
+            else ...[
+              for (final hit in direct) _resultTile(c, hit),
+              if (related.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(c.tr('Related', 'ذات صلة'), style: c.type.labelSmall),
+                for (final hit in related) _resultTile(c, hit),
+              ],
+            ],
+            const SizedBox(height: 16),
+            const Divider(height: 8),
+            const SizedBox(height: 8),
+          ],
+          // Kept mounted while searching so the section forms keep their
+          // controllers and unsaved text; only the paint/layout is skipped.
+          Offstage(
+            offstage: searching,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(p.name, style: c.type.headlineMedium),
+                const SizedBox(height: 24),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idAppearance],
+                  child: Text(
+                    c.tr('Appearance', 'المظهر'),
+                    style: c.type.titleLarge,
                   ),
                 ),
-            ],
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              c.tr('Pure black in dark mode', 'خلفية سوداء للوضع الليلي'),
-            ),
-            value: p.black,
-            onChanged: (v) => change.update(black: v),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              c.tr('Dynamic color from artwork', 'لون ديناميكي من الغلاف'),
-            ),
-            value: p.dynamicColor,
-            onChanged: (v) => change.update(dynamicColor: v),
-          ),
-          Text(c.tr('Language', 'اللغة'), style: c.type.titleLarge),
-          Wrap(
-            spacing: 10,
-            children: [
-              for (final code in ['en', 'ar'])
-                ChoiceChip(
-                  selected: Localizations.localeOf(c).languageCode == code,
-                  onSelected: (_) => change.update(language: code),
-                  label: Text(code == 'en' ? 'English' : 'العربية'),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final mode in ThemeMode.values)
+                      ChoiceChip(
+                        selected: mode == p.theme,
+                        onSelected: (_) => change.update(theme: mode),
+                        label: Text(
+                          [
+                            c.tr('System', 'النظام'),
+                            c.tr('Paper', 'ورقي'),
+                            c.tr('Midnight', 'ليلي'),
+                          ][mode.index],
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const _Filters(),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.folder_open_outlined),
-            title: Text(c.tr('All-files access', 'وصول كامل للملفات')),
-            subtitle: Text(
-              c.tr(
-                'Lets Sonata write edited tags into MP3 files themselves.',
-                'يتيح لسونارا كتابة العلامات المعدلة داخل ملفات MP3 نفسها.',
-              ),
-            ),
-            trailing: TextButton(
-              onPressed: () async {
-                final held = await ref.read(device).requestAllFiles();
-                if (c.mounted) {
-                  c.notice(
-                    held
-                        ? c.tr('Access granted', 'تم منح الوصول')
-                        : c.tr(
-                            'Grant access, then return',
-                            'امنح الوصول ثم عد',
-                          ),
-                  );
-                }
-              },
-              child: Text(c.tr('Allow', 'السماح')),
-            ),
-          ),
-          const SizedBox(height: 28),
-          const _ServerBox(),
-          const Divider(height: 38),
-          const _AiProvider(),
-          if (Cloud.enabled) const _Backup(),
-          const Divider(height: 36),
-          ListTile(
-            title: Text(c.tr('Licences', 'التراخيص')),
-            leading: Image.asset('assets/plates/lyre-3d.png', width: 44),
-            onTap: () => showLicensePage(
-              context: c,
-              applicationName: 'Sonata',
-              applicationVersion: '0.1.0',
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    c.tr('Pure black in dark mode', 'خلفية سوداء للوضع الليلي'),
+                  ),
+                  value: p.black,
+                  onChanged: (v) => change.update(black: v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    c.tr(
+                      'Dynamic color from artwork',
+                      'لون ديناميكي من الغلاف',
+                    ),
+                  ),
+                  value: p.dynamicColor,
+                  onChanged: (v) => change.update(dynamicColor: v),
+                ),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idLanguage],
+                  child: Text(
+                    c.tr('Language', 'اللغة'),
+                    style: c.type.titleLarge,
+                  ),
+                ),
+                Wrap(
+                  spacing: 10,
+                  children: [
+                    for (final code in ['en', 'ar'])
+                      ChoiceChip(
+                        selected:
+                            Localizations.localeOf(c).languageCode == code,
+                        onSelected: (_) => change.update(language: code),
+                        label: Text(code == 'en' ? 'English' : 'العربية'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idFilters],
+                  child: const _Filters(),
+                ),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idAccess],
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.folder_open_outlined),
+                    title: Text(c.tr('All-files access', 'وصول كامل للملفات')),
+                    subtitle: Text(
+                      c.tr(
+                        'Lets Sonata write edited tags into MP3 files themselves.',
+                        'يتيح لسونارا كتابة العلامات المعدلة داخل ملفات MP3 نفسها.',
+                      ),
+                    ),
+                    trailing: TextButton(
+                      onPressed: () async {
+                        final held = await ref.read(device).requestAllFiles();
+                        if (c.mounted) {
+                          c.notice(
+                            held
+                                ? c.tr('Access granted', 'تم منح الوصول')
+                                : c.tr(
+                                    'Grant access, then return',
+                                    'امنح الوصول ثم عد',
+                                  ),
+                          );
+                        }
+                      },
+                      child: Text(c.tr('Allow', 'السماح')),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idServer],
+                  child: const _ServerBox(),
+                ),
+                const Divider(height: 38),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idAi],
+                  child: const _AiProvider(),
+                ),
+                if (Cloud.enabled)
+                  KeyedSubtree(
+                    key: _anchors[SettingsSections.idBackup],
+                    child: const _Backup(),
+                  ),
+                const Divider(height: 36),
+                KeyedSubtree(
+                  key: _anchors[SettingsSections.idLicences],
+                  child: ListTile(
+                    title: Text(c.tr('Licences', 'التراخيص')),
+                    leading: Image.asset(
+                      'assets/plates/lyre-3d.png',
+                      width: 44,
+                    ),
+                    onTap: () => showLicensePage(
+                      context: c,
+                      applicationName: 'Sonata',
+                      applicationVersion: '0.1.0',
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
