@@ -18,7 +18,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'audio/conductor.dart';
 import 'data/db/app_db.dart' hide Lyrics;
+import 'data/db/importer.dart';
 import 'data/db/migration_gate.dart';
+import 'data/db/reconcile.dart';
 import 'data/db/repositories.dart';
 import 'data/library.dart';
 import 'domain/track.dart';
@@ -49,9 +51,10 @@ Future<void> main() async {
   // Wave 5 dual-write prep: open Drift, run the one-time sqflite ->
   // Drift import gate (before any repository writes, per its
   // contract), then attach the repositories to Library so every
-  // sqflite write mirrors to Drift from now on. Reads stay on
-  // sqflite this slice. Any Drift failure falls back to sqflite-only:
-  // startup must never fail on Drift.
+  // sqflite write mirrors to Drift from now on. Wave 6 flips reads to
+  // Drift (in state.dart), guarded by the reconciliation pass below.
+  // Any Drift failure falls back to sqflite-only: startup must never
+  // fail on Drift.
   TrackRepository? driftTracks;
   PlaylistRepository? driftPlaylists;
   ListenRepository? driftListens;
@@ -66,19 +69,47 @@ Future<void> main() async {
     final listensRepo = DriftListenRepository(database);
     final lyricsRepo = DriftLyricsRepository(database);
     final bookmarksRepo = DriftBookmarkRepository(database);
+    // Same file Library.open() uses (see Library.open path). A second,
+    // non-singleInstance connection: each consumer closes the legacy
+    // handle it opens, and that must not close Library's.
+    Future<Database> openLegacy() async => openDatabase(
+      p.join(await getDatabasesPath(), 'sonata.db'),
+      version: 2,
+      singleInstance: false,
+    );
     await ensureImported(
-      // Same file Library.open() uses (see Library.open path). A
-      // second, non-singleInstance connection: the gate closes the
-      // legacy handle it opens, and that must not close Library's.
-      openLegacy: () async => openDatabase(
-        p.join(await getDatabasesPath(), 'sonata.db'),
-        version: 2,
-        singleInstance: false,
-      ),
+      openLegacy: openLegacy,
       db: database,
       isDone: () async => prefs.getBool('drift.imported.v1') ?? false,
       markDone: () async {
         await prefs.setBool('drift.imported.v1', true);
+      },
+    );
+    // Wave 6 reconciliation: dual-writes are unawaited, so a process
+    // that died mid-mirror can leave Drift behind sqflite. Compare
+    // available-track and distinct-listens counts; if Drift is behind,
+    // re-run the idempotent importer once and re-verify (a still-behind
+    // result throws into the catch below: sqflite-only mode, repo
+    // providers stay null, startup continues). Runs before attachDrift
+    // so no mirror can race the re-import.
+    await reconcileDrift(
+      readCounts: () async => reconcileCounts(
+        sqTracks: (await db.device()).length,
+        driftTracks: (await tracksRepo.available()).length,
+        sqListens: (await db.history(0)).length,
+        driftListens: (await listensRepo.aggregates()).length,
+      ),
+      reimport: () async {
+        final legacy = await openLegacy();
+        try {
+          await importFromSqflite(oldDb: legacy, db: database);
+        } finally {
+          try {
+            await legacy.close();
+          } catch (_) {
+            // Best-effort: a close failure must not mask the re-import.
+          }
+        }
       },
     );
     db.attachDrift(

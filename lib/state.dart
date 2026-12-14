@@ -84,12 +84,19 @@ final waveform = FutureProvider.autoDispose.family<List<double>, String>(
   (ref, id) => ref.watch(device).waveform(id),
 );
 
-final bookmarks = FutureProvider.autoDispose.family<List<int>, String>(
-  (ref, id) => ref.watch(library).bookmarks(id),
-);
-final hourly = FutureProvider.autoDispose(
-  (ref) => ref.watch(library).hourlyCounts(),
-);
+final bookmarks = FutureProvider.autoDispose.family<List<int>, String>((
+  ref,
+  id,
+) async {
+  final repo = ref.watch(bookmarkRepository);
+  if (repo != null) return repo.forTrack(id);
+  return ref.watch(library).bookmarks(id);
+});
+final hourly = FutureProvider.autoDispose((ref) async {
+  final repo = ref.watch(listenRepository);
+  if (repo != null) return repo.hourlyCounts();
+  return ref.watch(library).hourlyCounts();
+});
 
 /// Bounded LRU for device artwork bytes, keyed by caller-chosen strings
 /// (the [artwork] provider uses `'$id@$bucketPx'`). [get] and [put]
@@ -151,7 +158,12 @@ final artwork = FutureProvider.autoDispose.family<Uint8List?, (String, int)>((
   return bytes;
 });
 final history = FutureProvider.autoDispose.family<List<Listen>, int>(
-  (ref, days) => ref.watch(library).history(days),
+  (ref, days) => _readHistory(
+    listens: ref.watch(listenRepository),
+    tracks: ref.watch(trackRepository),
+    db: ref.watch(library),
+    days: days,
+  ),
 );
 final lyrics = FutureProvider.autoDispose.family<String?, Track>((
   ref,
@@ -159,7 +171,10 @@ final lyrics = FutureProvider.autoDispose.family<String?, Track>((
 ) async {
   final db = ref.watch(library);
   final api = ref.watch(catalog);
-  final local = await db.lyrics(t.id);
+  // Wave 6: Drift cache first, then the sqflite cache (covers a Drift
+  // cache miss from dual-write lag), then the existing api.lyrics flow.
+  final repo = ref.watch(lyricsRepository);
+  final local = await repo?.cached(t.id) ?? await db.lyrics(t.id);
   if (local != null) return local;
   final result = await api.lyrics(t);
   if (result != null) await db.cacheLyrics(t.id, result);
@@ -301,17 +316,19 @@ final settings = NotifierProvider<Settings, Preferences>(Settings.new);
 
 class Collection extends AsyncNotifier<List<Track>> {
   @override
-  Future<List<Track>> build() => ref.watch(library).device();
+  Future<List<Track>> build() =>
+      _readAvailableTracks(ref.watch(trackRepository), ref.watch(library));
   Future<void> scan({bool prompt = true}) async {
     if (state.isLoading) return;
     final db = ref.read(library);
+    final tracksRepo = ref.read(trackRepository);
     final platform = ref.read(device);
     final prefs = ref.read(preferences);
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
       // Stored tracks before any MediaStore scan: drives both the
       // generation-skip decision and the diff-before-TagLib below.
-      final existing = await db.device();
+      final existing = await _readAvailableTracks(tracksRepo, db);
       final f = ref.read(settings);
       // The media generation cannot see filter changes (the settings
       // screen rescans after "Apply filters"), so the skip also requires
@@ -337,7 +354,7 @@ class Collection extends AsyncNotifier<List<Track>> {
       final rows = await platform.scan(prompt: prompt);
       if (rows == null) {
         if (prompt) throw Failure.access;
-        return db.device();
+        return await _readAvailableTracks(tracksRepo, db);
       }
       final excluded = f.excluded
           .split(',')
@@ -401,7 +418,25 @@ class Collection extends AsyncNotifier<List<Track>> {
           await prefs.setInt('scanGeneration', generation);
         } catch (_) {}
       }
-      return db.device();
+      final current = await db.device();
+      final repo = tracksRepo;
+      if (repo == null) return current;
+      try {
+        // Library.index's Drift mirror is unawaited; await the same
+        // upsert/diff here so the Drift read below cannot return the
+        // pre-scan catalogue for a just-scanned library. The mirror
+        // later repeats both writes idempotently.
+        await repo.upsertAll(current);
+        final currentIds = {for (final t in current) t.id};
+        for (final t in existing) {
+          if (!currentIds.contains(t.id)) {
+            await repo.setAvailable(t.id, false);
+          }
+        }
+        return await repo.available();
+      } catch (_) {
+        return current;
+      }
     });
   }
 }
@@ -412,11 +447,28 @@ final collection = AsyncNotifierProvider<Collection, List<Track>>(
 
 class Shelves extends AsyncNotifier<Playlists> {
   @override
-  Future<Playlists> build() => ref.watch(library).lists();
+  Future<Playlists> build() =>
+      _readLists(ref.watch(playlistRepository), ref.watch(library));
   Future<void> save(String name, List<Track> tracks) async {
     final db = ref.read(library);
-    await db.save(name.trim(), tracks);
-    state = AsyncData(await db.lists());
+    final repo = ref.read(playlistRepository);
+    final trimmed = name.trim();
+    await db.save(trimmed, tracks);
+    // Await the Drift replace (Library's mirror repeats it idempotently,
+    // unawaited) so the flipped read below cannot be stale for the list
+    // just saved; on any Drift failure fall back to the sqflite read.
+    Playlists refreshed;
+    if (repo != null) {
+      try {
+        await repo.replaceEntries(trimmed, tracks);
+        refreshed = await _readLists(repo, db);
+      } catch (_) {
+        refreshed = await db.lists();
+      }
+    } else {
+      refreshed = await db.lists();
+    }
+    state = AsyncData(refreshed);
     // Favourites may have changed (toggle), which smart rules can read.
     if (ref.mounted) ref.invalidate(smartShelves);
   }
@@ -433,6 +485,15 @@ class Shelves extends AsyncNotifier<Playlists> {
 
   Future<void> delete(String name) async {
     await ref.read(library).delete(name);
+    final repo = ref.read(playlistRepository);
+    if (repo != null) {
+      // Awaited for the same read-after-write reason as save(); the
+      // unawaited Library mirror repeats it idempotently. Best-effort:
+      // a Drift failure leaves the sqflite delete authoritative.
+      try {
+        await repo.deleteList(name);
+      } catch (_) {}
+    }
     ref.invalidateSelf();
   }
 
@@ -612,6 +673,14 @@ Map<String, ListenAgg> listenAggsFromHistory(List<Listen> rows) => {
       lastMs: r.last,
       firstMs: 0,
     ),
+};
+
+/// Lifetime aggregates keyed by track id from Drift aggregates
+/// (`ListenRepository.aggregates()`), for the Wave 6 [smartShelves]
+/// input. Unlike [listenAggsFromHistory], `firstMs` is preserved from
+/// the repository aggregate instead of defaulting to 0.
+Map<String, ListenAgg> listenAggsFromAggregates(List<ListenAggLike> rows) => {
+  for (final r in rows) r.trackId: r.toAgg(),
 };
 
 /// Favourite track ids from a playlists map (`Library.likes` shelf).
@@ -835,8 +904,13 @@ class SmartShelves extends AsyncNotifier<List<SmartShelf>> {
     // awaits only read the already-subscribed futures. This deliberately
     // does NOT watch [shelves]: Shelves invalidates this provider after
     // saves / smart-rule CRUD, and watching it would be a circular
-    // dependency. Favourites are read straight from the library instead.
+    // dependency. Favourites are read straight from the playlist
+    // repository (or the library when no Drift repo is attached) instead.
+    // The [history] watch stays so invalidating history still rebuilds
+    // this provider even when the aggregates below bypass its rows.
     final db = ref.watch(library);
+    final listenRepo = ref.watch(listenRepository);
+    final playlistRepo = ref.watch(playlistRepository);
     final tracksFuture = ref.watch(collection.future);
     final rowsFuture = ref.watch(history(0).future);
     final tracks = await tracksFuture;
@@ -852,12 +926,24 @@ class SmartShelves extends AsyncNotifier<List<SmartShelf>> {
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
     }
-    final rows = await rowsFuture;
-    final lists = await db.lists();
+    final Map<String, ListenAgg> listens;
+    if (listenRepo != null) {
+      listens = listenAggsFromAggregates(await listenRepo.aggregates());
+    } else {
+      listens = listenAggsFromHistory(await rowsFuture);
+    }
+    final Set<String> favouriteIds;
+    if (playlistRepo != null) {
+      favouriteIds = {
+        for (final t in await playlistRepo.entries(Library.likes)) t.id,
+      };
+    } else {
+      favouriteIds = favouriteIdsOf(await db.lists());
+    }
     return buildSmartShelves(
       tracks: tracks,
-      listens: listenAggsFromHistory(rows),
-      favouriteIds: favouriteIdsOf(lists),
+      listens: listens,
+      favouriteIds: favouriteIds,
       userDefs: userDefs,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
@@ -913,7 +999,7 @@ class Discovery extends AsyncNotifier<Results> {
 final discovery = AsyncNotifierProvider.autoDispose
     .family<Discovery, Results, Feed>(Discovery.new);
 
-// --- Drift repositories (Wave 5 dual-write cutover prep) -------------------
+// --- Drift repositories (Wave 5 dual-write, Wave 6 read cutover) ----------
 //
 // These providers expose the Drift repositories over `AppDatabase`.
 // They default to null (unlike [library]/[preferences]/[conductor],
@@ -921,13 +1007,14 @@ final discovery = AsyncNotifierProvider.autoDispose
 // launch — either the one-time sqflite -> Drift import in main() has
 // not run/succeeded, or it failed and startup fell back to sqflite-
 // only. main() overrides each provider with the real repository only
-// after `ensureImported` succeeds and the same instance is attached
-// to `Library` via `attachDrift` for dual-writes.
+// after `ensureImported` (and startup reconciliation) succeeds and the
+// same instance is attached to `Library` via `attachDrift` for
+// dual-writes.
 //
-// Reads still come from the sqflite [library] provider in this slice;
-// these exist so the next slice can flip reads to Drift (after
-// checking for null and falling back to sqflite) without rewiring
-// startup. Consumers must always null-check.
+// Wave 6 flipped reads to these repositories: every read above sources
+// Drift when its repository provider is non-null and falls back to the
+// byte-identical sqflite [library] path when it is null. Consumers must
+// always null-check via the helpers below / inline repo checks.
 
 /// Drift track catalogue, or null when Drift is not attached.
 final trackRepository = Provider<TrackRepository?>((_) => null);
@@ -943,3 +1030,70 @@ final lyricsRepository = Provider<LyricsRepository?>((_) => null);
 
 /// Drift bookmarks, or null when Drift is not attached.
 final bookmarkRepository = Provider<BookmarkRepository?>((_) => null);
+
+/// Available tracks from Drift ([TrackRepository.available], the
+/// `Library.device()` equivalent) when attached, else the sqflite
+/// device list. Future-based by design (see [Collection.build]); the
+/// [TrackRepository.watchAvailable] stream is not subscribed here so
+/// scan/invalidation control flow stays exactly as it was.
+Future<List<Track>> _readAvailableTracks(TrackRepository? repo, Library db) =>
+    repo?.available() ?? db.device();
+
+/// All playlists (excluding the `@queue` session list, like
+/// `Library.lists()`) from Drift when attached — one
+/// [PlaylistRepository.entries] call per [PlaylistRepository.watchListNames]
+/// name, in name order — else the sqflite lists map.
+Future<Playlists> _readLists(PlaylistRepository? repo, Library db) async {
+  if (repo == null) return db.lists();
+  final names = await repo.watchListNames().first;
+  final out = <String, List<Track>>{};
+  for (final name in names) {
+    out[name] = await repo.entries(name);
+  }
+  return out;
+}
+
+/// History rows for [days] in the exact [Listen] record shape existing
+/// consumers use (see `Library.history`).
+///
+/// Without a Drift listen repository this is the sqflite query,
+/// unchanged. With one, lifetime [ListenRepository.aggregates] are
+/// mapped onto [Listen] records, resolving each aggregate's track via
+/// [TrackRepository.byId] (the `Library.song()` equivalent; there are
+/// no `song()` callers in this file) with a sqflite `song()` fallback,
+/// and skipping aggregates whose track resolves nowhere — mirroring
+/// the JOIN in `Library.history`. Aggregate order (most recent first)
+/// is preserved.
+///
+/// Approximation for `days > 0`: aggregates are lifetime totals and the
+/// repository exposes no per-listen rows, so rows are filtered by
+/// `lastMs >= cutoff` (the same cutoff `Library.history` uses) while
+/// `count`/`seconds` stay lifetime values for tracks still inside the
+/// window. `days == 0` (the common path) is exact.
+Future<List<Listen>> _readHistory({
+  required ListenRepository? listens,
+  required TrackRepository? tracks,
+  required Library db,
+  required int days,
+}) async {
+  if (listens == null) return db.history(days);
+  final aggs = await listens.aggregates();
+  final cutoff = days == 0
+      ? 0
+      : DateTime.now().subtract(Duration(days: days)).millisecondsSinceEpoch;
+  final out = <Listen>[];
+  for (final agg in aggs) {
+    if (agg.lastMs < cutoff) continue;
+    Track? track;
+    if (tracks != null) track = await tracks.byId(agg.trackId);
+    track ??= await db.song(agg.trackId);
+    if (track == null) continue;
+    out.add((
+      track: track,
+      count: agg.count,
+      seconds: agg.seconds,
+      last: agg.lastMs,
+    ));
+  }
+  return out;
+}
