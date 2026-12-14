@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/nlp_mixer.dart';
 import '../domain/track.dart';
 import '../state.dart';
 import 'catalog.dart';
@@ -16,6 +17,8 @@ typedef AiConfig = ({String endpoint, String model, String key});
 /// Turns a mood prompt into catalog search terms + constraints.
 ///
 /// Provider chain (first success wins, local planner last):
+/// 0. the offline NLP mixer (`domain/nlp_mixer`) over the local
+///    collection when the prompt has detected signal and a local hit,
 /// 1. the user's own OpenAI-compatible endpoint from Settings,
 /// 2. a developer key baked in at build time (`--dart-define=NIM_API_KEY=…`
 ///    or `GEMINI_API_KEY=…`) so installed apps work with no setup,
@@ -333,6 +336,22 @@ final arrangement = FutureProvider.autoDispose
       final arranger = Arranger(ref.watch(http));
       final api = ref.watch(catalog);
       final local = ref.watch(collection).value ?? [];
+      // Tier-0: offline NLP over the local collection only. nlpMix
+      // returns [] without detected signal, so a miss (or an empty
+      // library) falls through to the network chain below unchanged.
+      // The hit is re-arranged through Arranger for the existing
+      // duration budget + artist alternation; no listen history is
+      // watched here, so tier-0 adds no rebuild churn (the domain
+      // freshness demotion stays available to direct callers).
+      final offline = nlpMix(prompt: request.text, tracks: local);
+      if (offline.isNotEmpty) {
+        return Arranger.arrange((
+          terms: const <String>[],
+          minutes: parseNlpMinutes(request.text),
+          before: 0,
+          ai: false,
+        ), offline);
+      }
       final custom = await ref.watch(keys).read();
       final plan = await arranger.plan(
         request.text,
