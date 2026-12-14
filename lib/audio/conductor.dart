@@ -25,18 +25,41 @@ import 'package:audio_service/audio_service.dart';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../data/db/repositories.dart';
+// The DB row model (repositories.dart TransitionRule, stringly
+// typed) is hidden here: the typed rule in transitions.dart wins.
+import '../data/db/repositories.dart' hide TransitionRule;
+import '../data/scrobble.dart';
 import '../data/youtube/youtube_client.dart';
+import '../domain/audiobook.dart';
+import '../domain/context_modes.dart';
 import '../domain/track.dart';
 import 'auto_browse.dart';
 import 'engine.dart';
 import 'just_audio_engine.dart';
 import 'queue_store.dart';
 import 'sound_control.dart';
+import 'transitions.dart';
 
 export 'auto_browse.dart' show BrowseRepos;
 export 'queue_store.dart' show SavedQueue;
+export '../domain/context_modes.dart'
+    show ContextMode, kContextModePrefsKey, kDefaultWindDownWindowMs;
 export 'sound_control.dart' show SoundOverrides, SoundPreset, SoundSettings;
+export 'transitions.dart'
+    show
+        TransitionCurve,
+        TransitionMode,
+        TransitionRule,
+        TransitionSpec,
+        bpmAligned,
+        bpmCompatible,
+        bpmDeviation,
+        curveValue,
+        foldedTempoRatio,
+        resolveTransition,
+        smartFadeMs,
+        transitionCurveFromString,
+        transitionModeFromString;
 
 /// Creates a fresh engine. Reserved for the dual-engine crossfade
 /// refinement; v1 runs a single engine for the whole queue.
@@ -55,39 +78,9 @@ double replayGainFactorForDb(double db) {
   return factor.clamp(0.1, 10.0).toDouble();
 }
 
-/// Octave-folded tempo ratio `bpmB/bpmA`, folded into
-/// `[1/sqrt(2), sqrt(2)]` so half/double-time tempos read as matched.
-/// Unknown tempos (either `<= 0`) read as matched (1.0).
-double foldedTempoRatio(int bpmA, int bpmB) {
-  if (bpmA <= 0 || bpmB <= 0) return 1.0;
-  var ratio = bpmB / bpmA;
-  const lo = 0.7071067811865476; // 1/sqrt(2)
-  const hi = 1.4142135623730951; // sqrt(2)
-  while (ratio < lo) {
-    ratio *= 2;
-  }
-  while (ratio > hi) {
-    ratio /= 2;
-  }
-  return ratio;
-}
-
-/// Effective crossfade length in milliseconds for a nominal
-/// [fadeSeconds] fade between tempos [bpmA] -> [bpmB].
-///
-/// Beat-matched (after octave folding) tempos keep the full fade;
-/// maximally distant folded tempos halve it (long overlaps clash at
-/// unrelated tempos). Unknown BPM keeps the full fade.
-int smartFadeMs({required int fadeSeconds, int bpmA = 0, int bpmB = 0}) {
-  if (fadeSeconds <= 0) return 0;
-  final baseMs = fadeSeconds * 1000;
-  if (bpmA <= 0 || bpmB <= 0) return baseMs;
-  final ratio = foldedTempoRatio(bpmA, bpmB);
-  final foldedOctaves = (log(ratio) / log(2)).abs(); // 0..0.5
-  final closeness = (1.0 - foldedOctaves / 0.5).clamp(0.0, 1.0).toDouble();
-  final factor = 0.5 + 0.5 * closeness; // matched 1.0 … distant 0.5
-  return (baseMs * factor).round();
-}
+// foldedTempoRatio/smartFadeMs moved to transitions.dart (pure
+// canonical home, re-exported above) so the tempo math and the
+// transition resolver share one file without an import cycle.
 
 /// The YouTube video id of a `youtube:<id>` track (id prefix wins;
 /// falls back to the `v` parameter of its watch url). Empty when the
@@ -108,6 +101,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     required this.listens,
     required this.lyrics,
     required this.bookmarks,
+    this.transitions,
     required this.prefs,
     required this.engine,
     required this.youtube,
@@ -122,6 +116,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       remove: prefs.remove,
     )..load();
     _queueStore = QueueStore(playlists: playlists, prefs: prefs);
+    scrobbler = Scrobbler(prefs: prefs, http: http);
+    unawaited(scrobbler.flush());
     _browse = AutoBrowse(
       tracks: tracksRepo,
       playlists: playlists,
@@ -146,6 +142,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   final ListenRepository listens;
   final LyricsRepository lyrics;
   final BookmarkRepository bookmarks;
+
+  /// Per-pair transition rules. Null (the current `main.dart`
+  /// wiring) keeps the legacy smart-fade behavior: resolution
+  /// yields the default spec from the `crossfadeSeconds` pref.
+  final TransitionRepository? transitions;
+
   final SharedPreferences prefs;
   final PlaybackEngine engine;
   final YoutubeClient youtube;
@@ -161,6 +163,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   late final SoundStore _soundStore;
   late final QueueStore _queueStore;
   late final AutoBrowse _browse;
+  late final Scrobbler scrobbler;
   late final List<StreamSubscription<dynamic>> _subs;
 
   // -- state --------------------------------------------------------------------
@@ -214,9 +217,26 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Duration? _sleepDuration;
   int? _sleepTracksRemaining;
 
+  // Sleep wind-down (context mode == sleep only): a 5 s ticker applies
+  // `windDownFactors` through the normal volume/speed path during the
+  // last window before [_sleepDeadline].
+  Timer? _windDownTimer;
+  DateTime? _sleepDeadline;
+  int _sleepWindDownWindowMs = kDefaultWindDownWindowMs;
+  bool _sleepWindDownActive = false;
+  double _sleepWindDownGain = 1.0;
+  double _sleepWindDownTempo = 1.0;
+
   Duration? get sleepDuration => _sleepDuration;
   int? get sleepTracksRemaining => _sleepTracksRemaining;
   bool get sleepActive => _sleepTimer != null || _sleepTracksRemaining != null;
+
+  /// Whether the sleep wind-down is currently ducking gain/tempo.
+  bool get sleepWindDownActive => _sleepWindDownActive;
+
+  /// Live wind-down factors (`gain: 1, tempo: 1` while inactive).
+  ({double gain, double tempo}) get sleepWindDownFactors =>
+      (gain: _sleepWindDownGain, tempo: _sleepWindDownTempo);
 
   List<Segment> _segments = const [];
   final Set<String> _skippedUuids = {};
@@ -412,6 +432,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _sleepTimer = null;
     _sleepDuration = null;
     _sleepTracksRemaining = null;
+    _windDownTimer?.cancel();
+    _windDownTimer = null;
+    _sleepDeadline = null;
+    await _restoreSleepWindDown();
     await _flushListen();
     await engine.pause();
     _publish();
@@ -442,14 +466,20 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<void> skipToNext() async {
     if (!_hasNext) return;
     final target = index >= tracks.length - 1 ? 0 : index + 1;
-    if (_crossfadeSeconds > 0) {
-      await _fadeSkipTo(target);
-    } else if (target == 0 && index == tracks.length - 1) {
-      await engine.seekToIndex(0);
-      await engine.play();
-    } else {
-      await engine.seekToNext();
-    }
+    final wraps = target == 0 && index == tracks.length - 1;
+    // _fadeSkipTo resolves the effective transition spec for this
+    // pair and hard-cuts via [hardSkip] when the spec says so.
+    await _fadeSkipTo(
+      target,
+      hardSkip: () async {
+        if (wraps) {
+          await engine.seekToIndex(0);
+          await engine.play();
+        } else {
+          await engine.seekToNext();
+        }
+      },
+    );
     _publish();
   }
 
@@ -461,24 +491,24 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
     if (!_hasPrevious) return;
     final target = index <= 0 ? tracks.length - 1 : index - 1;
-    if (_crossfadeSeconds > 0) {
-      await _fadeSkipTo(target);
-    } else if (target == tracks.length - 1 && index == 0) {
-      await engine.seekToIndex(target);
-    } else {
-      await engine.seekToPrevious();
-    }
+    final wraps = target == tracks.length - 1 && index == 0;
+    await _fadeSkipTo(
+      target,
+      hardSkip: () async {
+        if (wraps) {
+          await engine.seekToIndex(target);
+        } else {
+          await engine.seekToPrevious();
+        }
+      },
+    );
     _publish();
   }
 
   @override
   Future<void> skipToQueueItem(int index) async {
     if (index < 0 || index >= tracks.length || index == this.index) return;
-    if (_crossfadeSeconds > 0) {
-      await _fadeSkipTo(index);
-    } else {
-      await engine.seekToIndex(index);
-    }
+    await _fadeSkipTo(index, hardSkip: () => engine.seekToIndex(index));
     _publish();
   }
 
@@ -767,6 +797,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   }
 
   /// Reloads the persisted session queue + cursor, paused.
+  ///
+  /// Resume gate (audiobook-aware): live tracks never resume; otherwise
+  /// [resumePositionMs] applies the old `0 < saved < duration` gate plus
+  /// near-end resets (music: last 30 s or >98%; audiobook-like: >99%),
+  /// with [isLikelyAudiobook] scored against the restored queue.
   Future<void> restore() async {
     final entries = await playlists.entries(kSessionList);
     if (entries.isEmpty) return;
@@ -776,7 +811,15 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       final found = entries.indexWhere((t) => t.id == cursor.id);
       if (found >= 0) initial = found;
     }
-    await start(entries, initial, resumeMs: cursor?.ms ?? 0, paused: true);
+    final target = entries[initial];
+    final resumeMs = target.isLive
+        ? 0
+        : resumePositionMs(
+            savedMs: cursor?.ms ?? 0,
+            durationMs: target.ms,
+            audiobookLike: isLikelyAudiobook(target, albumSiblings: entries),
+          );
+    await start(entries, initial, resumeMs: resumeMs, paused: true);
   }
 
   // -- named queues -----------------------------------------------------------------
@@ -889,9 +932,17 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   double _targetVolumeFor(Track? track) {
     if (track == null) return 1.0;
     final gain = gainFor(track);
-    if (!_soundOwnedFor(track)) return gain; // legacy raw gain
+    // Sleep wind-down multiplies the effective volume only while active;
+    // inactive playback keeps the exact legacy/owned values above.
+    final windDownGain = _sleepWindDownActive ? _sleepWindDownGain : 1.0;
+    if (!_soundOwnedFor(track)) {
+      // Legacy raw gain (unclamped when not winding down).
+      return _sleepWindDownActive
+          ? (gain * windDownGain).clamp(0.0, 1.0).toDouble()
+          : gain;
+    }
     final effective = effectiveSoundFor(track);
-    return (gain * effective.volume).clamp(0.0, 1.0).toDouble();
+    return (gain * effective.volume * windDownGain).clamp(0.0, 1.0).toDouble();
   }
 
   Future<void> _applySoundForCurrent({bool force = false}) async {
@@ -903,12 +954,21 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
     final owned = _soundOwnedFor(track);
     final effective = effectiveSoundFor(track);
-    final volume = _targetVolumeFor(track);
+    final volume = _targetVolumeFor(track); // already wind-down factored
     _engineVolume = volume;
-    _currentSpeed = owned ? effective.speed : 1.0;
+    // Base speed is the owned sound speed (legacy tracks: 1.0); the
+    // sleep wind-down tempo factor multiplies it only while active.
+    final baseSpeed = owned ? effective.speed : 1.0;
+    _currentSpeed =
+        baseSpeed * (_sleepWindDownActive ? _sleepWindDownTempo : 1.0);
     await engine.setVolume(volume);
-    if (!owned) return; // legacy path: ReplayGain volume only
-    await engine.setSpeed(effective.speed);
+    if (!owned) {
+      // Legacy path: ReplayGain volume only — except while winding
+      // down, where the tempo factor must still reach the engine.
+      if (_sleepWindDownActive) await engine.setSpeed(_currentSpeed);
+      return;
+    }
+    await engine.setSpeed(_currentSpeed);
     await engine.setPitch(effective.pitch);
     await engine.setSkipSilence(effective.skipSilence);
     try {
@@ -955,6 +1015,15 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   // -- crossfade ---------------------------------------------------------------------
 
+  /// Resolved transition rule per `fromId→toId` pair (null = no rule
+  /// row matched). The *rule* is cached, not the spec, so changing
+  /// the `crossfadeSeconds` pref re-bases inherited durations at
+  /// once. Playlist is always null in v1: the conductor tracks no
+  /// queue-origin playlist, so the repository chain collapses to
+  /// the global pair rule, then the global default row.
+  final Map<String, TransitionRule?> _transitionRuleCache = {};
+  final Map<String, Future<TransitionRule?>> _transitionInFlight = {};
+
   int get crossfadeSeconds => _crossfadeSeconds;
 
   Future<void> setCrossfadeSeconds(int seconds) async {
@@ -963,7 +1032,88 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _notify();
   }
 
-  Future<void> _rampVolume(double from, double to, int ms) async {
+  /// Drops cached transition rules. Call after editing rules in the
+  /// DB so the next skip re-resolves against the repository.
+  void invalidateTransitionCache() => _transitionRuleCache.clear();
+
+  /// The effective [TransitionSpec] for a [from] → [to] advance:
+  /// the stored rule (pair, then global default via the repository)
+  /// resolved over the smart/base fade for the pair's tempos.
+  Future<TransitionSpec> transitionSpecFor(Track from, Track to) =>
+      _resolveSpecForPair(from, to);
+
+  int _baseFadeMsFor(Track? from, Track? to) => smartFadeMs(
+    fadeSeconds: _crossfadeSeconds,
+    bpmA: from?.bpm ?? 0,
+    bpmB: to?.bpm ?? 0,
+  );
+
+  Future<TransitionSpec> _resolveSpecForPair(Track? from, Track? to) async {
+    final baseMs = _baseFadeMsFor(from, to);
+    if (from == null || to == null) {
+      return resolveTransition(baseDurationMs: baseMs);
+    }
+    final rule = await _transitionRuleFor(from.id, to.id);
+    return resolveTransition(pairRule: rule, baseDurationMs: baseMs);
+  }
+
+  Future<TransitionRule?> _transitionRuleFor(String fromId, String toId) async {
+    final key = '$fromId→$toId';
+    if (_transitionRuleCache.containsKey(key)) {
+      return _transitionRuleCache[key];
+    }
+    final pending = _transitionInFlight[key];
+    if (pending != null) return pending;
+    final future = _loadTransitionRule(key, fromId, toId);
+    _transitionInFlight[key] = future;
+    try {
+      return await future;
+    } finally {
+      _transitionInFlight.remove(key);
+    }
+  }
+
+  Future<TransitionRule?> _loadTransitionRule(
+    String key,
+    String fromId,
+    String toId,
+  ) async {
+    TransitionRule? rule;
+    final repo = transitions;
+    if (repo != null) {
+      try {
+        final stored = await repo.resolve(
+          playlist: null,
+          fromId: fromId,
+          toId: toId,
+        );
+        if (stored != null) {
+          rule = TransitionRule.fromStored(
+            playlist: stored.playlist,
+            fromId: stored.fromId,
+            toId: stored.toId,
+            mode: stored.mode,
+            durationMs: stored.durationMs,
+            curveIn: stored.curveIn,
+            curveOut: stored.curveOut,
+          );
+        }
+      } catch (_) {
+        // A DB hiccup must not break playback: no rule resolves to
+        // the legacy smart fade (cached so we don't hammer the DB).
+        rule = null;
+      }
+    }
+    _transitionRuleCache[key] = rule;
+    return rule;
+  }
+
+  Future<void> _rampVolume(
+    double from,
+    double to,
+    int ms, {
+    TransitionCurve curve = TransitionCurve.linear,
+  }) async {
     if (ms <= 0) {
       _engineVolume = to;
       await engine.setVolume(to);
@@ -972,29 +1122,59 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     const stepMs = 50;
     final steps = ((ms + stepMs - 1) ~/ stepMs).clamp(1, 200);
     for (var i = 1; i <= steps; i++) {
-      final value = from + (to - from) * (i / steps);
+      final value = from + (to - from) * curveValue(curve, i / steps);
       _engineVolume = value;
       await engine.setVolume(value);
       await Future<void>.delayed(const Duration(milliseconds: stepMs));
     }
   }
 
+  /// Fades to [target] per the pair's resolved [TransitionSpec]:
+  /// a hard spec (mode none / zero length) cuts via [hardSkip]
+  /// (defaults to `engine.seekToIndex(target)`); any other spec
+  /// fades out over half its length with `curveOut`, seeks, then
+  /// fades in over the other half with `curveIn`. Overlap specs
+  /// perform as fadeInOut (single engine, see transitions.dart).
+  ///
   /// Owned sound applies are deferred while [_fading] runs and
-  /// flushed here after the fade-in completes.
-  Future<void> _fadeSkipTo(int target) async {
+  /// flushed here after the fade-in (or the hard cut) completes.
+  Future<void> _fadeSkipTo(
+    int target, {
+    Future<void> Function()? hardSkip,
+  }) async {
     if (_fading || target < 0 || target >= tracks.length || target == index) {
       return;
     }
     _fading = true;
     _pendingSound = true;
-    final fadeMs = smartFadeMs(
-      fadeSeconds: _crossfadeSeconds,
-      bpmA: current?.bpm ?? 0,
-      bpmB: tracks[target].bpm,
-    );
-    final halfMs = (fadeMs ~/ 2).clamp(0, 15000);
-    await _rampVolume(_engineVolume, 0, halfMs);
+    final spec = await _resolveSpecForPair(current, tracks[target]);
     _crossfadeFiredForIndex = target;
+    if (spec.isHardCut) {
+      try {
+        if (hardSkip != null) {
+          await hardSkip();
+        } else {
+          await engine.seekToIndex(target);
+        }
+      } catch (_) {
+        _fading = false;
+        _pendingSound = false;
+        _publish();
+        return;
+      }
+      // Let the engine index event land before flushing sound.
+      await Future<void>.delayed(Duration.zero);
+      _fading = false;
+      if (_pendingSound) {
+        _pendingSound = false;
+        await _applySoundForCurrent(force: true);
+      }
+      _publish();
+      _notify();
+      return;
+    }
+    final halfMs = (spec.durationMs ~/ 2).clamp(0, 15000);
+    await _rampVolume(_engineVolume, 0, halfMs, curve: spec.curveOut);
     try {
       await engine.seekToIndex(target);
     } catch (_) {
@@ -1005,7 +1185,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
     // Let the engine index event land before computing the new volume.
     await Future<void>.delayed(Duration.zero);
-    await _rampVolume(0, _targetVolumeFor(current), halfMs);
+    await _rampVolume(
+      0,
+      _targetVolumeFor(current),
+      halfMs,
+      curve: spec.curveIn,
+    );
     _fading = false;
     if (_pendingSound) {
       _pendingSound = false;
@@ -1016,8 +1201,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   }
 
   void _maybeAutoCrossfade(Duration position) {
-    if (_crossfadeSeconds <= 0 ||
-        _fading ||
+    if (_fading ||
         _loopModeIndex == 2 ||
         !_hasNext ||
         index >= tracks.length - 1) {
@@ -1028,12 +1212,27 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (duration == null || duration <= Duration.zero) return;
     final remainingMs = duration.inMilliseconds - position.inMilliseconds;
     if (remainingMs <= 0) return;
-    final fadeMs = smartFadeMs(
-      fadeSeconds: _crossfadeSeconds,
-      bpmA: current?.bpm ?? 0,
-      bpmB: tracks[index + 1].bpm,
+    final from = tracks[index];
+    final to = tracks[index + 1];
+    final baseMs = _baseFadeMsFor(from, to);
+    final key = '${from.id}→${to.id}';
+    if (!_transitionRuleCache.containsKey(key)) {
+      // First tick for this pair: start the (async) rule load now.
+      // Until it lands, the legacy base window still triggers the
+      // skip, and _fadeSkipTo re-resolves before ramping — a `none`
+      // rule still hard-cuts instead of fading.
+      unawaited(_transitionRuleFor(from.id, to.id));
+      if (baseMs > 0 && remainingMs <= baseMs) {
+        _crossfadeFiredForIndex = index;
+        unawaited(_fadeSkipTo(index + 1));
+      }
+      return;
+    }
+    final spec = resolveTransition(
+      pairRule: _transitionRuleCache[key],
+      baseDurationMs: baseMs,
     );
-    if (fadeMs > 0 && remainingMs <= fadeMs) {
+    if (!spec.isHardCut && remainingMs <= spec.durationMs) {
       _crossfadeFiredForIndex = index;
       unawaited(_fadeSkipTo(index + 1));
     }
@@ -1082,20 +1281,144 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _notify();
   }
 
+  // -- context modes ----------------------------------------------------------
+
+  /// Selected context mode, persisted under `context.mode`
+  /// (default [ContextMode.none] when unset/unknown).
+  ContextMode get contextMode => readContextModePref(prefs.getString);
+
+  /// Persists [mode] and reconciles the sleep wind-down: switching
+  /// away from sleep ends any active wind-down (base gain/tempo are
+  /// restored); switching to sleep with a timed sleep already armed
+  /// starts ticking immediately. Driving has no engine-side effect —
+  /// the UI reads the `driving` profile preset instead.
+  Future<void> setContextMode(ContextMode mode) async {
+    await writeContextModePref(mode, prefs.setString);
+    if (mode != ContextMode.sleep) {
+      _windDownTimer?.cancel();
+      _windDownTimer = null;
+      await _restoreSleepWindDown();
+    } else if (_sleepDeadline != null) {
+      _startSleepWindDownTicker();
+      await _applySleepWindDownTick();
+    }
+    _notify();
+  }
+
+  /// v1 workout target BPM: the built-in cadence preset (jog) while
+  /// the workout mode is selected, otherwise null. Engine-side
+  /// cadence matching arrives with the workout planner/sensor wave.
+  int? get workoutTargetBpm => workoutTargetBpmFor(contextMode);
+
+  void _resetSleepWindDownFactors() {
+    _sleepWindDownActive = false;
+    _sleepWindDownGain = 1.0;
+    _sleepWindDownTempo = 1.0;
+  }
+
+  void _startSleepWindDownTicker() {
+    _windDownTimer?.cancel();
+    _windDownTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(_applySleepWindDownTick());
+    });
+  }
+
+  /// One wind-down step: recomputes factors from the sleep deadline
+  /// and pushes them through the volume/speed path. Outside the
+  /// wind-down window (or when the mode/deadline no longer applies)
+  /// any active ducking is restored instead.
+  Future<void> _applySleepWindDownTick() async {
+    final deadline = _sleepDeadline;
+    if (deadline == null || contextMode != ContextMode.sleep) {
+      _windDownTimer?.cancel();
+      _windDownTimer = null;
+      await _restoreSleepWindDown();
+      return;
+    }
+    final remainingMs = deadline.difference(DateTime.now()).inMilliseconds;
+    if (remainingMs > _sleepWindDownWindowMs) {
+      await _restoreSleepWindDown();
+      return;
+    }
+    final factors = windDownFactors(
+      remainingMs: remainingMs,
+      windowMs: _sleepWindDownWindowMs,
+    );
+    _sleepWindDownActive = true;
+    _sleepWindDownGain = factors.gain;
+    _sleepWindDownTempo = factors.tempo;
+    final track = current;
+    // Mid-crossfade the fade owns the volume; its end reapplies sound
+    // through `_targetVolumeFor`, which already includes the factors.
+    if (track == null || _fading) return;
+    final baseSpeed = _soundOwnedFor(track)
+        ? effectiveSoundFor(track).speed
+        : 1.0;
+    _engineVolume = _targetVolumeFor(track);
+    _currentSpeed = baseSpeed * factors.tempo;
+    await engine.setVolume(_engineVolume);
+    await engine.setSpeed(_currentSpeed);
+    _publish();
+  }
+
+  /// Clears wind-down factors and restores the base volume/speed on
+  /// the engine. A no-op (no engine calls) when not winding down, so
+  /// ordinary sleep cancel/fire keeps its exact prior behaviour. The
+  /// explicit `setSpeed` matters for legacy tracks, whose normal
+  /// apply path never touches speed.
+  Future<void> _restoreSleepWindDown() async {
+    if (!_sleepWindDownActive) {
+      _resetSleepWindDownFactors();
+      return;
+    }
+    _resetSleepWindDownFactors();
+    final track = current;
+    if (track == null || _fading) return;
+    final baseSpeed = _soundOwnedFor(track)
+        ? effectiveSoundFor(track).speed
+        : 1.0;
+    _engineVolume = _targetVolumeFor(track);
+    _currentSpeed = baseSpeed;
+    await engine.setVolume(_engineVolume);
+    await engine.setSpeed(baseSpeed);
+    _publish();
+  }
+
   /// Sleep timer: pauses playback after [duration] (null cancels).
-  /// Also see [sleepAfterTracks].
-  Future<void> sleep(Duration? duration) async {
+  /// While [contextMode] is [ContextMode.sleep], the last
+  /// [windDownWindowMs] before the deadline additionally wind down
+  /// gain/tempo (see `_applySleepWindDownTick`); cancelled/fired
+  /// sleeps restore the base gain/tempo. Also see [sleepAfterTracks]
+  /// (track-count sleep has no deadline, so it never winds down).
+  Future<void> sleep(
+    Duration? duration, {
+    int windDownWindowMs = kDefaultWindDownWindowMs,
+  }) async {
     _sleepTimer?.cancel();
     _sleepTimer = null;
     _sleepDuration = null;
+    _windDownTimer?.cancel();
+    _windDownTimer = null;
+    _sleepDeadline = null;
+    _sleepWindDownWindowMs = windDownWindowMs < 0 ? 0 : windDownWindowMs;
     if (duration == null || duration <= Duration.zero) {
+      await _restoreSleepWindDown();
       _notify();
       return;
     }
     _sleepDuration = duration;
+    _sleepDeadline = DateTime.now().add(duration);
     _sleepTimer = Timer(duration, () {
       unawaited(_sleepFire());
     });
+    if (contextMode == ContextMode.sleep) {
+      _startSleepWindDownTicker();
+      await _applySleepWindDownTick();
+    } else {
+      // Not sleep mode: no wind-down, but clear any factors a
+      // previously armed sleep left on the engine.
+      await _restoreSleepWindDown();
+    }
     _notify();
   }
 
@@ -1109,6 +1432,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<void> _sleepFire() async {
     _sleepTimer = null;
     _sleepDuration = null;
+    _windDownTimer?.cancel();
+    _windDownTimer = null;
+    _sleepDeadline = null;
+    await _restoreSleepWindDown();
     await pause();
   }
 
@@ -1158,7 +1485,21 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     } catch (_) {
       // Listen tracking must never break playback.
     }
-    // TODO(wave-next): scrobble hook (ListenBrainz/Subsonic) goes here.
+    try {
+      final at = tracks.indexWhere((track) => track.id == id);
+      final t = at >= 0 ? tracks[at] : await tracksRepo.byId(id);
+      if (t != null) {
+        unawaited(
+          scrobbler.maybeEnqueue(
+            t,
+            taken.ms ~/ 1000,
+            DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+    } catch (_) {
+      // Scrobbling must never break playback.
+    }
   }
 
   void _onEngineIndex(int newIndex) {
@@ -1417,6 +1758,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<void> dispose() async {
     _sleepTimer?.cancel();
     _sleepTimer = null;
+    _windDownTimer?.cancel();
+    _windDownTimer = null;
+    _sleepDeadline = null;
     await _flushListen();
     await flushPersist();
     for (final sub in _subs) {
