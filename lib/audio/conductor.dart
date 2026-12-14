@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/library.dart';
 import '../data/youtube.dart';
 import '../domain/track.dart';
+import 'queue_store.dart';
 
 /// One player shared by Android's media session and all the Flutter routes.
 class Conductor extends BaseAudioHandler with QueueHandler {
@@ -387,6 +388,44 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       );
     }
   }
+
+  /// Named persistent queues (Wave 3) over this conductor's
+  /// [library]/[prefs]; see [QueueStore] for the storage format. The
+  /// active session queue ([Library.session] + `cursor`) above is
+  /// unchanged: saving snapshots it out, loading copies a snapshot into
+  /// it via [start] (which re-persists the session queue as usual).
+  late final QueueStore _queueStore = QueueStore(library, prefs);
+
+  /// Snapshots the current queue (tracks, current track, engine
+  /// position) as the named queue [name]. No-op when the queue is empty
+  /// (the name is still validated). Throws [ArgumentError] on an
+  /// invalid name; see [QueueStore.validateName].
+  Future<void> saveQueueAs(String name) async {
+    QueueStore.validateName(name);
+    if (tracks.isEmpty) return;
+    await _queueStore.save(
+      name,
+      tracks,
+      currentId: current?.id,
+      positionMs: engine.position.inMilliseconds,
+    );
+  }
+
+  /// Loads the named queue [name] and starts playing it at its saved
+  /// resume cursor. Returns false when the queue does not exist or is
+  /// empty. Throws [ArgumentError] on an invalid name.
+  Future<bool> loadQueue(String name) async {
+    final loaded = await _queueStore.load(name);
+    if (loaded == null || loaded.tracks.isEmpty) return false;
+    await start(loaded.tracks, loaded.index, resumeMs: loaded.positionMs);
+    return true;
+  }
+
+  /// Deletes the named queue [name] (list + resume cursor).
+  Future<void> deleteQueue(String name) => _queueStore.delete(name);
+
+  /// Names of all saved queues, excluding the active session queue.
+  Future<List<String>> namedQueues() => _queueStore.names();
 
   Future<Track?> _resolveTrack(Track t) async {
     if (t.source != Source.youtube) return t;
