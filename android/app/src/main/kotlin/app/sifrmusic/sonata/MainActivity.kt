@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore.Audio.Media
+import android.util.Log
 import android.util.Size
 import android.graphics.Bitmap
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -20,11 +21,22 @@ import java.util.concurrent.Executors
 class MainActivity : AudioServiceActivity() {
     private val worker = Executors.newFixedThreadPool(2)
     private var pending: MethodChannel.Result? = null
+    private val writeBack by lazy { PendingWriteBack(applicationContext) }
     private val permission get() = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        // Finish any tag save a killed process left half-written, off the UI
+        // thread. Best-effort: a failure here must never break the engine.
+        worker.execute {
+            try {
+                val restored = writeBack.ensureRecovered()
+                if (restored.isNotEmpty()) Log.i("sonata/tags", "recovered ${restored.size} tag write(s)")
+            } catch (t: Throwable) {
+                Log.w("sonata/tags", "metadata recovery failed", t)
+            }
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/library").setMethodCallHandler { call, result ->
             when (call.method) {
                 "access" -> if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
@@ -296,15 +308,15 @@ class MainActivity : AudioServiceActivity() {
         return try { contentResolver.openInputStream(uri)?.readBytes() } catch (_: Exception) { null }
     }
 
+    /**
+     * Replaces the file's bytes with [updated] through the crash-safe
+     * [PendingWriteBack] path: the edited copy is staged and fsynced in
+     * app-private storage before the destination is truncated, so an
+     * interrupted save leaves the track recoverable instead of lost. The
+     * channel contract is unchanged: false means the file was not rewritten.
+     */
     private fun persistTags(uri: Uri, path: String?, updated: ByteArray, args: Map<String, Any?>): Boolean {
-        var written = false
-        try {
-            contentResolver.openOutputStream(uri, "wt")?.use { it.write(updated) }
-            written = true
-        } catch (_: Exception) {
-            if (path != null) try { File(path).writeBytes(updated); written = true } catch (_: Exception) {}
-        }
-        if (!written) return false
+        if (!writeBack.write(uri, path, updated)) return false
         try {
             val values = ContentValues()
             (args["title"] as? String)?.let { values.put(Media.TITLE, it) }
