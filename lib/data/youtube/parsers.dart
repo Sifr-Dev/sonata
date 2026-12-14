@@ -348,7 +348,13 @@ List<Map<String, dynamic>> parseInnerTubeSearch(Map<String, dynamic> json) {
 ///    browseId, or a plain segment after the artist segment that is
 ///    not a views/year/duration segment (songs-scope rows always
 ///    carry one; videos-scope rows never do);
-///  * type-labelled `Song` rows need no album segment.
+///  * type-labelled `Song` rows need no album segment;
+///  * rows longer than 15 minutes, or with a parenthetical "(… Mix)"
+///    title, drop even when Song-labelled — compilations, live sets
+///    and DJ mixes leak into the songs scope with a Song label
+///    (observed on device: a 1:00:21 "Top 100" row and 6:38 dance-mix
+///    rows). "(… Remix)" survives: the pattern needs a word boundary
+///    before "mix".
 /// Items with a malformed videoId or empty title are skipped; kept
 /// rows are deduped by videoId in document order. In the songs scope
 /// `flexColumns[1]` is `artist • album • duration`, so album/art are
@@ -581,6 +587,11 @@ Map<String, dynamic>? _musicSearchRow(Map<String, dynamic> renderer) {
     }
   }
 
+  // Strictness guard (see library doc): compilations/live sets and
+  // DJ mixes can carry a Song label in the songs scope.
+  if (lengthSeconds > 900) return null;
+  if (_mixTitlePattern.hasMatch(title)) return null;
+
   return {
     'videoId': videoId,
     'title': title,
@@ -591,6 +602,13 @@ Map<String, dynamic>? _musicSearchRow(Map<String, dynamic> renderer) {
     'typeLabel': typeLabel,
   };
 }
+
+/// Parenthetical mix titles: "(Club Mix)", "(Extended Mix)", … The
+/// word boundary keeps "(Remix)" — a legitimate song credit — alive.
+final _mixTitlePattern = RegExp(
+  r'\(\s*[\w][\w ]*?\bmix\b\s*\)',
+  caseSensitive: false,
+);
 
 // ---------------------------------------------------------------------------
 // Chapters: LOCAL stand-in parser.

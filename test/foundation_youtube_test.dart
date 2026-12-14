@@ -152,7 +152,11 @@ void main() {
   group('parseMusicSearch strictness', () {
     test('keeps songs-scope + Song-labelled rows, drops the rest', () {
       final rows = parseMusicSearch(_musicSearchJson());
-      expect(rows.map((r) => r['videoId']), ['dQw4w9WgXcQ', 'songlabel12']);
+      expect(rows.map((r) => r['videoId']), [
+        'dQw4w9WgXcQ',
+        'songlabel12',
+        'remixsong12',
+      ]);
       final song = rows.first;
       expect(song['title'], 'Never Gonna Give You Up');
       expect(song['artist'], 'Rick Astley');
@@ -751,6 +755,47 @@ Map<String, dynamic> _musicSearchJson({bool single = false}) {
           _run('3:33'),
         ],
         videoType: 'MUSIC_VIDEO_TYPE_OMV',
+      ),
+      // Dropped: Song-labelled compilation over the 15-minute cap.
+      _musicItem(
+        videoId: 'compilation',
+        title: 'Top 100 Songs 2026',
+        byline: [
+          _run('Song'),
+          _sep(),
+          _run('Various Artists', browseId: 'UCzzzzzzzz'),
+          _sep(),
+          _run('1:02:21'),
+        ],
+        videoType: 'MUSIC_VIDEO_TYPE_ATV',
+      ),
+      // Dropped: parenthetical "(Club Mix)" DJ-mix title.
+      _musicItem(
+        videoId: 'clubmix1234',
+        title: 'Popular Music (Club Mix)',
+        byline: [
+          _run('Song'),
+          _sep(),
+          _run('Harem', browseId: 'UCyyyyyyyy'),
+          _sep(),
+          _run('Popular Music', browseId: 'MPREc1234567890'),
+          _sep(),
+          _run('5:43'),
+        ],
+        videoType: 'MUSIC_VIDEO_TYPE_ATV',
+      ),
+      // Kept: "(Remix)" is a legitimate song credit, not a DJ mix.
+      _musicItem(
+        videoId: 'remixsong12',
+        title: 'Great Song (Remix)',
+        byline: [
+          _run('Song'),
+          _sep(),
+          _run('Rick Astley', browseId: 'UCxxxxxxxx'),
+          _sep(),
+          _run('3:45'),
+        ],
+        videoType: 'MUSIC_VIDEO_TYPE_ATV',
       ),
       // Dropped: malformed videoId.
       _musicItem(videoId: 'short', title: 'Bad Id', byline: _songByline()),
