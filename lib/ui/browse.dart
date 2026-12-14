@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/catalog.dart' show Feed;
 import '../state.dart';
+import '../domain/home_mixes.dart';
 import '../domain/track.dart';
 import 'music.dart';
 import 'style.dart';
@@ -21,6 +22,24 @@ class Home extends ConsumerWidget {
     final name = ref.watch(settings.select((p) => p.name));
     final local = ref.watch(collection).value ?? [];
     final listens = ref.watch(history(0)).value ?? [];
+    // Home mixes (wave 8): deterministic generators over the collection
+    // tracks unioned with history tracks (history can carry streamed
+    // tracks the device collection does not), lifetime listen aggregates
+    // and the favourites shelf. Computed fresh per build: five small
+    // sorts over at most a few thousand tracks are cheaper than a cache
+    // keyed on lengths (which would go stale on a favourite toggle at
+    // identical lengths), and Home only rebuilds when collection,
+    // history, shelves or settings change.
+    final homeMixes = buildHomeMixes(
+      HomeMixInput(
+        tracks: unique([...local, for (final l in listens) l.track]),
+        listens: listenAggsFromHistory(listens),
+        favouriteIds: favouriteIdsOf(
+          ref.watch(shelves).value ?? const <String, List<Track>>{},
+        ),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
     final recent = listens.map((l) => l.track).take(6).toList();
     final byCount = [...listens]..sort((a, b) => b.count.compareTo(a.count));
     final smart = <(String, String, List<Track>)>[
@@ -164,8 +183,9 @@ class Home extends ConsumerWidget {
               Heading(c.tr('Listen again', 'استمع مجدداً')),
               for (final (i, _) in recent.indexed) Song(recent, i),
             ],
-            if (smart.isNotEmpty) ...[
+            if (homeMixes.isNotEmpty || smart.isNotEmpty) ...[
               Heading(c.tr('Made for you', 'صُنع لك')),
+              if (homeMixes.isNotEmpty) _HomeMixRow(homeMixes),
               for (final (shelfName, _, tracks) in smart)
                 _SmartShelf(shelfName, tracks),
             ],
@@ -303,6 +323,92 @@ class _SmartShelf extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Localized title for one Home mix generator kind (see home_mixes.dart).
+String _mixTitle(BuildContext c, String kind) => switch (kind) {
+  'nowAgo' => c.tr('Now Ago', 'في مثل هذا الوقت'),
+  'lostMemories' => c.tr('Lost Memories', 'ذكريات مفقودة'),
+  'underrated' => c.tr('Underrated', 'غير مقدّرة'),
+  'hourCompanions' => c.tr('Hour Companions', 'رفقاء الساعة'),
+  'rediscover' => c.tr('Rediscover', 'إعادة اكتشاف'),
+  _ => kind,
+};
+
+/// Icon for one Home mix generator kind.
+IconData _mixIcon(String kind) => switch (kind) {
+  'nowAgo' => Icons.schedule,
+  'lostMemories' => Icons.history,
+  'underrated' => Icons.star_outline,
+  'hourCompanions' => Icons.access_time,
+  'rediscover' => Icons.explore_outlined,
+  _ => Icons.queue_music,
+};
+
+/// Deterministic Home mixes as a horizontal row of cards under the
+/// "Made for you" heading. Tapping a card (or its play button) starts
+/// the mix via `conductor.start`, the same entry point the smart-shelf
+/// play actions use; there is no pin-to-Home shelf mechanism, so the
+/// row is recomputed from collection/history/favourites on each build.
+class _HomeMixRow extends ConsumerWidget {
+  const _HomeMixRow(this.mixes);
+  final List<HomeMix> mixes;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    void play(HomeMix mix) => ref.read(conductor).start(mix.tracks, 0);
+    return SizedBox(
+      height: 150 + MediaQuery.textScalerOf(c).scale(35),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        itemCount: mixes.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (c, i) {
+          final mix = mixes[i];
+          return InkWell(
+            onTap: () => play(mix),
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              width: 172,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: c.colors.surfaceContainer,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(_mixIcon(mix.kind), color: c.colors.primary),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: c.tr('Play', 'تشغيل'),
+                        onPressed: () => play(mix),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Text(
+                    _mixTitle(c, mix.kind),
+                    style: c.type.titleMedium,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '${mix.tracks.length} ${c.tr('tracks', 'مقطع')}',
+                    style: c.type.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
