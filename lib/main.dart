@@ -9,8 +9,8 @@
 /// `assets/fonts/OFL.txt` license asset was deleted in the scrap, so
 /// there is no license file to register (re-add when fonts land).
 ///
-/// TV: out of scope this wave. `lib/tv_main.dart` / `TvActivity` do
-/// not exist in the new tree, so no `/tv` initial-route dispatch.
+/// TV: `lib/tv_main.dart` + `TvActivity` dispatch on the `/tv`
+/// initial route below (shared cached engine, leanback launcher).
 library;
 
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).

@@ -212,6 +212,7 @@ Future<void> runTvApp() async {
   final listens = DriftListenRepository(database);
   final lyrics = DriftLyricsRepository(database);
   final bookmarks = DriftBookmarkRepository(database);
+  final transitions = DriftTransitionRepository(database);
 
   Conductor makeConductor() => Conductor(
     tracksRepo: tracks,
@@ -219,6 +220,7 @@ Future<void> runTvApp() async {
     listens: listens,
     lyrics: lyrics,
     bookmarks: bookmarks,
+    transitions: transitions,
     prefs: prefs,
     engine: engine,
     youtube: youtube,
@@ -243,16 +245,25 @@ Future<void> runTvApp() async {
   // this today — see the file header).
   await conductor.restore();
 
-  runApp(
-    ProviderScope(
-      overrides: [
-        appDatabaseProvider.overrideWithValue(database),
-        prefsProvider.overrideWithValue(prefs),
-        conductorProvider.overrideWithValue(conductor),
-      ],
-      child: const TvApp(),
-    ),
-  );
+  final overrides = [
+    appDatabaseProvider.overrideWithValue(database),
+    prefsProvider.overrideWithValue(prefs),
+    conductorProvider.overrideWithValue(conductor),
+  ];
+
+  // Warm the library: the collection build performs the MediaStore
+  // scan (with the media-permission prompt). The TV home grid reads
+  // the track repository directly and has no other scan trigger, so
+  // a TV-only install would otherwise stay empty forever.
+  final warm = ProviderContainer(overrides: overrides);
+  try {
+    await warm.read(collectionProvider.future);
+  } catch (_) {
+    // Empty/error states on the home grid explain from here.
+  }
+  warm.dispose();
+
+  runApp(ProviderScope(overrides: overrides, child: const TvApp()));
 }
 
 // ---------------------------------------------------------------------------
@@ -320,12 +331,23 @@ class TvHome extends ConsumerWidget {
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
                   error: (_, _) => Center(
-                    child: Text(
-                      ar
-                          ? 'تعذّر تحميل مكتبتك.'
-                          : 'Could not load your library.',
-                      style: theme.textTheme.titleLarge,
-                      textAlign: TextAlign.center,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          ar
+                              ? 'تعذّر تحميل مكتبتك.'
+                              : 'Could not load your library.',
+                          style: theme.textTheme.titleLarge,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          autofocus: true,
+                          onPressed: () => ref.invalidate(tvAlbumsProvider),
+                          child: Text(ar ? 'إعادة المحاولة' : 'Retry'),
+                        ),
+                      ],
                     ),
                   ),
                   data: (items) => items.isEmpty
