@@ -207,44 +207,384 @@ Future<void> _importM3u(BuildContext c, WidgetRef ref) async {
   }
 }
 
+String _smartLabel(BuildContext c, SmartShelf shelf) => switch (shelf.id) {
+  smartBuiltinForgottenId => c.tr('Forgotten Favorites', 'المفضلة المنسية'),
+  smartBuiltinNewGemsId => c.tr('New Gems', 'جواهر جديدة'),
+  smartBuiltinTopPlayedId => c.tr('Top Played', 'الأكثر تشغيلاً'),
+  smartBuiltinRecentlyPlayedId => c.tr('Recently Played', 'شُغّل مؤخراً'),
+  smartBuiltinNeverPlayedId => c.tr('Never Played', 'لم تُشغّل بعد'),
+  _ => shelf.name,
+};
+
+IconData _smartIcon(SmartShelf shelf) => switch (shelf.id) {
+  smartBuiltinForgottenId => Icons.history,
+  smartBuiltinNewGemsId => Icons.auto_awesome_outlined,
+  smartBuiltinTopPlayedId => Icons.trending_up,
+  smartBuiltinRecentlyPlayedId => Icons.access_time,
+  smartBuiltinNeverPlayedId => Icons.fiber_new,
+  _ => Icons.filter_list,
+};
+
+Future<void> _smartRuleMenu(
+  BuildContext c,
+  WidgetRef ref,
+  SmartShelf shelf,
+) async {
+  final choice = await showModalBottomSheet<int>(
+    context: c,
+    builder: (s) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.filter_list),
+            title: Text(shelf.name),
+            subtitle: Text('${shelf.tracks.length} ${c.tr('tracks', 'مقطع')}'),
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.play_arrow),
+            title: Text(c.tr('Play', 'تشغيل')),
+            enabled: shelf.tracks.isNotEmpty,
+            onTap: () => Navigator.pop(s, 0),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: Text(c.tr('Delete rule', 'حذف القاعدة')),
+            onTap: () => Navigator.pop(s, 1),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (!c.mounted || choice == null) return;
+  if (choice == 0) {
+    ref.read(conductor).start(shelf.tracks, 0);
+    return;
+  }
+  final ok = await showDialog<bool>(
+    context: c,
+    builder: (d) => AlertDialog(
+      title: Text(c.tr('Delete ${shelf.name}?', 'حذف ${shelf.name}؟')),
+      content: Text(
+        c.tr(
+          'This removes the smart rule. Your tracks are not deleted.',
+          'يؤدي هذا إلى حذف القاعدة الذكية. لن تُحذف مقاطعك.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(d),
+          child: Text(c.tr('Cancel', 'إلغاء')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(d, true),
+          child: Text(c.tr('Delete', 'حذف')),
+        ),
+      ],
+    ),
+  );
+  if (ok == true && c.mounted) {
+    await ref.read(shelves.notifier).deleteSmartPlaylist(shelf.name);
+    if (c.mounted) {
+      c.notice(c.tr('Smart playlist deleted', 'تم حذف القائمة الذكية'));
+    }
+  }
+}
+
+Future<void> _addSmartPlaylist(
+  BuildContext c,
+  WidgetRef ref,
+  List<SmartShelf> existing,
+  Iterable<String> playlistNames,
+) async {
+  final taken = <String>{
+    for (final s in existing) ...[
+      s.name.toLowerCase(),
+      if (s.builtin) _smartLabel(c, s).toLowerCase(),
+    ],
+    for (final n in playlistNames) n.toLowerCase(),
+  };
+  final def = await showDialog<SmartPlaylistDef>(
+    context: c,
+    builder: (_) => _SmartRuleBuilder(taken),
+  );
+  if (def == null || !c.mounted) return;
+  await ref.read(shelves.notifier).addSmartPlaylist(def);
+  if (c.mounted) {
+    c.notice(c.tr('Smart playlist saved', 'تم حفظ القائمة الذكية'));
+  }
+}
+
+/// Minimal v1 smart-rule builder: a template picker plus days/plays sliders.
+/// A full per-field rule builder is deferred (P2).
+class _SmartRuleBuilder extends StatefulWidget {
+  const _SmartRuleBuilder(this.taken);
+  final Set<String> taken;
+  @override
+  State<_SmartRuleBuilder> createState() => _SmartRuleBuilderState();
+}
+
+class _SmartRuleBuilderState extends State<_SmartRuleBuilder> {
+  final _key = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  String _template = 'forgotten';
+  double _days = 30;
+  double _plays = 1;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  bool get _usesDays =>
+      _template == 'forgotten' ||
+      _template == 'topPlayed' ||
+      _template == 'recentlyPlayed' ||
+      _template == 'custom';
+  bool get _usesPlays =>
+      _template != 'recentlyPlayed' && _template != 'neverPlayed';
+
+  String _templateLabel(BuildContext c, String id) => switch (id) {
+    'forgotten' => c.tr('Forgotten Favorites', 'المفضلة المنسية'),
+    'newGems' => c.tr('New Gems', 'جواهر جديدة'),
+    'topPlayed' => c.tr('Top Played', 'الأكثر تشغيلاً'),
+    'recentlyPlayed' => c.tr('Recently Played', 'شُغّل مؤخراً'),
+    'neverPlayed' => c.tr('Never Played', 'لم تُشغّل بعد'),
+    _ => c.tr('Custom', 'مخصص'),
+  };
+
+  void _select(String template) {
+    setState(() {
+      _template = template;
+      switch (template) {
+        case 'forgotten':
+          _days = 30;
+          _plays = 1;
+        case 'newGems':
+          _plays = 2;
+        case 'topPlayed':
+          _days = 30;
+          _plays = 3;
+        case 'recentlyPlayed':
+          _days = 7;
+        case 'custom':
+          _days = 30;
+          _plays = 1;
+      }
+    });
+  }
+
+  void _save() {
+    if (!_key.currentState!.validate()) return;
+    Navigator.pop(
+      context,
+      SmartPlaylistDef(
+        name: _name.text.trim(),
+        rules: smartRulesForTemplate(
+          _template,
+          days: _days.round(),
+          minPlays: _plays.round(),
+          maxPlays: _plays.round(),
+        ),
+        sort: smartSortForTemplate(_template),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final isNewGems = _template == 'newGems';
+    return AlertDialog(
+      title: Text(c.tr('New smart playlist', 'قائمة ذكية جديدة')),
+      content: Form(
+        key: _key,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextFormField(
+                controller: _name,
+                autofocus: true,
+                maxLength: 60,
+                decoration: InputDecoration(
+                  labelText: c.tr('Name', 'الاسم'),
+                  counterText: '',
+                ),
+                validator: (s) {
+                  final value = (s ?? '').trim();
+                  if (value.isEmpty || value.startsWith('@')) {
+                    return c.tr(
+                      'Enter a name without a leading @',
+                      'أدخل اسماً لا يبدأ بعلامة @',
+                    );
+                  }
+                  if (widget.taken.contains(value.toLowerCase())) {
+                    return c.tr('This name is taken', 'الاسم مستخدم');
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              Text(c.tr('Template', 'القالب'), style: c.type.titleSmall),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final id in smartTemplateIds)
+                    ChoiceChip(
+                      label: Text(_templateLabel(c, id)),
+                      selected: _template == id,
+                      onSelected: (_) => _select(id),
+                    ),
+                ],
+              ),
+              if (_usesDays) ...[
+                const SizedBox(height: 16),
+                Text('${c.tr('Days', 'الأيام')} · ${_days.round()}'),
+                Slider(
+                  value: _days,
+                  min: 1,
+                  max: 365,
+                  divisions: 364,
+                  label: '${_days.round()}',
+                  onChanged: (v) => setState(() => _days = v),
+                ),
+              ],
+              if (_usesPlays) ...[
+                const SizedBox(height: 8),
+                Text(
+                  isNewGems
+                      ? '${c.tr('Max plays', 'الحد الأقصى للتشغيل')} · ${_plays.round()}'
+                      : '${c.tr('Min plays', 'الحد الأدنى للتشغيل')} · ${_plays.round()}',
+                ),
+                Slider(
+                  value: _plays,
+                  // Only Custom may mean "0 plays"; the builtin templates
+                  // clamp min plays to >= 1 in smartRulesForTemplate.
+                  min: _template == 'custom' ? 0 : 1,
+                  max: 20,
+                  divisions: _template == 'custom' ? 20 : 19,
+                  label: '${_plays.round()}',
+                  onChanged: (v) => setState(() => _plays = v),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                c.tr(
+                  'A full rule builder is coming later. This picks a starting template.',
+                  'سيأتي منشئ قواعد كامل لاحقاً. هذا يختار قالباً ابتدائياً.',
+                ),
+                style: c.type.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: Text(c.tr('Cancel', 'إلغاء')),
+        ),
+        FilledButton(onPressed: _save, child: Text(c.tr('Save', 'حفظ'))),
+      ],
+    );
+  }
+}
+
 class _Playlists extends ConsumerWidget {
   const _Playlists(this.query);
   final String query;
   @override
-  Widget build(BuildContext c, WidgetRef ref) => ref
-      .watch(shelves)
-      .when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) =>
-            Message(c.error(e), retry: () => ref.invalidate(shelves)),
-        data: (lists) => ListView(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.file_download_outlined),
-              title: Text(c.tr('Import M3U playlist', 'استيراد قائمة M3U')),
-              onTap: () => _importM3u(c, ref),
-            ),
-            for (final MapEntry(key: n, value: tracks) in lists.entries)
-              if (label(c, n).toLowerCase().contains(query.toLowerCase()))
+  Widget build(BuildContext c, WidgetRef ref) {
+    final smart = ref.watch(smartShelves);
+    return ref
+        .watch(shelves)
+        .when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) =>
+              Message(c.error(e), retry: () => ref.invalidate(shelves)),
+          data: (lists) => ListView(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.file_download_outlined),
+                title: Text(c.tr('Import M3U playlist', 'استيراد قائمة M3U')),
+                onTap: () => _importM3u(c, ref),
+              ),
+              Heading(c.tr('Smart playlists', 'قوائم ذكية')),
+              if (smart.isLoading && smart.value == null)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (smart.hasError && smart.value == null)
                 ListTile(
-                  leading: Icon(
-                    n == Library.likes ? Icons.favorite : Icons.queue_music,
+                  leading: const Icon(Icons.error_outline),
+                  title: Text(c.error(smart.error!)),
+                  trailing: IconButton(
+                    tooltip: c.tr('Try again', 'حاول مجدداً'),
+                    icon: const Icon(Icons.refresh),
+                    onPressed: () => ref.invalidate(smartShelves),
                   ),
-                  title: Text(label(c, n)),
-                  trailing: Text('${tracks.length}'),
-                  onTap: () => c.push(
-                    '/shelf',
-                    extra: (name: n, tracks: tracks, editable: true),
-                  ),
+                )
+              else
+                for (final shelf in smart.value ?? const <SmartShelf>[])
+                  if (_smartLabel(
+                    c,
+                    shelf,
+                  ).toLowerCase().contains(query.toLowerCase()))
+                    ListTile(
+                      leading: Icon(_smartIcon(shelf)),
+                      title: Text(_smartLabel(c, shelf)),
+                      trailing: Text('${shelf.tracks.length}'),
+                      onTap: () => c.push(
+                        '/shelf',
+                        extra: (
+                          name: _smartLabel(c, shelf),
+                          tracks: shelf.tracks,
+                          editable: false,
+                        ),
+                      ),
+                      onLongPress: shelf.builtin
+                          ? null
+                          : () => _smartRuleMenu(c, ref, shelf),
+                    ),
+              ListTile(
+                leading: const Icon(Icons.add_circle_outline),
+                title: Text(c.tr('New smart playlist', 'قائمة ذكية جديدة')),
+                onTap: () => _addSmartPlaylist(
+                  c,
+                  ref,
+                  smart.value ?? const <SmartShelf>[],
+                  lists.keys,
                 ),
-            TextButton.icon(
-              onPressed: () => pickPlaylist(c, ref, [], create: true),
-              icon: const Icon(Icons.add),
-              label: Text(c.tr('New playlist', 'قائمة جديدة')),
-            ),
-          ],
-        ),
-      );
+              ),
+              const Divider(),
+              for (final MapEntry(key: n, value: tracks) in lists.entries)
+                if (label(c, n).toLowerCase().contains(query.toLowerCase()))
+                  ListTile(
+                    leading: Icon(
+                      n == Library.likes ? Icons.favorite : Icons.queue_music,
+                    ),
+                    title: Text(label(c, n)),
+                    trailing: Text('${tracks.length}'),
+                    onTap: () => c.push(
+                      '/shelf',
+                      extra: (name: n, tracks: tracks, editable: true),
+                    ),
+                  ),
+              TextButton.icon(
+                onPressed: () => pickPlaylist(c, ref, [], create: true),
+                icon: const Icon(Icons.add),
+                label: Text(c.tr('New playlist', 'قائمة جديدة')),
+              ),
+            ],
+          ),
+        );
+  }
 }
 
 class _Groups extends StatelessWidget {
@@ -377,10 +717,15 @@ class ShelfView extends ConsumerWidget {
       ),
       body: tracks.isEmpty
           ? Message(
-              c.tr(
-                'Use the ••• menu on a track to add it here.',
-                'استخدم قائمة المقطع لإضافته هنا.',
-              ),
+              shelf.editable
+                  ? c.tr(
+                      'Use the ••• menu on a track to add it here.',
+                      'استخدم قائمة المقطع لإضافته هنا.',
+                    )
+                  : c.tr(
+                      'No tracks match this shelf yet.',
+                      'لا توجد مقاطع مطابقة بعد.',
+                    ),
             )
           : !shelf.editable
           ? ListView.builder(

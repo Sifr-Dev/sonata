@@ -18,6 +18,7 @@ import 'data/color_util.dart';
 import 'ui/sonata_profile.dart';
 import 'data/server.dart';
 import 'domain/track.dart';
+import 'domain/smart_playlists.dart';
 
 final preferences = Provider<SharedPreferences>(
   (_) => throw StateError('Preferences not loaded'),
@@ -348,6 +349,8 @@ class Shelves extends AsyncNotifier<Playlists> {
     final db = ref.read(library);
     await db.save(name.trim(), tracks);
     state = AsyncData(await db.lists());
+    // Favourites may have changed (toggle), which smart rules can read.
+    if (ref.mounted) ref.invalidate(smartShelves);
   }
 
   Future<void> toggle(String name, Track t) async {
@@ -364,9 +367,438 @@ class Shelves extends AsyncNotifier<Playlists> {
     await ref.read(library).delete(name);
     ref.invalidateSelf();
   }
+
+  // --- User smart playlists (SharedPreferences, see SmartPlaylistDef) ---
+
+  List<SmartPlaylistDef> _loadSmartDefs() =>
+      loadSmartPlaylistDefs(ref.read(preferences));
+
+  Future<void> _saveSmartDefs(List<SmartPlaylistDef> defs) async {
+    await ref
+        .read(preferences)
+        .setString(smartPlaylistsPrefsKey, encodeSmartPlaylistDefs(defs));
+    if (ref.mounted) ref.invalidate(smartShelves);
+  }
+
+  /// Adds [def], replacing a same-named (case-insensitive) rule if present.
+  Future<void> addSmartPlaylist(SmartPlaylistDef def) async {
+    if (def.name.trim().isEmpty) return;
+    await _saveSmartDefs(upsertSmartPlaylistDefs(_loadSmartDefs(), def));
+  }
+
+  /// Replaces the rule named [oldName] with [def] (renaming allowed).
+  Future<void> updateSmartPlaylist(String oldName, SmartPlaylistDef def) async {
+    if (def.name.trim().isEmpty) return;
+    await _saveSmartDefs(
+      upsertSmartPlaylistDefs(_loadSmartDefs(), def, replaceName: oldName),
+    );
+  }
+
+  Future<void> deleteSmartPlaylist(String name) async {
+    await _saveSmartDefs(removeSmartPlaylistDef(_loadSmartDefs(), name));
+  }
 }
 
 final shelves = AsyncNotifierProvider<Shelves, Playlists>(Shelves.new);
+
+// --- Smart shelves -----------------------------------------------------------
+//
+// Pure evaluation helpers plus the [smartShelves] provider. Builtins are
+// always present; user rules persist in SharedPreferences under
+// [smartPlaylistsPrefsKey] as a JSON list of [SmartPlaylistDef] objects and
+// are CRUD-ed through [Shelves]. Evaluation is a pure function of the
+// collection tracks, lifetime listen aggregates and the favourites list, so
+// no playback/Conductor dependency lives here — the UI starts playback.
+
+/// SharedPreferences key for user smart-playlist definitions.
+const smartPlaylistsPrefsKey = 'smart.playlists.v1';
+
+const smartBuiltinForgottenId = 'builtin:forgotten-favorites';
+const smartBuiltinNewGemsId = 'builtin:new-gems';
+const smartBuiltinTopPlayedId = 'builtin:top-played';
+const smartBuiltinRecentlyPlayedId = 'builtin:recently-played';
+const smartBuiltinNeverPlayedId = 'builtin:never-played';
+
+/// One persisted user smart playlist:
+/// `{name, rules: SmartRules.toJson(), sort, maxTracks?, maxMs?}`.
+class SmartPlaylistDef {
+  const SmartPlaylistDef({
+    required this.name,
+    required this.rules,
+    this.sort = SmartSort.titleAsc,
+    this.maxTracks,
+    this.maxMs,
+  });
+
+  final String name;
+  final SmartRules rules;
+  final SmartSort sort;
+  final int? maxTracks;
+  final int? maxMs;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'rules': rules.toJson(),
+    'sort': sort.name,
+    if (maxTracks != null) 'maxTracks': maxTracks,
+    if (maxMs != null) 'maxMs': maxMs,
+  };
+
+  /// Throws [FormatException] on a missing name or rules payload (or an
+  /// invalid rule inside it) so callers can skip corrupt entries.
+  factory SmartPlaylistDef.fromJson(Map<String, dynamic> json) {
+    final rawName = json['name'];
+    if (rawName is! String || rawName.trim().isEmpty) {
+      throw FormatException('Smart playlist without a name', json);
+    }
+    final rawRules = json['rules'];
+    if (rawRules is! Map) {
+      throw FormatException('Smart playlist without rules', json);
+    }
+    final maxTracks = json['maxTracks'];
+    final maxMs = json['maxMs'];
+    return SmartPlaylistDef(
+      name: rawName.trim(),
+      rules: SmartRules.fromJson(rawRules.map((k, v) => MapEntry('$k', v))),
+      sort: SmartSort.values.asNameMap()[json['sort']] ?? SmartSort.titleAsc,
+      maxTracks: maxTracks is num && maxTracks >= 0 ? maxTracks.toInt() : null,
+      maxMs: maxMs is num && maxMs >= 0 ? maxMs.toInt() : null,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SmartPlaylistDef &&
+      other.name == name &&
+      other.rules == rules &&
+      other.sort == sort &&
+      other.maxTracks == maxTracks &&
+      other.maxMs == maxMs;
+
+  @override
+  int get hashCode => Object.hash(name, rules, sort, maxTracks, maxMs);
+}
+
+/// An evaluated smart shelf, as exposed by [smartShelves].
+typedef SmartShelf = ({
+  String id,
+  String name,
+  List<Track> tracks,
+  bool builtin,
+});
+
+/// Definition of one builtin shelf before evaluation.
+typedef SmartBuiltinDef = ({
+  String id,
+  String name,
+  SmartRules rules,
+  SmartSort sort,
+});
+
+/// The always-available builtin shelves, using the Wave-1 builtin
+/// constructors as-is and the sorts their docs suggest:
+/// forgotten → randomDaily (30d, min 1 play; *not* favourite-only),
+/// new gems → lastPlayedDesc (max 2 plays), top played → playsDesc
+/// (30d, min 3 plays), recently played → lastPlayedDesc (7d),
+/// never played → titleAsc.
+List<SmartBuiltinDef> builtinSmartDefinitions() => [
+  (
+    id: smartBuiltinForgottenId,
+    name: 'Forgotten Favorites',
+    rules: SmartRules.forgottenFavorites(days: 30),
+    sort: SmartSort.randomDaily,
+  ),
+  (
+    id: smartBuiltinNewGemsId,
+    name: 'New Gems',
+    rules: SmartRules.newGems(),
+    sort: SmartSort.lastPlayedDesc,
+  ),
+  (
+    id: smartBuiltinTopPlayedId,
+    name: 'Top Played',
+    rules: SmartRules.topPlayed(),
+    sort: SmartSort.playsDesc,
+  ),
+  (
+    id: smartBuiltinRecentlyPlayedId,
+    name: 'Recently Played',
+    rules: SmartRules.recentlyPlayed(),
+    sort: SmartSort.lastPlayedDesc,
+  ),
+  (
+    id: smartBuiltinNeverPlayedId,
+    name: 'Never Played',
+    rules: SmartRules.neverPlayed(),
+    sort: SmartSort.titleAsc,
+  ),
+];
+
+/// Lifetime aggregates keyed by track id from `Library.history(0)` rows.
+/// `firstMs` is 0: the history query exposes no first-listen stamp.
+Map<String, ListenAgg> listenAggsFromHistory(List<Listen> rows) => {
+  for (final r in rows)
+    r.track.id: ListenAgg(
+      count: r.count,
+      seconds: r.seconds,
+      lastMs: r.last,
+      firstMs: 0,
+    ),
+};
+
+/// Favourite track ids from a playlists map (`Library.likes` shelf).
+Set<String> favouriteIdsOf(Playlists lists) => {
+  for (final t in lists[Library.likes] ?? const <Track>[]) t.id,
+};
+
+/// Builds the engine input from collection tracks + history rows.
+SmartInput smartInputFor({
+  required List<Track> tracks,
+  required List<Listen> historyRows,
+  required Set<String> favouriteIds,
+  required int nowMs,
+}) => SmartInput(
+  tracks: tracks,
+  listens: listenAggsFromHistory(historyRows),
+  favouriteIds: favouriteIds,
+  nowMs: nowMs,
+);
+
+/// Evaluates [rules] over [input], then sorts and caps. An empty library
+/// short-circuits to an empty shelf (cheap guard).
+List<Track> evaluateSmartRules(
+  SmartRules rules,
+  SmartInput input, {
+  SmartSort sort = SmartSort.titleAsc,
+  int? maxTracks,
+  int? maxMs,
+}) {
+  if (input.tracks.isEmpty) return const <Track>[];
+  final matched = evaluate(rules, input);
+  final sorted = sortSmart(
+    matched,
+    sort,
+    listens: input.listens,
+    nowMs: input.nowMs,
+  );
+  return applyLimit(sorted, maxTracks: maxTracks, maxMs: maxMs);
+}
+
+/// Evaluates every builtin plus [userDefs] over one [SmartInput]-equivalent
+/// snapshot. Pure and clock-injected ([nowMs]) for reproducible tests.
+List<SmartShelf> buildSmartShelves({
+  required List<Track> tracks,
+  required Map<String, ListenAgg> listens,
+  required Set<String> favouriteIds,
+  required List<SmartPlaylistDef> userDefs,
+  required int nowMs,
+}) {
+  final input = SmartInput(
+    tracks: tracks,
+    listens: listens,
+    favouriteIds: favouriteIds,
+    nowMs: nowMs,
+  );
+  return [
+    for (final b in builtinSmartDefinitions())
+      (
+        id: b.id,
+        name: b.name,
+        tracks: evaluateSmartRules(b.rules, input, sort: b.sort),
+        builtin: true,
+      ),
+    for (final def in userDefs)
+      (
+        id: 'user:${def.name}',
+        name: def.name,
+        tracks: evaluateSmartRules(
+          def.rules,
+          input,
+          sort: def.sort,
+          maxTracks: def.maxTracks,
+          maxMs: def.maxMs,
+        ),
+        builtin: false,
+      ),
+  ];
+}
+
+/// Decodes the persisted user-rule list. Corrupt JSON or entries (bad rule,
+/// missing name/rules) yield an empty/partial list instead of throwing, so
+/// one damaged rule never breaks the Playlists tab.
+List<SmartPlaylistDef> decodeSmartPlaylistDefs(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const <SmartPlaylistDef>[];
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (_) {
+    return const <SmartPlaylistDef>[];
+  }
+  if (decoded is! List) return const <SmartPlaylistDef>[];
+  final out = <SmartPlaylistDef>[];
+  for (final entry in decoded) {
+    if (entry is! Map) continue;
+    try {
+      out.add(
+        SmartPlaylistDef.fromJson(entry.map((k, v) => MapEntry('$k', v))),
+      );
+    } on FormatException {
+      continue;
+    }
+  }
+  return out;
+}
+
+/// Encodes user rules for [smartPlaylistsPrefsKey].
+String encodeSmartPlaylistDefs(List<SmartPlaylistDef> defs) =>
+    jsonEncode([for (final d in defs) d.toJson()]);
+
+/// Loads persisted user rules from [prefs] (empty when none/corrupt).
+List<SmartPlaylistDef> loadSmartPlaylistDefs(SharedPreferences prefs) =>
+    decodeSmartPlaylistDefs(prefs.getString(smartPlaylistsPrefsKey));
+
+/// Returns a copy of [defs] with [def] inserted, replacing the entry named
+/// [replaceName] (default: [def]'s own name), matched case-insensitively.
+List<SmartPlaylistDef> upsertSmartPlaylistDefs(
+  List<SmartPlaylistDef> defs,
+  SmartPlaylistDef def, {
+  String? replaceName,
+}) {
+  final clean = SmartPlaylistDef(
+    name: def.name.trim(),
+    rules: def.rules,
+    sort: def.sort,
+    maxTracks: def.maxTracks,
+    maxMs: def.maxMs,
+  );
+  if (clean.name.isEmpty) return [...defs];
+  final target = (replaceName ?? clean.name).trim().toLowerCase();
+  final out = [...defs];
+  final index = out.indexWhere((d) => d.name.toLowerCase() == target);
+  if (index >= 0) {
+    out[index] = clean;
+    // A rename must not leave a second rule carrying the new name.
+    out.removeWhere(
+      (d) =>
+          !identical(d, clean) &&
+          d.name.toLowerCase() == clean.name.toLowerCase(),
+    );
+  } else {
+    out.removeWhere((d) => d.name.toLowerCase() == clean.name.toLowerCase());
+    out.add(clean);
+  }
+  return out;
+}
+
+/// Returns a copy of [defs] without the rule named [name] (case-insensitive).
+List<SmartPlaylistDef> removeSmartPlaylistDef(
+  List<SmartPlaylistDef> defs,
+  String name,
+) {
+  final target = name.trim().toLowerCase();
+  return [
+    for (final d in defs)
+      if (d.name.toLowerCase() != target) d,
+  ];
+}
+
+/// Template ids offered by the v1 rule builder (see [smartRulesForTemplate]).
+const smartTemplateIds = [
+  'forgotten',
+  'newGems',
+  'topPlayed',
+  'recentlyPlayed',
+  'neverPlayed',
+  'custom',
+];
+
+/// Rules for a v1 builder template. Only the parameters a template uses are
+/// honoured: forgotten/top/custom use [days] + [minPlays], new gems uses
+/// [maxPlays], recently played uses [days], never played uses neither.
+/// Custom is `minPlays` + `playedWithinDays`. Throws [ArgumentError] on an
+/// unknown template.
+SmartRules smartRulesForTemplate(
+  String template, {
+  int days = 30,
+  int minPlays = 1,
+  int maxPlays = 2,
+}) => switch (template) {
+  'forgotten' => SmartRules.forgottenFavorites(
+    days: days.clamp(1, 3650),
+    minPlays: minPlays.clamp(1, 100000),
+  ),
+  'newGems' => SmartRules.newGems(maxPlays: maxPlays.clamp(0, 100000)),
+  'topPlayed' => SmartRules.topPlayed(
+    days: days.clamp(1, 3650),
+    minPlays: minPlays.clamp(1, 100000),
+  ),
+  'recentlyPlayed' => SmartRules.recentlyPlayed(days: days.clamp(0, 3650)),
+  'neverPlayed' => SmartRules.neverPlayed(),
+  'custom' => SmartRules.simple([
+    SmartRule.minPlays(minPlays.clamp(0, 100000)),
+    SmartRule.playedWithinDays(days.clamp(0, 3650)),
+  ]),
+  _ => throw ArgumentError.value(
+    template,
+    'template',
+    'Unknown smart template',
+  ),
+};
+
+/// Sort paired with each [smartRulesForTemplate] template.
+SmartSort smartSortForTemplate(String template) => switch (template) {
+  'forgotten' => SmartSort.randomDaily,
+  'newGems' => SmartSort.lastPlayedDesc,
+  'topPlayed' => SmartSort.playsDesc,
+  'recentlyPlayed' => SmartSort.lastPlayedDesc,
+  'neverPlayed' => SmartSort.titleAsc,
+  'custom' => SmartSort.lastPlayedDesc,
+  _ => throw ArgumentError.value(
+    template,
+    'template',
+    'Unknown smart template',
+  ),
+};
+
+class SmartShelves extends AsyncNotifier<List<SmartShelf>> {
+  @override
+  Future<List<SmartShelf>> build() async {
+    // Watch synchronously first so rebuilds follow collection and history;
+    // awaits only read the already-subscribed futures. This deliberately
+    // does NOT watch [shelves]: Shelves invalidates this provider after
+    // saves / smart-rule CRUD, and watching it would be a circular
+    // dependency. Favourites are read straight from the library instead.
+    final db = ref.watch(library);
+    final tracksFuture = ref.watch(collection.future);
+    final rowsFuture = ref.watch(history(0).future);
+    final tracks = await tracksFuture;
+    final userDefs = loadSmartPlaylistDefs(ref.read(preferences));
+    if (tracks.isEmpty) {
+      // Cheap guard: still surface every shelf (with no tracks) so the
+      // Playlists tab can render the section before the first scan.
+      return buildSmartShelves(
+        tracks: tracks,
+        listens: const {},
+        favouriteIds: const {},
+        userDefs: userDefs,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+    }
+    final rows = await rowsFuture;
+    final lists = await db.lists();
+    return buildSmartShelves(
+      tracks: tracks,
+      listens: listenAggsFromHistory(rows),
+      favouriteIds: favouriteIdsOf(lists),
+      userDefs: userDefs,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+}
+
+final smartShelves = AsyncNotifierProvider<SmartShelves, List<SmartShelf>>(
+  SmartShelves.new,
+);
 
 class Results {
   const Results(this.page, {this.loading = false, this.error});
