@@ -633,7 +633,26 @@ class CollectionNotifier extends AsyncNotifier<List<Track>> {
     }
     if (raw == null) return current;
 
-    final scanned = _tracksFromScanPayload(raw);
+    // Scan filters from Settings → Library (consumed here so filtered
+    // tracks never enter the DB; vanishing ids fall out via the diff
+    // below and become unavailable).
+    final excludedFolders = (_prefs.getString('excluded') ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final minMs = _prefs.getInt('minMs') ?? 0;
+    final minBytes = (_prefs.getInt('minKb') ?? 0) * 1024;
+    final scanned = _tracksFromScanPayload(raw).where((t) {
+      if (excludedFolders.any(
+        (f) => t.folder == f || t.folder.startsWith('$f/'),
+      )) {
+        return false;
+      }
+      if (minMs > 0 && t.ms < minMs) return false;
+      if (minBytes > 0 && t.sizeBytes < minBytes) return false;
+      return true;
+    }).toList();
     final scannedIds = <String>{for (final track in scanned) track.id};
 
     await _tracks.upsertAll(scanned);

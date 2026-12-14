@@ -29,6 +29,8 @@ import '../library/library_screen.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_screen.dart';
 import '../player/queue_view.dart';
+import '../settings/settings_screen.dart';
+import '../studio/studio_screen.dart';
 import '../widgets/track_tile.dart';
 
 /// Builder for the mini-player slot rendered above the bottom
@@ -223,13 +225,14 @@ class StudioPlaceholder extends StatelessWidget {
       const PlaceholderScreen(title: 'Studio');
 }
 
-// TODO(settings agent): replace with the real Settings screen import.
+// The real Settings screen (lib/ui/settings/settings_screen.dart)
+// replaced this placeholder; the class is kept unused for any
+// external references.
 class SettingsPlaceholder extends StatelessWidget {
   const SettingsPlaceholder({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      const PlaceholderScreen(title: 'Settings');
+  Widget build(BuildContext context) => const SettingsScreen();
 }
 
 // TODO(player agent): replace with the real Player screen import.
@@ -432,8 +435,8 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
           branch('/', (_) => const HomeScreen()),
           branch('/library', (_) => const LibraryScreen()),
           branch('/discover', (_) => const DiscoverPlaceholder()),
-          branch('/studio', (_) => const StudioPlaceholder()),
-          branch('/settings', (_) => const SettingsPlaceholder()),
+          branch('/studio', (_) => const StudioScreen()),
+          branch('/settings', (_) => const SettingsScreen()),
         ],
       ),
       // Full-screen routes outside the shell (no navigation bar/rail).

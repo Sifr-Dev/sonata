@@ -29,10 +29,19 @@ import 'core/providers.dart';
 import 'data/db/app_db.dart';
 import 'data/db/repositories.dart';
 import 'data/youtube/youtube_client.dart';
+import 'tv_main.dart' show runTvApp;
 import 'ui/shell/app_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // TV: TvActivity (AudioServiceActivity) supplies only the "/tv"
+  // initial route on the shared cached engine; dispatch BEFORE opening
+  // the database/prefs so runTvApp is the sole opener on this path.
+  if (WidgetsBinding.instance.platformDispatcher.defaultRouteName == '/tv') {
+    await runTvApp();
+    return;
+  }
 
   // Drift database (drift_flutter resolves the on-device path; the
   // AppDatabase default constructor uses driftDatabase(name: 'sonata')).
@@ -48,8 +57,7 @@ Future<void> main() async {
   final listens = DriftListenRepository(database);
   final lyrics = DriftLyricsRepository(database);
   final bookmarks = DriftBookmarkRepository(database);
-  // Note: TransitionRepository is exposed via transitionRepositoryProvider
-  // for the transitions UI wave; Conductor (as landed) does not take it.
+  final transitions = DriftTransitionRepository(database);
 
   Conductor makeConductor() => Conductor(
     tracksRepo: tracks,
@@ -57,6 +65,7 @@ Future<void> main() async {
     listens: listens,
     lyrics: lyrics,
     bookmarks: bookmarks,
+    transitions: transitions,
     prefs: prefs,
     engine: engine,
     youtube: youtube,
