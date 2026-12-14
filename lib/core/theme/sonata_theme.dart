@@ -216,6 +216,12 @@ ThemeData buildSonataTheme({
   textTheme = applySonataTypeScale(textTheme, typeScale);
   if (fontFamily != null) {
     textTheme = textTheme.apply(fontFamily: fontFamily);
+    if (fontFamily == kSonataNotoFontFamily) {
+      // Arabic glyphs come from the bundled Naskh face.
+      textTheme = textTheme.apply(
+        fontFamilyFallback: const ['Noto Naskh Arabic'],
+      );
+    }
   }
   if (sanitizedInterfaceScale != 1) {
     textTheme = textTheme.apply(fontSizeFactor: sanitizedInterfaceScale);
