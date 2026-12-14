@@ -4,6 +4,7 @@ import '../domain/lyrics.dart';
 import '../domain/track.dart';
 import 'youtube.dart';
 import 'server.dart';
+import 'jellyfin.dart';
 
 enum Failure {
   offline,
@@ -35,7 +36,8 @@ Failure problem(Object error) {
   };
 }
 
-/// A browse request: [provider] is `deezer`, `itunes`, `archive` or `radio`.
+/// A browse request: [provider] is `deezer`, `itunes`, `archive`,
+/// `radio`, `youtube`, `server` (Subsonic) or `jellyfin` (Jellyfin).
 typedef Feed = ({String query, String provider});
 typedef Page = ({List<Track> tracks, int next, bool more});
 
@@ -45,11 +47,16 @@ typedef Page = ({List<Track> tracks, int next, bool more});
 ///   (MusOpen classical collection and friends) served as direct files.
 /// - **Radio Browser** — live stations.
 class Catalog {
-  Catalog(this.http, {this.loadServer});
+  Catalog(this.http, {this.loadServer, this.loadJellyfin});
   final Dio http;
 
   /// Supplies the personal-server config (secure storage) on demand.
   final Future<ServerConfig> Function()? loadServer;
+
+  /// Supplies the Jellyfin config (secure storage) on demand. Null (or
+  /// an unconfigured config) makes the `jellyfin` feed fail with
+  /// [Failure.access], exactly like `server` without [loadServer].
+  final Future<JellyfinConfig?> Function()? loadJellyfin;
   static const size = 20;
 
   Future<Page> browse(Feed feed, int offset) async {
@@ -59,6 +66,7 @@ class Catalog {
         'radio' => _radio(feed.query, offset),
         'youtube' => _youtube(feed.query, offset),
         'server' => _server(feed.query, offset),
+        'jellyfin' => _jellyfin(feed.query, offset),
         _ => _youtube(feed.query, offset),
       };
     } on DioException catch (e) {
@@ -295,6 +303,26 @@ class Catalog {
       tracks: unique(tracks),
       next: offset + songs.length,
       more: songs.length == size,
+    );
+  }
+
+  /// Personal Jellyfin server: audio `searchItems` paged by
+  /// `StartIndex`. Tracks carry `server:jellyfin:<itemId>` ids with the
+  /// stream URL baked into `Track.url` — see `lib/data/jellyfin.dart`
+  /// for why the prefix is load-bearing.
+  Future<Page> _jellyfin(String query, int offset) async {
+    final config = await loadJellyfin?.call();
+    if (config == null || !config.isConfigured) {
+      throw Failure.access;
+    }
+    final items = await JellyfinClient(
+      http,
+      config,
+    ).searchItems(query, startIndex: offset, limit: size);
+    return (
+      tracks: unique(items),
+      next: offset + items.length,
+      more: items.length == size,
     );
   }
 

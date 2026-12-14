@@ -281,7 +281,12 @@ class Scrobbler {
     if (lbEnabled) {
       await queue.enqueue(ScrobbleEntry.fromTrack(t, nowMs));
     }
-    if (subsonicEnabled && t.source == Source.server) {
+    // Jellyfin tracks share the server: id namespace (server:jellyfin:<id>);
+    // they must not go to the Subsonic scrobble endpoint (Jellyfin has its
+    // own played-items reporting in jellyfin.dart).
+    if (subsonicEnabled &&
+        t.source == Source.server &&
+        !t.id.startsWith('server:jellyfin:')) {
       try {
         final cfg = await _loadServer();
         if (cfg == null || cfg.url.trim().isEmpty || cfg.user.isEmpty) {
