@@ -2,9 +2,9 @@
 
 **A listening room for your own music — with independent streaming, live radio, and an AI conductor.**
 
-Sonata is an Android-first, offline-first music player built with Flutter. It indexes the music already on your phone (complete with embedded artwork and tags), plays it without any network connection, and adds full-length Internet Archive recordings, YouTube Music with in-app audio and video, your own Subsonic server, internet radio, synchronized lyrics, an editable queue, a real waveform seekbar, listening statistics, and an AI Studio that turns natural-language requests into playable mixes from *your own library*.
+Sonata is an Android-first, offline-first music player built with Flutter. It indexes the music already on your phone (complete with embedded artwork and tags), plays it without any network connection, and adds full-length Internet Archive recordings, YouTube Music with in-app audio and video, your own Subsonic/Jellyfin servers, internet radio, synchronized lyrics, an editable queue, a real waveform seekbar, listening statistics, and an AI Studio that turns natural-language requests into playable mixes from *your own library*.
 
-The lyre emblem is original artwork drawn by code (`art/lyre.svg`, `art/plates.py`). The interface uses standard Material 3 theming with system typography, dynamic color derived from artwork, full light/dark/AMOLED modes, and complete English/Arabic RTL layouts.
+The interface is stock Google Material 3 (`package:flutter/material.dart`, no widget kit) with system typography plus bundled Noto families, dynamic color derived from artwork, full light/dark/AMOLED modes, and English/Arabic layouts with RTL support. The lyre emblem is original artwork generated in-repo (`assets/images/lyre.png`).
 
 ## Screenshots
 
@@ -18,41 +18,72 @@ The lyre emblem is original artwork drawn by code (`art/lyre.svg`, `art/plates.p
 
 ## Why Sonata
 
-- **Your files, played properly.** Android MediaStore indexing with incremental updates, embedded cover art, album/artist/folder/year browsing, in-app metadata editing that can write real ID3 tags back into MP3 files (with all-files access), and full offline playback through a persistent background media session (notification + lock-screen controls verified with `dumpsys media_session`).
-- **A queue you control.** Drag to reorder, play next, insert into the queue, remove, undo-free live editing without restarting the current song — and the queue, track and position are restored after a force-stop.
-- **Android Auto.** Browse tree (Recently played / Favourites / All device music / playlists) served through the media session, with play-from-car support for device files, radio, server and YouTube tracks.
-- **Sound tools.** Android equalizer with per-band gains and presets (Rock, Pop, Jazz, Classical, Bass boost…), loudness enhancer, ReplayGain, speed and pitch control, skip-silence, shuffle, repeat-one/all, A–B loop points, fade on pause/resume, BPM-aware smart crossfade on automatic advance (whole-bar fades when tempos match), and a sleep timer.
-- **Waveform seekbar & bookmarks.** A real decoded waveform for device tracks drives the seekbar (seeded fallback for streams); bookmark any moment from the player and jump back to it from the Recording screen.
+- **Your files, played properly.** Android MediaStore indexing with incremental updates (the app asks for media access before scanning), embedded cover art, album/artist/folder/year browsing, in-app metadata editing that can write real ID3 tags back into MP3/FLAC files (with all-files access), M3U/M3U8 playlist import (Library → upload button; entries match by path → filename → artist/title, stream URLs become radio tracks), and full offline playback through a persistent background media session (notification + lock-screen controls verified with `dumpsys media_session`).
+- **A queue you control.** Named queues, drag to reorder, play next, insert, remove, search-to-jump, follow-current — and the queue is restored after a force-stop. Shuffle is queue-level (the audio fork's shuffle throws on concatenating sources, so Sonata owns it) and visibly restores order when toggled off.
+- **Sound tools.** Android equalizer with per-band gains and presets, loudness enhancer, ReplayGain (track/album), speed/pitch, skip-silence, A–B loop points, per-pair transitions with curves, Context Modes (sleep wind-down, workout cadence matching, driving preset), and a sleep timer.
+- **Waveform seekbar & bookmarks.** A real decoded waveform for device tracks drives the seekbar (seeded fallback for streams); bookmark any moment from the player.
 - **Lyrics that keep time.** Synced/word-timed/plain lyrics from LRCLIB, cached on-device, tap any line to seek.
-- **A listening journal.** Listening time, play counts and most-played charts (7d / 30d / year / all time), a wrapped-style summary (peak listening hour, top genre, hourly chart), recorded only after a real three-second session.
-- **Discovery beyond your folder.** Four sources behind one paginated interface: the Internet Archive's public-domain recordings (full-length, e.g. MusOpen classical), YouTube Music search with in-app audio playback and video (InnerTube resolution with Piped/Invidious fallbacks), your own OpenSubsonic personal server (Navidrome, Gonic…), and live radio from Radio Browser.
-- **Studio (AI).** Describe a mood or duration ("45 minutes of quiet piano before 1950"). A layered planner turns it into search terms + constraints: your own OpenAI-compatible endpoint (Settings) → a developer key baked in at build time (NVIDIA NIM or Gemini) → an anonymous endpoint that needs no key → an on-device keyword planner. Matching and ordering always happen locally, so results are real playable tracks and only your prompt text ever leaves the phone.
-- **Bilingual by design.** Complete English/Arabic interface with RTL layouts, using platform typography for both scripts.
+- **A listening journal + taste.** Play counts and history charts, plus an on-device taste learner (genre/artist affinity, tempo, novelty) powering an explainable "For You" shelf on Home.
+- **Discovery beyond your folder.** One paginated Discover tab over four sources: YouTube Music (strict Songs scope — official tracks only, with duration/mix guards), the Internet Archive's public-domain recordings, live radio from Radio Browser, and your own OpenSubsonic or Jellyfin server (connect in Settings). YouTube playback resolves through a warmed Innertube session with client rotation (VisionOS → Android VR) and Invidious/Piped fallbacks; tapping a song plays after resolving just that track, the rest swap in from the background.
+- **Studio (AI).** Describe a mood or duration ("45 minutes of quiet piano before 1950"). Your own OpenAI-compatible endpoint/key (Settings, stored in secure storage) gets first refusal; an on-device planner answers keyless/offline. Matching and ordering always happen locally, so results are real playable tracks and only your prompt text ever leaves the phone.
+- **Cast & TV.** DLNA casting to MediaRenderers on your network (streamed tracks), animated album covers (`anim/<album>.mp4` beside your music, looping in immersive layouts), and an Android TV leanback shell with D-pad navigation.
+- **Bilingual by design.** English/Arabic interface with RTL layouts (player/queue/sound strings are the remaining localization backlog).
 
 ## Optional cloud
 
-Sonata works fully without an account. Optional cloud backup uses Firebase (project `sonata-bf99d`): email or Google sign-in from Settings, with playlist backup/restore to Firestore (online recordings only; device files never leave the phone).
+None required. Sonata has no account system: backups are local and encrypted (password-protected `.sonatabak` export/import in Settings), and listen scrobbling to ListenBrainz/Subsonic is opt-in.
 
 ## Architecture
 
 ```
 lib/
-  main.dart            bootstrap: DB, prefs, AudioService.init, router + guard
-  state.dart           Riverpod graph: settings, collection, shelves, discovery, lyrics
-  domain/track.dart    unified Track model (device / YouTube / Archive / radio / server), preview vs full-length rules
-  domain/verse.dart    synced-lyrics parser
-  data/library.dart    SQLite library (tracks, playlists, listens, lyric cache)
-  data/catalog.dart    Dio services: Internet Archive, YouTube Music, Subsonic server, Radio Browser, LRCLIB
-  data/studio.dart     layered AI planners (custom endpoint → developer NIM/Gemini → anonymous → local) + arrangement rules
-  data/cloud.dart      Firebase backup via generated FlutterFire options (project sonata-bf99d)
-  audio/conductor.dart forked just_audio + audio_service bridge (one unified audio/video engine), equalizer, queue edits, crossfade
-  ui/                  welcome, browse (home/discover), library, player, studio, settings, music, style
-android/.../MainActivity.kt
-                       MediaStore scan + permission + embedded-cover extraction, waveform decoding, MP3/FLAC tag writing
-art/                   reproducible original artwork (lyre.svg, plates.py)
+  main.dart            bootstrap: DB, prefs, AudioService.init, router + onboarding guard (/tv dispatch)
+  tv_main.dart         Android TV entrypoint (shared engine, leanback route)
+  state.dart           shared Dio transport + catalog facade providers
+  core/
+    providers.dart     Riverpod graph: settings/profile, collection scan, shelves, artwork cache
+    theme/             stock Material 3 theme factory (9 scheme variants), tokens, motion
+    errors.dart        Failure enum + DioException→message mapping
+  domain/
+    track.dart         unified Track model (device / YouTube / Archive / radio / server)
+    chapters.dart      SponsorBlock segments/chapters, taste.dart learner, animated_art.dart
+  data/
+    db/                Drift schema v2 (normalized tracks, FTS5, transitions, color memory)
+    catalog/           Internet Archive, Radio Browser, OpenSubsonic clients + facade
+    youtube/           warmed-session Innertube client (strict Songs, rotation, fallbacks)
+    jellyfin.dart      Jellyfin client + secure-store config
+    agent/             in-house OpenAI-compatible agent + offline local planner
+    cast/              DLNA discovery/control (SSDP/SOAP)
+    import/m3u.dart    M3U/M3U8 parser + library resolver
+    backup.dart        encrypted local backup, scrobble.dart scrobbling queue
+  audio/
+    engine.dart        PlaybackEngine contract (no fork types leak out)
+    conductor.dart     queue, shuffle, transitions, sound, session restore, media-session publishing
+    just_audio_engine.dart  MSOB7YY fork adapter (audio + video + effects)
+  ui/
+    shell/             go_router shell, onboarding guard, Welcome (validated Form)
+    home/ library/ discover/ player/ studio/ settings/ profile/ widgets/
+android/               MainActivity (MediaStore scan, TagLib writes, waveform), TvActivity
 ```
 
-State flows one way: platform/Dio services → SQLite/Riverpod notifiers → widgets. Playback commands go through `Conductor`, the single audio handler shared by the UI and Android's media session.
+### State management: why Riverpod
+
+State flows one way: platform/Dio services → repositories → Riverpod notifiers → widgets; playback commands go through `Conductor`, the single audio handler shared by the UI and Android's media session. Riverpod was chosen because it is compile-safe (no build-context lookups), natively supports the async/scan/search flows this app is built on (`AsyncNotifier` for the collection, `FutureProvider.family` for per-track lyrics/artwork), keeps test overrides trivial (the widget tests override `catalogProvider` and `prefsProvider` directly), and needs no code generation. Networking lives in service classes (`YoutubeClient`, `ArchiveClient`, `RadioClient`, `SubsonicClient`, `JellyfinClient`, `Catalog`) behind providers — widgets never call Dio directly.
+
+### Packages of note
+
+| Package | Role |
+| --- | --- |
+| `flutter_riverpod` | state management (see above) |
+| `go_router` | navigation + onboarding redirect guard, data passing via extras/path params |
+| `dio` | all HTTP (YouTube, Archive, Radio, Subsonic, Jellyfin, LRCLIB, agent) |
+| `drift` + `sqlite3` | normalized local DB, FTS5 search |
+| `just_audio` / `audio_service` (pinned MSOB7YY forks) | audio+video engine, background media session, Android Auto |
+| `flutter_taglib` (pinned fork) | reading embedded tags/artwork |
+| `shared_preferences` | settings/profile/session persistence |
+| `flutter_secure_storage` | API keys, server credentials, scrobble tokens |
+| `file_picker` | backup + M3U import/export |
+| `cryptography` / `crypto` / `archive` | encrypted backup format |
 
 ## Build & run
 
@@ -63,29 +94,21 @@ flutter pub get
 flutter analyze
 flutter test
 flutter run                                   # Android device/emulator
-flutter build apk --release
+flutter build apk --release --split-per-abi   # release splits (arm64 asset is the published one)
 ```
 
-Optional integrations are injected at build time — no secrets live in the repo:
-
-```bash
-# Developer AI keys baked into your own build (app users never enter a key)
-flutter run --dart-define=NIM_API_KEY=...   # or --dart-define=GEMINI_API_KEY=...
-
-# Firebase is preconfigured via lib/firebase_options.dart (FlutterFire CLI).
-# To point at another project: flutterfire configure --project=<id> --android-package-name=app.sifrmusic.sonata
-```
-
-`firestore.rules` are deployed to sonata-bf99d. A custom AI endpoint/key can be entered in **Settings → AI provider** and is stored in secure storage on-device.
+Optional integrations are entered on-device (Settings → AI provider / servers); no secrets live in the repo and no build-time keys are required. Release builds use R8 minification with bridge keep-rules (`android/app/proguard-rules.pro`).
 
 ## Honest limitations & roadmap
 
-- Legacy Audius tracks already in saved queues still play, but Audius is no longer a browse provider.
-- Radio streams depend on third-party station uptime; HTTP-only stations are excluded for Android cleartext policy.
-- YouTube playback uses a warmed Innertube session (visitor data + cookies) with automatic client rotation (VisionOS → Android VR), session reset on bot-wall responses, and instance fallbacks. A minority of videos may still be restricted by YouTube and show a retry state. In-app video covers device video files and YouTube (video stream paired with resolved audio). Sonata is Android-first; desktop builds are not currently shipped.
+- YouTube playback uses a warmed Innertube session (visitor data + cookies) with automatic client rotation (VisionOS → Android VR), session reset on bot-wall responses, and instance fallbacks. A minority of videos may still be restricted by YouTube and show a retry state. In-app video covers device video files and YouTube (resolved audio paired with the video surface). Sonata is Android-first; desktop builds are not shipped.
+- Until the header-proxy cleartext allowance (loopback only, `network_security_config.xml`) media playback of header-carrying streams is impossible on Android — that allowance is required and shipped.
+- DLNA casting covers streamed tracks; casting local device files needs a LAN file server (follow-up), and Chromecast is not implemented.
 - Native tag writing covers MP3 (ID3v2.3) and FLAC (Vorbis comments: composer, BPM, track/disc, ReplayGain) and needs all-files access for MP3s; other formats keep library-index edits.
-- The release APK is signed with the debug key; use your own upload keystore for store publication.
+- Physical-device verification is still pending for TV D-pad flow, DLNA against a real renderer, and animated-cover playback.
+- The release APKs are signed with the debug key; use your own upload keystore for store publication.
 
 ## License
 
-GPL-3.0 License (see `LICENSE`). Original artwork in `art/` is part of this repository.
+GPL-3.0 License (see `LICENSE`).
+
