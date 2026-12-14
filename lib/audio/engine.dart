@@ -72,7 +72,11 @@ abstract class PlaybackEngine {
 
   // video (fork)
   Stream<VideoInfo?> get videoInfoStream;
-  Future<void> setVideoSource(EngineSource? s, {bool videoOnly = false});
+  Future<void> setVideoSource(
+    EngineSource? s, {
+    bool videoOnly = false,
+    bool loop = false,
+  });
   Future<void> dispose();
 }
 

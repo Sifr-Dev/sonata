@@ -801,6 +801,7 @@ class FakePlaybackEngine implements PlaybackEngine {
   Future<void> setVideoSource(
     EngineSource? s, {
     bool videoOnly = false,
+    bool loop = false,
   }) async {}
 
   @override

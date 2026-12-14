@@ -4,6 +4,10 @@
 /// lyricsFirst / videoFirst / minimal / driving); the immersive
 /// layout and the profile's player-background setting share the
 /// blurred-artwork backdrop (skipped when animations are disabled).
+/// A local animated cover (see `domain/animated_art.dart`) may take
+/// over the immersive backdrop — or fill the videoFirst pane when the
+/// track has no real video — but only when motion is enabled; real
+/// video always keeps videoFirst priority.
 /// Transport and the action row (bookmark, lyrics, queue, sound,
 /// sleep, A–B loop) are shared across layouts; driving mode keeps
 /// only prev/play/next/like at ≥72dp targets.
@@ -28,7 +32,9 @@ import '../../audio/conductor.dart';
 import '../../audio/engine.dart';
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
+import '../../data/cast/dlna_client.dart';
 import '../../data/youtube/youtube_client.dart' show Chapter;
+import '../../domain/animated_art.dart';
 import '../../domain/track.dart';
 import '../profile/sonata_profile.dart';
 import '../widgets/cover.dart';
@@ -360,6 +366,11 @@ class PlayerScreen extends ConsumerWidget {
 
                   if (layout == SonataNowPlayingLayout.videoFirst &&
                       trackHasVideo(track)) {
+                    // Real video always wins in videoFirst: even when an
+                    // animated cover exists for this track, the track's
+                    // own video stream is what this layout is for. (The
+                    // animated cover only takes precedence as the
+                    // immersive background — see below.)
                     return withBackground(
                       ListView(
                         padding: const EdgeInsets.all(22),
@@ -376,20 +387,77 @@ class PlayerScreen extends ConsumerWidget {
                     );
                   }
 
+                  if (layout == SonataNowPlayingLayout.videoFirst) {
+                    // No real video (the branch above returned): an
+                    // animated cover fills the video pane instead of
+                    // falling through to the classic layout. Skipped
+                    // entirely when the profile disables motion.
+                    final animatedPath = profile.animation.motionScale == 0
+                        ? null
+                        : animatedCoverPathFor(
+                            track,
+                            portrait: box.maxHeight >= box.maxWidth,
+                          );
+                    if (animatedPath != null) {
+                      return withBackground(
+                        ListView(
+                          padding: const EdgeInsets.all(22),
+                          children: [
+                            _EmbeddedVideo(
+                              conductor,
+                              track,
+                              key: ValueKey(
+                                'animated-cover-${track.id}-$animatedPath',
+                              ),
+                              sourceUriOverride: Uri.file(animatedPath),
+                            ),
+                            const SizedBox(height: 16),
+                            controls,
+                          ],
+                        ),
+                      );
+                    }
+                    // No real video and no animated cover: the classic
+                    // fallback below applies.
+                  }
+
                   if (layout == SonataNowPlayingLayout.immersive) {
                     final size =
                         (wide ? box.maxWidth * 0.32 : box.maxWidth - 56)
                             .clamp(120.0, 280.0)
                             .toDouble();
-                    return withBackground(
-                      ListView(
-                        padding: const EdgeInsets.all(22),
-                        children: [
-                          Center(child: artwork(size)),
-                          const SizedBox(height: 24),
-                          _GlassControls(child: controls),
-                        ],
-                      ),
+                    final content = ListView(
+                      padding: const EdgeInsets.all(22),
+                      children: [
+                        Center(child: artwork(size)),
+                        const SizedBox(height: 24),
+                        _GlassControls(child: controls),
+                      ],
+                    );
+                    // Animated-cover precedence (immersive only): when
+                    // motion is enabled and a local anim/<album>.mp4
+                    // exists, the muted clip replaces the static
+                    // blurred-artwork backdrop as a full-bleed
+                    // background; the foreground artwork above is
+                    // unchanged. motionScale == 0 keeps the static art.
+                    final animatedPath = profile.animation.motionScale == 0
+                        ? null
+                        : animatedCoverPathFor(
+                            track,
+                            portrait: box.maxHeight >= box.maxWidth,
+                          );
+                    if (animatedPath == null) return withBackground(content);
+                    return Stack(
+                      children: [
+                        Positioned.fill(
+                          child: _AnimatedCoverBackground(
+                            conductor: conductor,
+                            track: track,
+                            sourcePath: animatedPath,
+                          ),
+                        ),
+                        content,
+                      ],
                     );
                   }
 
@@ -1107,9 +1175,196 @@ class _ActionRow extends ConsumerWidget {
               icon: const Icon(Icons.bedtime_outlined),
               label: Text(sleepLabel),
             ),
+            _CastButton(conductor, track),
           ],
         ),
       ],
+    );
+  }
+}
+
+/// DLNA cast toggle in the action row (always visible). First tap
+/// opens the device picker; while a session is active the button is
+/// tinted and a second tap stops the renderer. v1 casts only tracks
+/// with a LAN-reachable http(s) URL (see `resolveCastUrl` in
+/// `dlna_client.dart`); local device files need a future local-HTTP
+/// serving wave. Local playback is not paused when casting starts
+/// (position-sync handoff is a follow-up).
+class _CastButton extends StatefulWidget {
+  const _CastButton(this.conductor, this.track);
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  State<_CastButton> createState() => _CastButtonState();
+}
+
+class _CastButtonState extends State<_CastButton> {
+  DlnaCastSession? _session;
+
+  Future<void> _onPressed() async {
+    final session = _session;
+    if (session != null) {
+      final name = session.device.name;
+      try {
+        await session.stop();
+      } catch (_) {
+        // Renderer may already be gone; clearing local state anyway.
+      }
+      if (mounted) {
+        setState(() => _session = null);
+        _notice(context, 'Stopped casting to $name');
+      }
+      return;
+    }
+    final started = await showModalBottomSheet<DlnaCastSession>(
+      context: context,
+      builder: (_) => _CastPickerSheet(widget.conductor, widget.track),
+    );
+    if (!mounted || started == null) return;
+    setState(() => _session = started);
+    _notice(context, 'Casting to ${started.device.name}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _session != null;
+    final primary = Theme.of(context).colorScheme.primary;
+    return TextButton.icon(
+      onPressed: _onPressed,
+      icon: Icon(Icons.cast, color: active ? primary : null),
+      label: const Text('Cast'),
+    );
+  }
+}
+
+/// SSDP discovery sheet: spinner while searching, then the renderer
+/// list. Tapping a device resolves a castable URL and starts the
+/// cast, popping the live [DlnaCastSession] on success; failures
+/// stay in the sheet as an error line.
+class _CastPickerSheet extends StatefulWidget {
+  const _CastPickerSheet(this.conductor, this.track);
+
+  final Conductor conductor;
+  final Track track;
+
+  @override
+  State<_CastPickerSheet> createState() => _CastPickerSheetState();
+}
+
+class _CastPickerSheetState extends State<_CastPickerSheet> {
+  final DlnaClient _client = DlnaClient();
+  late final Future<List<DlnaDevice>> _devices = _client.discover();
+  DlnaDevice? _busy;
+  String? _error;
+
+  Future<void> _castTo(DlnaDevice device) async {
+    if (_busy != null) return;
+    setState(() {
+      _busy = device;
+      _error = null;
+    });
+    try {
+      final url = await resolveCastUrl(
+        widget.track,
+        youtubeResolver: widget.conductor.youtube.resolveAudio,
+      );
+      if (!mounted) return;
+      if (url == null) {
+        setState(() {
+          _busy = null;
+          _error = widget.track.source == TrackSource.device
+              ? 'Only streamed tracks can be cast in v1'
+              : 'Could not resolve a stream URL for this track';
+        });
+        return;
+      }
+      final session = DlnaCastSession(device, client: _client);
+      await session.playTrack(url, widget.track);
+      if (!mounted) return;
+      Navigator.pop(context, session);
+    } on DlnaException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = null;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = null;
+        _error = '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Text(
+              'Cast to',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          Flexible(
+            child: FutureBuilder<List<DlnaDevice>>(
+              future: _devices,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                final devices = snapshot.data ?? const <DlnaDevice>[];
+                if (devices.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
+                    child: Text(
+                      'No DLNA devices found on this network.\n'
+                      'Make sure the renderer is on the same Wi-Fi.',
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: devices.length,
+                  itemBuilder: (context, index) {
+                    final device = devices[index];
+                    final busy = _busy == device;
+                    return ListTile(
+                      leading: busy
+                          ? const SizedBox.square(
+                              dimension: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cast),
+                      title: Text(device.name),
+                      subtitle: Text(device.deviceType),
+                      onTap: _busy == null ? () => _castTo(device) : null,
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1331,18 +1586,135 @@ class _DrivingLikeButton extends ConsumerWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Embedded video (video-first layout)
+// Embedded video (video-first layout + animated covers)
 // ---------------------------------------------------------------------------
 
-/// Embedded video surface for the video-first layout. Attaching the
-/// video source must never restart or pause the playing audio, and
-/// clearing it on unmount must leave audio running — only the fork's
-/// video surface is touched ([PlaybackEngine.setVideoSource]).
-class _EmbeddedVideo extends ConsumerStatefulWidget {
-  const _EmbeddedVideo(this.conductor, this.track, {super.key});
+/// Full-bleed animated-cover backdrop for the immersive layout: the
+/// local `anim/<album>.mp4` clip fills the screen behind a blur/dim
+/// scrim, with the still (blurred) artwork shown while the clip loads
+/// or if it fails — the same backdrop [_playerBackground] draws for
+/// the static case, minus its own overlay (this widget adds one).
+///
+/// Lifecycle/contention note: the engine owns ONE global video
+/// texture. This widget mounts [_EmbeddedVideo] with a source
+/// override; that widget clears the engine source on dispose, exactly
+/// like the video-first pane, so leaving immersive (or changing
+/// track, via the per-track key) never leaks a stray video surface
+/// into the classic layout. Only one layout branch mounts a video
+/// widget at a time, so the immersive background and the video-first
+/// pane can never fight over the texture within this screen.
+class _AnimatedCoverBackground extends StatelessWidget {
+  const _AnimatedCoverBackground({
+    required this.conductor,
+    required this.track,
+    required this.sourcePath,
+  });
 
   final Conductor conductor;
   final Track track;
+
+  /// Local animated-cover file found by [animatedCoverPathFor].
+  final String sourcePath;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final blur = !MediaQuery.of(context).disableAnimations;
+    final overlay =
+        (theme.brightness == Brightness.dark ? Colors.black : scheme.surface)
+            .withValues(alpha: 0.45);
+
+    // Still-artwork poster: mirrors the artworkBlur backdrop geometry
+    // in [_playerBackground] (cover-sized, centered, optionally
+    // blurred), without its overlay — the scrim below covers both the
+    // poster and the live clip uniformly.
+    final poster = LayoutBuilder(
+      builder: (context, box) {
+        final side = box.maxWidth > box.maxHeight
+            ? box.maxWidth
+            : box.maxHeight;
+        Widget art = Cover(track: track, size: side, radius: 0);
+        if (blur) {
+          art = ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: art,
+          );
+        }
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.center,
+            child: OverflowBox(
+              minWidth: side,
+              maxWidth: side,
+              minHeight: side,
+              maxHeight: side,
+              child: art,
+            ),
+          ),
+        );
+      },
+    );
+
+    Widget scrim = Container(color: overlay);
+    if (blur) {
+      scrim = BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: scrim,
+      );
+    }
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: _EmbeddedVideo(
+            conductor,
+            track,
+            key: ValueKey('animated-cover-bg-${track.id}-$sourcePath'),
+            sourceUriOverride: Uri.file(sourcePath),
+            fillBackground: true,
+            poster: poster,
+          ),
+        ),
+        Positioned.fill(child: scrim),
+      ],
+    );
+  }
+}
+
+/// Embedded video surface for the video-first layout, also reused for
+/// animated covers via [sourceUriOverride]. Attaching the video
+/// source must never restart or pause the playing audio, and
+/// clearing it on unmount must leave audio running — only the fork's
+/// video surface is touched ([PlaybackEngine.setVideoSource]), and
+/// dispose always clears it (the engine texture is global).
+class _EmbeddedVideo extends ConsumerStatefulWidget {
+  const _EmbeddedVideo(
+    this.conductor,
+    this.track, {
+    super.key,
+    this.sourceUriOverride,
+    this.fillBackground = false,
+    this.poster,
+  });
+
+  final Conductor conductor;
+  final Track track;
+
+  /// When set, play this URI (videoOnly, i.e. muted — the cover clip's
+  /// own audio, if any, is ignored and the playing track is
+  /// untouched) instead of deriving a source from [track]. Used for
+  /// local animated-cover files.
+  final Uri? sourceUriOverride;
+
+  /// True → cover-crop the texture to fill the available space (the
+  /// immersive animated background); false → the pane behaviour
+  /// (aspect-ratio box, spinner while loading, retry on error).
+  final bool fillBackground;
+
+  /// Still artwork shown in [fillBackground] mode while the source
+  /// loads or fails; ignored in pane mode.
+  final Widget? poster;
 
   @override
   ConsumerState<_EmbeddedVideo> createState() => _EmbeddedVideoState();
@@ -1360,7 +1732,8 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
   @override
   void didUpdateWidget(_EmbeddedVideo oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.track.id != widget.track.id) {
+    if (oldWidget.track.id != widget.track.id ||
+        oldWidget.sourceUriOverride != widget.sourceUriOverride) {
       unawaited(_restart());
     }
   }
@@ -1376,7 +1749,18 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
     final conductor = widget.conductor;
     try {
       final ({Uri uri, bool videoOnly, Map<String, String>? headers}) source;
-      if (track.source == TrackSource.youtube) {
+      if (widget.sourceUriOverride != null) {
+        // Animated cover: a local file played videoOnly (muted). The
+        // engine pins `loop: false` in its VideoSourceOptions (see
+        // just_audio_engine.dart), so the clip plays once and holds
+        // its final frame until the track/layout changes — true
+        // looping needs an engine loop knob, out of scope here.
+        source = (
+          uri: widget.sourceUriOverride!,
+          videoOnly: true,
+          headers: null,
+        );
+      } else if (track.source == TrackSource.youtube) {
         final videoId = youtubeVideoIdFor(track);
         final resolved = videoId.isEmpty
             ? null
@@ -1397,6 +1781,8 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
       await conductor.engine.setVideoSource(
         EngineSource(uri: source.uri, headers: source.headers),
         videoOnly: source.videoOnly,
+        // Animated covers (file override) loop indefinitely.
+        loop: widget.sourceUriOverride != null,
       );
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -1413,6 +1799,11 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     if (_error != null) {
+      // Background mode degrades silently to the still artwork: an
+      // immersive backdrop must never show a retry affordance.
+      if (widget.fillBackground) {
+        return widget.poster ?? Cover(track: widget.track, size: 200);
+      }
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1439,6 +1830,11 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
       builder: (context, snapshot) {
         final info = snapshot.data;
         if (info == null || !info.initialized) {
+          // Background mode: keep the still artwork up until the
+          // first frame is ready instead of flashing a spinner box.
+          if (widget.fillBackground) {
+            return widget.poster ?? Cover(track: widget.track, size: 200);
+          }
           return AspectRatio(
             aspectRatio: 16 / 9,
             child: ColoredBox(
@@ -1447,9 +1843,27 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
             ),
           );
         }
-        return AspectRatio(
-          aspectRatio: info.aspectRatio,
-          child: Texture(textureId: info.textureId),
+        final texture = Texture(textureId: info.textureId);
+        if (!widget.fillBackground) {
+          return AspectRatio(aspectRatio: info.aspectRatio, child: texture);
+        }
+        // Cover-crop to the (tight, full-screen) constraints: size the
+        // texture at its intrinsic dimensions and let FittedBox scale
+        // it to cover. Degenerate fork dimensions fall back to a
+        // 16:9-ish box at the fork's own fallback aspect.
+        final intrinsicW = info.width > 0
+            ? info.width.toDouble()
+            : 160 * info.aspectRatio;
+        final double intrinsicH = info.height > 0
+            ? info.height.toDouble()
+            : 160;
+        return FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: intrinsicW,
+            height: intrinsicH,
+            child: texture,
+          ),
         );
       },
     );

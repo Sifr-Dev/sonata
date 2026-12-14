@@ -196,15 +196,17 @@ class JustAudioEngine implements PlaybackEngine {
       _player.videoInfoStream.map(mapVideoInfo);
 
   @override
-  Future<void> setVideoSource(EngineSource? s, {bool videoOnly = false}) {
+  Future<void> setVideoSource(
+    EngineSource? s, {
+    bool videoOnly = false,
+    bool loop = false,
+  }) {
     if (s == null) return _player.setVideo(null);
-    // `loop` is required by the fork's VideoSourceOptions; DESIGN has no
-    // loop knob, so it is pinned false (matches the prior app's usage).
     return _player.setVideo(
       VideoSourceOptions(
         source: _forkSource(s),
         videoOnly: videoOnly,
-        loop: false,
+        loop: loop,
       ),
     );
   }

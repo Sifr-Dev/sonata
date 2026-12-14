@@ -313,7 +313,7 @@ class FakePlaybackEngine implements PlaybackEngine {
   Stream<VideoInfo?> get videoInfoStream => _videoCtrl.stream;
 
   @override
-  Future<void> setVideoSource(EngineSource? s, {bool videoOnly = false}) async {
+  Future<void> setVideoSource(EngineSource? s, {bool videoOnly = false, bool loop = false}) async {
     lastVideoSource = s;
   }
 
