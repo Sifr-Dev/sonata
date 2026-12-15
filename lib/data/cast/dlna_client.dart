@@ -609,6 +609,28 @@ class DlnaClient {
   }
 }
 
+/// Manual-entry path: fetch + parse the description document at
+/// [url] (e.g. `http://192.168.1.50:8200/desc.xml`) into a
+/// [DlnaDevice]. Returns null when the document advertises no
+/// AVTransport control URL. Used by the cast picker's manual
+/// address entry (and by tests against a fixture renderer).
+Future<DlnaDevice?> deviceFromDescriptionUrl(DlnaHttpGet get, Uri url) async {
+  final xml = await get(url);
+  final parsed = parseDlnaDescription(xml, url);
+  final controlUrl = parsed.controlUrl;
+  if (controlUrl == null) return null;
+  final friendly = parsed.friendlyName?.trim();
+  return DlnaDevice(
+    name: (friendly != null && friendly.isNotEmpty) ? friendly : url.host,
+    location: url,
+    deviceType: (parsed.deviceType?.trim().isNotEmpty ?? false)
+        ? parsed.deviceType!.trim()
+        : kMediaRendererDeviceType,
+    controlUrl: controlUrl,
+    eventSubUrl: parsed.eventSubUrl,
+  );
+}
+
 /// A casting session against one [device]: remembers the current
 /// track/URL and sequences SetAVTransportURI + Play.
 class DlnaCastSession {

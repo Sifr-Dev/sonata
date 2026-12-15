@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonata/data/cast/cast_file_server.dart';
+import 'package:sonata/data/cast/dlna_client.dart';
 import 'package:sonata/domain/track.dart';
 
 Track _deviceTrack(String path) => Track(
@@ -139,6 +139,39 @@ void main() {
           .close();
       expect(res.statusCode, 404);
       await res.drain<void>();
+    });
+
+    test('deviceFromDescriptionUrl parses a manual renderer address', () async {
+      const xml = '''
+<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+    <friendlyName>Fixture Renderer</friendlyName>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/ctl</controlURL>
+        <eventSubURL>/evt</eventSubURL>
+      </service>
+    </serviceList>
+  </device>
+</root>
+''';
+      final device = await deviceFromDescriptionUrl(
+        (url, {headers}) async => xml,
+        Uri.parse('http://10.0.2.2:45999/desc.xml'),
+      );
+      expect(device, isNotNull);
+      expect(device!.name, 'Fixture Renderer');
+      expect(device.controlUrl.toString(), 'http://10.0.2.2:45999/ctl');
+      expect(device.deviceType, kMediaRendererDeviceType);
+
+      final none = await deviceFromDescriptionUrl(
+        (url, {headers}) async => '<root><device/></root>',
+        Uri.parse('http://10.0.2.2:45999/desc.xml'),
+      );
+      expect(none, isNull);
     });
 
     test('urlForTrack registers the track file', () async {

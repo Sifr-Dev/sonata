@@ -186,7 +186,7 @@ def ssdp_loop(http_port):
 
 
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
     port = server.server_address[1]
     thread = threading.Thread(target=lambda: ssdp_loop(port), daemon=True)
     thread.start()

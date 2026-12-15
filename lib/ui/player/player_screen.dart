@@ -1374,6 +1374,62 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
   DlnaDevice? _busy;
   String? _error;
 
+  // Manual renderer address (SSDP misses renderers on some networks
+  // and in emulators; direct description-URL entry always works).
+  final TextEditingController _manualController = TextEditingController();
+  final List<DlnaDevice> _manualDevices = [];
+  bool _manualBusy = false;
+
+  @override
+  void dispose() {
+    _manualController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connectManual() async {
+    if (_manualBusy) return;
+    var text = _manualController.text.trim();
+    if (text.isEmpty) return;
+    if (!text.contains('://')) text = 'http://$text';
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) {
+      setState(
+        () => _error = _tr(
+          widget.arabic,
+          'That does not look like a renderer address',
+          'لا يبدو هذا عنوان جهاز تشغيل صالحاً',
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _manualBusy = true;
+      _error = null;
+    });
+    try {
+      final device = await deviceFromDescriptionUrl(_client.get, uri);
+      if (!mounted) return;
+      setState(() {
+        _manualBusy = false;
+        if (device == null) {
+          _error = _tr(
+            widget.arabic,
+            'No AVTransport service at that address',
+            'لا توجد خدمة بث على هذا العنوان',
+          );
+        } else {
+          _manualDevices.add(device);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _manualBusy = false;
+        _error = '$e';
+      });
+    }
+  }
+
   Future<void> _castTo(DlnaDevice device) async {
     if (_busy != null) return;
     setState(() {
@@ -1476,7 +1532,10 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
                     child: Center(child: CircularProgressIndicator()),
                   );
                 }
-                final devices = snapshot.data ?? const <DlnaDevice>[];
+                final devices = [
+                  ...(snapshot.data ?? const <DlnaDevice>[]),
+                  ..._manualDevices,
+                ];
                 if (devices.isEmpty) {
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -1511,6 +1570,40 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
                   },
                 );
               },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _manualController,
+                    keyboardType: TextInputType.url,
+                    textInputAction: TextInputAction.go,
+                    onSubmitted: (_) => _connectManual(),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: _tr(
+                        widget.arabic,
+                        'Renderer address',
+                        'عنوان جهاز التشغيل',
+                      ),
+                      hintText: 'http://192.168.1.50:8200/desc.xml',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _manualBusy ? null : _connectManual,
+                  child: _manualBusy
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(_tr(widget.arabic, 'Connect', 'اتصال')),
+                ),
+              ],
             ),
           ),
         ],
