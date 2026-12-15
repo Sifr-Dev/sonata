@@ -225,6 +225,7 @@ Future<void> runTvApp() async {
     engine: engine,
     youtube: youtube,
     http: http,
+    artworkBytes: const MethodChannelArtworkSource().artwork,
   );
 
   final Conductor conductor;

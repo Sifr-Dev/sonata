@@ -20,7 +20,9 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:dio/dio.dart';
@@ -152,6 +154,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     required this.http,
     PlaybackEngineFactory? engineFactory,
     Random? random,
+    this.artworkBytes,
   }) : _engineFactory = engineFactory ?? JustAudioEngine.new,
        _random = random ?? Random() {
     _soundStore = SoundStore(
@@ -195,6 +198,15 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// wiring) keeps the legacy smart-fade behavior: resolution
   /// yields the default spec from the `crossfadeSeconds` pref.
   final TransitionRepository? transitions;
+
+  /// Embedded-artwork bytes by track id, for the home widget's
+  /// artwork file. Null (tests) disables widget artwork.
+  final Future<Uint8List?> Function(String id)? artworkBytes;
+
+  /// Last track id whose artwork was written for the widget, and
+  /// the file it was written to (empty = no art for that track).
+  String? _widgetArtForId;
+  String _widgetArtPath = '';
 
   final SharedPreferences prefs;
   final PlaybackEngine engine;
@@ -1939,6 +1951,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
             track?.artist ?? '',
           ),
           HomeWidget.saveWidgetData<bool>('widget_playing', engine.playing),
+          _widgetArtUri(track).then(
+            (path) => HomeWidget.saveWidgetData<String>('widget_art_uri', path),
+          ),
           HomeWidget.updateWidget(
             androidName: 'SonataWidgetProvider',
             qualifiedAndroidName:
@@ -1948,6 +1963,29 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       );
     } catch (_) {
       // Widget publishing is best-effort; playback continues.
+    }
+  }
+
+  /// Local file path of [track]'s artwork for the widget provider
+  /// (`widget_art_uri`): fetched via [artworkBytes] and written to a
+  /// stable temp file, cached per track id so repeated publishes
+  /// (play/pause toggles) don't re-decode. Empty when the track has
+  /// no embedded art or no fetcher is wired.
+  Future<String> _widgetArtUri(Track? track) async {
+    final fetcher = artworkBytes;
+    if (track == null || fetcher == null) return '';
+    if (_widgetArtForId == track.id) return _widgetArtPath;
+    _widgetArtForId = track.id;
+    _widgetArtPath = '';
+    try {
+      final bytes = await fetcher(track.id);
+      if (bytes == null || bytes.isEmpty) return '';
+      final file = File('${Directory.systemTemp.path}/sonata_widget_art.img');
+      await file.writeAsBytes(bytes, flush: true);
+      _widgetArtPath = file.path;
+      return file.path;
+    } catch (_) {
+      return '';
     }
   }
 
