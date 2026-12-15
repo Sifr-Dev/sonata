@@ -34,11 +34,47 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+        </activity>
+        <!-- Launcher icons (Super-Namida customization): exactly one
+             alias is enabled at a time; MainActivity carries no
+             LAUNCHER filter so switching never duplicates the icon.
+             Toggled natively via the sonata/appIcon channel. -->
+        <activity-alias
+            android:name=".IconDefault"
+            android:label="Sonata"
+            android:icon="@mipmap/ic_launcher"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconWave"
+            android:label="Sonata"
+            android:icon="@drawable/ic_launcher_wave"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconDisc"
+            android:label="Sonata"
+            android:icon="@drawable/ic_launcher_disc"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <!-- Android TV entrypoint. Same theme/config as MainActivity.
              LEANBACK_LAUNCHER only (no phone LAUNCHER category), so
              phones show a single Sonata icon and TVs show Sonata in

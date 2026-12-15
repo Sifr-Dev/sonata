@@ -1,6 +1,7 @@
 package app.sifrmusic.sonata
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
@@ -85,6 +86,35 @@ open class MainActivity : AudioServiceActivity() {
     // passes each acquire once); released forcibly in onDestroy.
     private var multicastLock: WifiManager.MulticastLock? = null
     private var multicastLockCount = 0
+
+    /** Enables exactly the launcher alias for [name] (standard/wave/disc). */
+    private fun setAppIcon(name: String): Boolean {
+        val aliases = mapOf(
+            "standard" to "app.sifrmusic.sonata.IconDefault",
+            "wave" to "app.sifrmusic.sonata.IconWave",
+            "disc" to "app.sifrmusic.sonata.IconDisc",
+        )
+        val chosen = aliases[name] ?: aliases["standard"]!!
+        return try {
+            val pm = packageManager
+            for ((_, className) in aliases) {
+                pm.setComponentEnabledSetting(
+                    ComponentName(packageName, className),
+                    if (className == chosen) {
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    } else {
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    },
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+            Log.i(TAG, "app icon set to $name")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "app icon switch failed", t)
+            false
+        }
+    }
 
     @Synchronized
     private fun acquireMulticastLock(): Boolean {
@@ -339,6 +369,17 @@ open class MainActivity : AudioServiceActivity() {
                 Log.w(TAG, "audio route callback registration failed", t)
             }
         }
+
+        // App-icon channel: switches the enabled launcher alias
+        // (see lib/data/app_icon.dart). MainActivity itself always
+        // stays enabled; only the aliases toggle.
+        MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/appIcon")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "set" -> result.success(setAppIcon(call.argument<String>("name") ?: "standard"))
+                    else -> result.notImplemented()
+                }
+            }
 
         // Multicast-lock channel: Dart holds the lock across SSDP /
         // mDNS discovery passes so multicast replies actually reach

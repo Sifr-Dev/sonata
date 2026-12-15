@@ -45,6 +45,7 @@ import '../../data/backup.dart';
 import '../../data/repair/repair_bot.dart';
 import '../../data/db/repositories.dart';
 import '../../data/scrobble.dart';
+import '../../data/app_icon.dart';
 import '../../domain/miniplayer_style.dart';
 import '../../domain/swipe_actions.dart';
 import '../../domain/track.dart' show Track;
@@ -247,6 +248,84 @@ List<SettingsSectionMeta> filterSettingsSectionMetas(
   for (final s in sections)
     if (s.matchesQuery(query)) s,
 ];
+
+/// Artwork gestures that can be rebound (profile gesture keys).
+const List<String> kArtworkGestures = <String>[
+  'swipeLeft',
+  'swipeRight',
+  'swipeUp',
+  'swipeDown',
+  'doubleTap',
+  'longPress',
+];
+
+/// Player command ids offered by the gesture-mapping dropdowns
+/// (must stay in sync with `_runGestureAction` in player_screen).
+const List<String> kGestureActionIds = <String>[
+  'none',
+  'playPause',
+  'nextTrack',
+  'previousTrack',
+  'toggleLyrics',
+  'toggleFavorite',
+  'bookmark',
+  'openQueue',
+  'seekForward10',
+  'seekBack10',
+  'minimizePlayer',
+  'showTrackMenu',
+  'expandArtwork',
+];
+
+String gestureNameLabel(
+  String gesture, {
+  required bool arabic,
+}) => switch (gesture) {
+  'swipeLeft' => arabic ? 'المسح لليسار على الغلاف' : 'Swipe left on artwork',
+  'swipeRight' => arabic ? 'المسح لليمين على الغلاف' : 'Swipe right on artwork',
+  'swipeUp' => arabic ? 'المسح للأعلى على الغلاف' : 'Swipe up on artwork',
+  'swipeDown' => arabic ? 'المسح للأسفل على الغلاف' : 'Swipe down on artwork',
+  'doubleTap' => arabic ? 'النقر المزدوج على الغلاف' : 'Double-tap artwork',
+  'longPress' => arabic ? 'الضغط المطوّل على الغلاف' : 'Long-press artwork',
+  _ => gesture,
+};
+
+String gestureActionLabel(String id, {required bool arabic}) => switch (id) {
+  'none' => arabic ? 'لا شيء' : 'None',
+  'playPause' => arabic ? 'تشغيل / إيقاف' : 'Play / pause',
+  'nextTrack' => arabic ? 'المقطع التالي' : 'Next track',
+  'previousTrack' => arabic ? 'المقطع السابق' : 'Previous track',
+  'toggleLyrics' => arabic ? 'الكلمات' : 'Lyrics',
+  'toggleFavorite' => arabic ? 'المفضلة' : 'Toggle favourite',
+  'bookmark' => arabic ? 'إشارة مرجعية' : 'Bookmark',
+  'openQueue' => arabic ? 'قائمة الانتظار' : 'Open queue',
+  'seekForward10' => arabic ? 'تقديم 10 ثواني' : 'Seek +10s',
+  'seekBack10' => arabic ? 'إرجاع 10 ثواني' : 'Seek −10s',
+  'minimizePlayer' => arabic ? 'تصغير المشغّل' : 'Minimize player',
+  'showTrackMenu' => arabic ? 'قائمة المقطع' : 'Track menu',
+  'expandArtwork' => arabic ? 'تكبير الغلاف' : 'Expand artwork',
+  _ => id,
+};
+
+/// Display labels for the app-icon dropdown.
+String appIconLabel(AppIconChoice c, {required bool arabic}) => switch (c) {
+  AppIconChoice.standard => arabic ? 'قياسية' : 'Standard',
+  AppIconChoice.wave => arabic ? 'موجات صوتية' : 'Waveform',
+  AppIconChoice.disc => arabic ? 'قرص' : 'Disc',
+};
+
+/// Display labels for the player-background chips.
+String playerBackgroundLabel(
+  SonataPlayerBackground v, {
+  required bool arabic,
+}) => switch (v) {
+  SonataPlayerBackground.none => arabic ? 'لا شيء' : 'None',
+  SonataPlayerBackground.artworkBlur =>
+    arabic ? 'تمويه الغلاف' : 'Artwork blur',
+  SonataPlayerBackground.gradient => arabic ? 'تدرّج' : 'Gradient',
+  SonataPlayerBackground.aurora => arabic ? 'شفق قطبي' : 'Aurora',
+  SonataPlayerBackground.snow => arabic ? 'ثلج' : 'Snow',
+};
 
 /// Display labels for the miniplayer-style dropdown.
 String miniplayerStyleLabel(MiniplayerStyle s, {required bool arabic}) =>
@@ -1131,6 +1210,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               _saveProfile(profile.copyWith(density: density)),
         ),
         gap,
+        Text(
+          _tr(arabic, 'Player background', 'خلفية المشغّل'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        miniGap,
+        _chipRow<SonataPlayerBackground>(
+          options: SonataPlayerBackground.values,
+          selected: profile.layout.playerBackground,
+          label: (v) => playerBackgroundLabel(v, arabic: arabic),
+          onSelected: (v) => _saveProfile(
+            profile.copyWith(
+              layout: profile.layout.copyWith(playerBackground: v),
+            ),
+          ),
+        ),
+        gap,
         _dropdown<MiniplayerStyle>(
           label: _tr(arabic, 'Miniplayer style', 'أسلوب المشغّل المصغّر'),
           subtitle: _tr(
@@ -1157,6 +1252,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           },
         ),
         gap,
+        _dropdown<AppIconChoice>(
+          label: _tr(arabic, 'App icon', 'أيقونة التطبيق'),
+          subtitle: _tr(
+            arabic,
+            'Launcher icon shown on your home screen',
+            'أيقونة المشغّل المعروضة على الشاشة الرئيسية',
+          ),
+          value: AppIconChoice.fromStored(
+            ref.read(prefsProvider).getString(AppIconKeys.choice),
+          ),
+          items: [
+            for (final c in AppIconChoice.values)
+              DropdownMenuItem<AppIconChoice>(
+                value: c,
+                child: Text(appIconLabel(c, arabic: arabic)),
+              ),
+          ],
+          onChanged: (c) async {
+            if (c == null) return;
+            await ref.read(prefsProvider).setString(AppIconKeys.choice, c.name);
+            await setAppIconChoice(c);
+            if (mounted) setState(() {});
+          },
+        ),
+        gap,
         Text(
           _tr(arabic, 'Player wallpaper', 'خلفية المشغّل'),
           style: Theme.of(context).textTheme.labelLarge,
@@ -1175,9 +1295,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             FilledButton.tonal(
               onPressed: () async {
-                final picked = await FilePicker.pickFiles(
-                  type: FileType.image,
-                );
+                final picked = await FilePicker.pickFiles(type: FileType.image);
                 if (picked.isEmpty || !context.mounted) return;
                 final path = picked.first.path;
                 if (path == null || !context.mounted) return;
@@ -1369,6 +1487,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             await ref.read(prefsProvider).setBool(kNotifStopOnPauseKey, v);
           },
         ),
+        SizedBox(height: tokens.spacingMd),
+        Text(
+          _tr(arabic, 'Artwork gestures', 'إيماءات الغلاف'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        SizedBox(height: tokens.spacingSm),
+        for (final gesture in kArtworkGestures)
+          Padding(
+            padding: EdgeInsets.only(bottom: tokens.spacingSm),
+            child: _dropdown<String>(
+              label: gestureNameLabel(gesture, arabic: arabic),
+              value:
+                  settings.profile.gestures[gesture] ??
+                  SonataProfile.defaultGestures[gesture] ??
+                  'none',
+              items: [
+                for (final id in kGestureActionIds)
+                  DropdownMenuItem<String>(
+                    value: id,
+                    child: Text(gestureActionLabel(id, arabic: arabic)),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                _saveProfile(
+                  settings.profile.copyWith(
+                    gestures: {...settings.profile.gestures, gesture: v},
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     );
   }

@@ -98,7 +98,7 @@ enum SonataNowPlayingLayout {
 }
 
 /// Player background treatment behind the now-playing content.
-enum SonataPlayerBackground { none, artworkBlur, gradient }
+enum SonataPlayerBackground { none, artworkBlur, gradient, aurora, snow }
 
 const Object _unset = Object();
 

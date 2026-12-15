@@ -44,6 +44,7 @@ import '../../domain/wallpaper_prefs.dart';
 import '../profile/sonata_profile.dart';
 import '../widgets/cover.dart';
 import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
+import 'effect_background.dart';
 import 'lyrics_view.dart';
 import 'queue_view.dart';
 import 'seekbar.dart';
@@ -625,6 +626,10 @@ Widget? _playerBackground(
   switch (kind) {
     case SonataPlayerBackground.none:
       return null;
+    case SonataPlayerBackground.aurora:
+      return const AnimatedEffectBackground(kind: 'aurora');
+    case SonataPlayerBackground.snow:
+      return const AnimatedEffectBackground(kind: 'snow');
     case SonataPlayerBackground.gradient:
       final scheme = Theme.of(context).colorScheme;
       return Container(
