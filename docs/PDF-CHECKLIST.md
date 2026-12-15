@@ -116,7 +116,7 @@ smoke signal, not a benchmark.
 | Item | Verdict | Evidence |
 |---|---|---|
 | Downloads (N5) | PASS | `DownloadService` (atomic .part→rename, Failure-mapped errors) + track-menu Download with progress dialog; verified on emulator (YouTube track → 2.5MB file in Music/Sonata) |
-| Home widget (N6) | PASS (limited) | RemoteViews now-playing widget + Conductor publish hook; provider registered on device. Play/next broadcast actions forward via MainActivity launch extras — Dart-side consumption not yet wired |
+| Home widget (N6) | PASS (limited) | RemoteViews now-playing widget + Conductor publish hook; provider registered and placed on the emulator launcher showing live title/artist/state. Play/pause and next actions consumed end-to-end (provider broadcast → MainActivity `widget_action` extra → `sonata/widget` channel → Conductor): verified by tapping the placed widget — pause, resume, and next all changed playback state in `media_session`. Limitation: widget never writes `widget_art_uri`, so artwork stays the placeholder; background-start restrictions may drop taps when the app is fully backgrounded |
 | QS tiles / notification customization (N6) | FAIL (accepted) | Not implemented; media notification via audio_service only |
 | AutoEQ import (N7) | PASS | APO parser + RBJ response fitting onto device bands; Sound screen import saves+applies preset — verified on emulator (fitted gains persisted + applied globally) |
 | Parametric EQ / per-output / hi-res info (N7) | FAIL (accepted) | Platform EQ is fixed-band; no parametric surface exists to expose. Per-pair transitions UI (also N7) is done |

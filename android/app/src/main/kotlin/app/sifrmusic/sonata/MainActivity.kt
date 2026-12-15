@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -66,6 +67,36 @@ open class MainActivity : AudioServiceActivity() {
 
     private var pendingPermissionResult: MethodChannel.Result? = null
 
+    // Home-widget actions ("play_pause" / "next") forwarded by
+    // SonataWidgetProvider via MainActivity intent extras. Captured in
+    // onCreate/onNewIntent; consumed by Dart via the "sonata/widget"
+    // channel ("takePendingAction" pull + "widgetAction" push).
+    private var pendingWidgetAction: String? = null
+    private var widgetChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureWidgetAction(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureWidgetAction(intent)
+    }
+
+    private fun captureWidgetAction(source: Intent?) {
+        val action = source?.getStringExtra("widget_action") ?: return
+        pendingWidgetAction = action
+        // Warm engine: push straight to Dart when the channel exists.
+        try {
+            widgetChannel?.invokeMethod("widgetAction", action)
+            pendingWidgetAction = null
+        } catch (_: Exception) {
+            // Dart not registered yet; takePendingAction will pull it.
+        }
+    }
+
     // MediaStore change tracking for cheap scan skipping. On API 30+
     // MediaStore.getGeneration is authoritative (persists across
     // processes); the observer counter is the pre-30 fallback, seeded
@@ -116,6 +147,26 @@ open class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // Home-widget actions: Dart pulls any cold-start action via
+        // "takePendingAction" and receives warm pushes as
+        // "widgetAction" method calls from captureWidgetAction.
+        widgetChannel =
+            MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/widget")
+                .also { channel ->
+                    channel.setMethodCallHandler { call, result ->
+                        when (call.method) {
+                            "takePendingAction" -> {
+                                val action = pendingWidgetAction
+                                pendingWidgetAction = null
+                                result.success(action)
+                            }
+                            else -> result.notImplemented()
+                        }
+                    }
+                }
+        // A cold-start action captured before the engine existed is
+        // delivered by Dart's takePendingAction pull — nothing to push.
     }
 
     override fun onRequestPermissionsResult(

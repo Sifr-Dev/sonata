@@ -32,15 +32,16 @@ import java.io.File
  * prefix in `FlutterSharedPreferences`, so reads check that file
  * second. See [readWidgetString]/[readWidgetBoolean].
  *
- * Click limitation: play/pause and next are broadcast [PendingIntent]s
- * to this provider. [onReceive] forwards `WIDGET_PLAY_PAUSE` /
- * `WIDGET_NEXT` by starting [MainActivity] with the extra
- * `widget_action` (`play_pause`/`next`). Dart does not consume that
- * extra yet — handling it (or routing through the media session /
- * a background callback) is a follow-up. Android 10+ background
- * activity-start restrictions may also block the [startActivity] hop
- * from a receiver, in which case the tap is dropped. Body/artwork
- * taps open the app via an activity [PendingIntent] directly.
+ * Clicks: play/pause and next are broadcast [PendingIntent]s to this
+ * provider. [onReceive] forwards `WIDGET_PLAY_PAUSE` / `WIDGET_NEXT`
+ * by starting [MainActivity] with the extra `widget_action`
+ * (`play_pause`/`next`); MainActivity bridges it to Dart over the
+ * "sonata/widget" channel (cold-start pull + warm push), where
+ * `main.dart` routes it to the Conductor. Android 10+ background
+ * activity-start restrictions may still block the [startActivity]
+ * hop from a receiver when the app is fully backgrounded, in which
+ * case the tap is dropped. Body/artwork taps open the app via an
+ * activity [PendingIntent] directly.
  *
  * Artwork placeholder: `android.R.drawable` has no music-note
  * drawable (`ic_menu_music` does not exist in the SDK), so when no
