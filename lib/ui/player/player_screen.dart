@@ -1081,6 +1081,10 @@ class _PlayPauseButton extends ConsumerWidget {
           : active
           ? _tr(arabic, 'Pause', 'إيقاف مؤقت')
           : _tr(arabic, 'Play', 'تشغيل'),
+      // One-handed floor for the compact (miniplayer) variant.
+      style: compact
+          ? IconButton.styleFrom(minimumSize: const Size(56, 56))
+          : null,
       onPressed: failed || !active ? conductor.play : conductor.pause,
       icon: icon,
     );
@@ -2331,6 +2335,20 @@ class _EmbeddedVideoState extends ConsumerState<_EmbeddedVideo> {
 /// player (`/player` via go_router when present, an imperative push
 /// otherwise); swipe-up runs the profile's swipeUp gesture (open
 /// queue by default).
+/// What a horizontal miniplayer fling should do.
+enum MiniPlayerSwipe { next, previous, none }
+
+/// One-handed miniplayer swipe decision: a leftward fling
+/// (negative velocity, content follows the thumb) skips next, a
+/// rightward fling goes to previous. Sub-threshold drags and
+/// unknown velocities do nothing.
+MiniPlayerSwipe miniPlayerSwipeSkip(double? primaryVelocity) {
+  if (primaryVelocity == null || primaryVelocity.abs() <= 250) {
+    return MiniPlayerSwipe.none;
+  }
+  return primaryVelocity < 0 ? MiniPlayerSwipe.next : MiniPlayerSwipe.previous;
+}
+
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
 
@@ -2363,6 +2381,18 @@ class MiniPlayer extends ConsumerWidget {
             );
           }
         },
+        // One-handed thumb swipes: left = next, right = previous
+        // (conductor's previous handles the >3s restart rule).
+        onHorizontalDragEnd: (details) {
+          switch (miniPlayerSwipeSkip(details.primaryVelocity)) {
+            case MiniPlayerSwipe.next:
+              unawaited(conductor.skipToNext());
+            case MiniPlayerSwipe.previous:
+              unawaited(conductor.skipToPrevious());
+            case MiniPlayerSwipe.none:
+              break;
+          }
+        },
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2370,13 +2400,17 @@ class MiniPlayer extends ConsumerWidget {
               onTap: () =>
                   _openRoute(context, '/player', (_) => const PlayerScreen()),
               child: SizedBox(
-                height: tokens.miniPlayerHeight,
+                // One-handed floor: never shorter than 72dp even if
+                // a compact tablet profile asks for less.
+                height: tokens.miniPlayerHeight < 72
+                    ? 72
+                    : tokens.miniPlayerHeight,
                 child: Row(
                   children: [
                     const SizedBox(width: 12),
                     Hero(
                       tag: 'cover',
-                      child: Cover(track: track, size: 46),
+                      child: Cover(track: track, size: 52),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -2407,11 +2441,21 @@ class MiniPlayer extends ConsumerWidget {
                         ],
                       ),
                     ),
+                    IconButton(
+                      tooltip: _tr(arabic, 'Queue', 'قائمة الانتظار'),
+                      onPressed: () => _openRoute(
+                        context,
+                        '/queue',
+                        (_) => const QueueView(),
+                      ),
+                      icon: const Icon(Icons.queue_music_rounded),
+                    ),
                     _PlayPauseButton(conductor, compact: true),
                     IconButton(
                       tooltip: _tr(arabic, 'Next', 'التالي'),
                       onPressed: conductor.skipToNext,
                       icon: const Icon(Icons.skip_next),
+                      iconSize: 28,
                     ),
                     const SizedBox(width: 4),
                   ],

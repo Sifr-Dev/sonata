@@ -112,11 +112,17 @@ class SettingsSectionMeta {
     required this.id,
     required this.titleEn,
     required this.titleAr,
+    this.summaryEn = '',
+    this.summaryAr = '',
   });
 
   final String id;
   final String titleEn;
   final String titleAr;
+
+  /// One-line hub subtitle describing what the page controls.
+  final String summaryEn;
+  final String summaryAr;
 
   /// Whether [query] matches this section: trimmed, case-insensitive
   /// substring against either title. Empty query matches everything.
@@ -145,41 +151,88 @@ const List<SettingsSectionMeta> kSettingsSections = <SettingsSectionMeta>[
     id: 'profile',
     titleEn: 'Profile',
     titleAr: 'الملف الشخصي',
+    summaryEn: 'Name, language and onboarding',
+    summaryAr: 'الاسم واللغة والبدء',
   ),
   SettingsSectionMeta(
     id: 'appearance',
     titleEn: 'Appearance',
     titleAr: 'المظهر',
+    summaryEn: 'Theme, colors, shapes and contrast',
+    summaryAr: 'السمة والألوان والأشكال والتباين',
   ),
-  SettingsSectionMeta(id: 'playback', titleEn: 'Playback', titleAr: 'التشغيل'),
-  SettingsSectionMeta(id: 'library', titleEn: 'Library', titleAr: 'المكتبة'),
+  SettingsSectionMeta(
+    id: 'playback',
+    titleEn: 'Playback',
+    titleAr: 'التشغيل',
+    summaryEn: 'Crossfade, ReplayGain, notifications',
+    summaryAr: 'الانتقال التدريجي وReplayGain والإشعارات',
+  ),
+  SettingsSectionMeta(
+    id: 'library',
+    titleEn: 'Library',
+    titleAr: 'المكتبة',
+    summaryEn: 'Scan filters and excluded folders',
+    summaryAr: 'مرشحات الفحص والمجلدات المستبعدة',
+  ),
   SettingsSectionMeta(
     id: 'jellyfin',
     titleEn: 'Jellyfin server',
     titleAr: 'خادم Jellyfin',
+    summaryEn: 'Connect to your Jellyfin server',
+    summaryAr: 'اتصل بخادم Jellyfin الخاص بك',
   ),
   SettingsSectionMeta(
     id: 'subsonic',
     titleEn: 'Subsonic server',
     titleAr: 'خادم Subsonic',
+    summaryEn: 'Connect to your Subsonic server',
+    summaryAr: 'اتصل بخادم Subsonic الخاص بك',
   ),
   SettingsSectionMeta(
     id: 'integrations',
     titleEn: 'Integrations',
     titleAr: 'التكاملات',
+    summaryEn: 'ListenBrainz and Subsonic scrobbling',
+    summaryAr: 'التسجيل في ListenBrainz وSubsonic',
   ),
   SettingsSectionMeta(
     id: 'backup',
     titleEn: 'Backup',
     titleAr: 'النسخ الاحتياطي',
+    summaryEn: 'Encrypted export and restore',
+    summaryAr: 'تصدير واستعادة مشفرة',
   ),
   SettingsSectionMeta(
     id: 'streaming',
     titleEn: 'Streaming & quality',
     titleAr: 'البث والجودة',
+    summaryEn: 'YouTube audio, codec and artwork quality',
+    summaryAr: 'جودة صوت وترميز وغلاف يوتيوب',
   ),
-  SettingsSectionMeta(id: 'about', titleEn: 'About', titleAr: 'حول التطبيق'),
+  SettingsSectionMeta(
+    id: 'about',
+    titleEn: 'About',
+    titleAr: 'حول التطبيق',
+    summaryEn: 'Version and licenses',
+    summaryAr: 'الإصدار والتراخيص',
+  ),
 ];
+
+/// Hub icon per section id.
+IconData settingsSectionIcon(String id) => switch (id) {
+  'profile' => Icons.person_outline,
+  'appearance' => Icons.palette_outlined,
+  'playback' => Icons.play_circle_outline,
+  'library' => Icons.library_music_outlined,
+  'jellyfin' => Icons.dns_outlined,
+  'subsonic' => Icons.cloud_outlined,
+  'integrations' => Icons.link_outlined,
+  'backup' => Icons.backup_outlined,
+  'streaming' => Icons.high_quality_outlined,
+  'about' => Icons.info_outline,
+  _ => Icons.settings_outlined,
+};
 
 /// Sections from [sections] matching [query] (see
 /// [SettingsSectionMeta.matchesQuery]), order preserved.
@@ -399,6 +452,15 @@ String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 // Screen
 // ---------------------------------------------------------------------------
 
+/// Builds one settings section body (hub subpages and the inline
+/// search view share these builders).
+typedef _SectionBuilder = Widget Function(
+  BuildContext context,
+  SettingsState settings,
+  bool arabic,
+  SonataTokens tokens,
+);
+
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -560,41 +622,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
     });
 
-    final sections = <({SettingsSectionMeta meta, Widget body})>[
+    // Super-Namida Phase 2: hub-and-spoke presentation. Each
+    // section's builder is pushed as its own page from the hub;
+    // a non-empty search query keeps the legacy inline filtered
+    // view so matches are visible without navigation.
+    final sections = <({SettingsSectionMeta meta, _SectionBuilder builder})>[
+      (meta: kSettingsSections[0], builder: _profileSection),
+      (meta: kSettingsSections[1], builder: _appearanceSection),
+      (meta: kSettingsSections[2], builder: _playbackSection),
+      (meta: kSettingsSections[3], builder: _librarySection),
       (
-        meta: kSettingsSections[0],
-        body: _profileSection(context, settings, arabic, tokens),
+        meta: kSettingsSections[4],
+        builder: (_, _, _, _) => const JellyfinSection(),
       ),
       (
-        meta: kSettingsSections[1],
-        body: _appearanceSection(context, settings, arabic, tokens),
+        meta: kSettingsSections[5],
+        builder: (_, _, _, _) => const SubsonicSection(),
       ),
-      (
-        meta: kSettingsSections[2],
-        body: _playbackSection(context, settings, arabic, tokens),
-      ),
-      (
-        meta: kSettingsSections[3],
-        body: _librarySection(context, settings, arabic, tokens),
-      ),
-      (meta: kSettingsSections[4], body: const JellyfinSection()),
-      (meta: kSettingsSections[5], body: const SubsonicSection()),
-      (
-        meta: kSettingsSections[6],
-        body: _integrationsSection(context, settings, arabic, tokens),
-      ),
-      (
-        meta: kSettingsSections[7],
-        body: _backupSection(context, settings, arabic, tokens),
-      ),
-      (
-        meta: kSettingsSections[8],
-        body: _streamingSection(context, settings, arabic, tokens),
-      ),
-      (
-        meta: kSettingsSections[9],
-        body: _aboutSection(context, settings, arabic, tokens),
-      ),
+      (meta: kSettingsSections[6], builder: _integrationsSection),
+      (meta: kSettingsSections[7], builder: _backupSection),
+      (meta: kSettingsSections[8], builder: _streamingSection),
+      (meta: kSettingsSections[9], builder: _aboutSection),
     ];
     final visible = [
       for (final s in sections)
@@ -632,7 +680,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           Expanded(
-            child: visible.isEmpty
+            child: _query.isEmpty
+                ? _hubList(context, sections, arabic, tokens)
+                : visible.isEmpty
                 ? Center(
                     child: Text(
                       _tr(
@@ -653,7 +703,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     children: [
                       for (final s in visible) ...[
                         _sectionHeader(context, s.meta, arabic, tokens),
-                        s.body,
+                        s.builder(context, settings, arabic, tokens),
                         SizedBox(height: tokens.spacingLg),
                       ],
                     ],
@@ -661,6 +711,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Pushes [meta]'s dedicated settings page.
+  void _openSectionPage(SettingsSectionMeta meta, _SectionBuilder builder) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _SettingsSectionPage(meta: meta, builder: builder),
+      ),
+    );
+  }
+
+  /// Hub list (no search query): one large thumb-friendly tile per
+  /// feature area, opening its dedicated page.
+  Widget _hubList(
+    BuildContext context,
+    List<({SettingsSectionMeta meta, _SectionBuilder builder})> sections,
+    bool arabic,
+    SonataTokens tokens,
+  ) {
+    return ListView(
+      padding: EdgeInsets.only(top: tokens.spacingSm),
+      children: [
+        for (final s in sections)
+          ListTile(
+            leading: Icon(settingsSectionIcon(s.meta.id)),
+            title: Text(arabic ? s.meta.titleAr : s.meta.titleEn),
+            subtitle: Text(arabic ? s.meta.summaryAr : s.meta.summaryEn),
+            trailing: const Icon(Icons.chevron_right),
+            minTileHeight: 64,
+            onTap: () => _openSectionPage(s.meta, s.builder),
+          ),
+      ],
     );
   }
 
@@ -2306,6 +2389,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Dedicated per-feature settings page (Super-Namida Phase 2):
+/// hosts one section body on its own route with its own AppBar.
+/// Watches [settingsProvider] so controls stay live while open;
+/// the section builder closure belongs to the hub State, whose
+/// controllers/prefs access remains the source of truth.
+class _SettingsSectionPage extends ConsumerWidget {
+  const _SettingsSectionPage({required this.meta, required this.builder});
+
+  final SettingsSectionMeta meta;
+  final _SectionBuilder builder;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings =
+        ref.watch(settingsProvider).value ?? SettingsState.fallback;
+    final arabic = settings.locale.languageCode == 'ar';
+    final tokens =
+        Theme.of(context).extension<SonataTokens>() ?? SonataTokens.standard;
+    return Scaffold(
+      appBar: AppBar(title: Text(arabic ? meta.titleAr : meta.titleEn)),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          tokens.spacingMd,
+          tokens.spacingMd,
+          tokens.spacingMd,
+          tokens.spacingLg,
+        ),
+        children: [builder(context, settings, arabic, tokens)],
+      ),
     );
   }
 }
