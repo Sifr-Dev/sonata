@@ -33,13 +33,12 @@ Status as of the Beta build. **PASS** = done and verified in tree/tests;
 
 ## Legacy data (≤0.9.7 upgraders)
 
-**FAIL (accepted):** the rebuild scrapped the sqflite store with no
-importer. Upgrading users keep onboarding state, libraries re-index
-from MediaStore, but old playlists/likes/listens/bookmarks/ratings do
-not carry over. Crash-safety is handled: a leftover v2 `sonata.sqlite`
-is recreated cleanly on open (downgrade handler + regression test).
-Restoring a one-time importer (read-only via the bundled `sqlite3`
-package) remains possible follow-up work; it is **not** in Beta.
+**DROPPED (user decision):** there is no legacy user base to ship to,
+so no importer will be built. The rebuild scrapped the sqflite store;
+upgrading installs keep onboarding state and re-index from MediaStore,
+but old playlists/likes/listens/bookmarks/ratings do not carry over.
+Crash-safety is handled: a leftover v2 `sonata.sqlite` is recreated
+cleanly on open (downgrade handler + regression test).
 
 ## Hardware verification
 
