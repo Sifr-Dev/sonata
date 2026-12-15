@@ -639,8 +639,10 @@ class _HomeMixes extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(title: arabic ? 'خلطات لك' : 'Home mixes'),
+        // 180 (was 156): 40 icon + gap + two-line title + 36 button
+        // + padding overflowed by ~20px with wrapping mix titles.
         SizedBox(
-          height: 156,
+          height: 180,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: EdgeInsetsDirectional.only(start: tokens.spacingMd),
