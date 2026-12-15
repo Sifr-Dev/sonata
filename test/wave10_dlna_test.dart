@@ -100,6 +100,39 @@ void main() {
       );
     });
 
+    test('tolerates namespaces, entities in URLs, and extra services', () {
+      // Samsung-style messy doc: prefixed service elements, an
+      // entity-escaped controlURL query, AVTransport not first.
+      const messy = '''<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+    <friendlyName>Badger &amp; Sons TV</friendlyName>
+    <serviceList>
+      <upnp:service>
+        <upnp:serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</upnp:serviceType>
+        <upnp:controlURL>/ctl/cm?x=1&amp;y=2</upnp:controlURL>
+      </upnp:service>
+      <upnp:service>
+        <upnp:serviceType>urn:schemas-upnp-org:service:AVTransport:1</upnp:serviceType>
+        <upnp:controlURL>/ctl/avt?a=1&amp;b=2</upnp:controlURL>
+        <upnp:eventSubURL>/evt/avt</upnp:eventSubURL>
+      </upnp:service>
+    </serviceList>
+  </device>
+</root>''';
+      final parsed = parseDlnaDescription(
+        messy,
+        Uri.parse('http://192.168.1.60:7676/desc.xml'),
+      );
+      expect(parsed.friendlyName, 'Badger & Sons TV');
+      expect(
+        parsed.controlUrl.toString(),
+        'http://192.168.1.60:7676/ctl/avt?a=1&b=2',
+      );
+      expect(parsed.eventSubUrl, Uri.parse('http://192.168.1.60:7676/evt/avt'));
+    });
+
     test('URLBase wins as the resolution base', () {
       const withBase = '''<root><URLBase>http://10.0.0.9:8080/base/</URLBase>
 <device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>

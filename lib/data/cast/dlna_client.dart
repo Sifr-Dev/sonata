@@ -1,9 +1,10 @@
 /// DLNA (UPnP AVTransport) casting, v1 — pure Dart, `dart:io` only.
 ///
-/// Discovery is SSDP: one M-SEARCH pass for
+/// Discovery is SSDP: an M-SEARCH pass for
 /// `urn:schemas-upnp-org:device:MediaRenderer:1` to
-/// 239.255.255.250:1900 (the `ssdp:all` fallback pass is deliberately
-/// not done in v1), unicast responses are collected on the bound
+/// 239.255.255.250:1900, with an `ssdp:all` fallback pass (filtered
+/// to actual MediaRenderers by description) when the targeted pass
+/// finds nothing. Unicast responses are collected on the bound
 /// ephemeral UDP socket, then each unique LOCATION's description XML
 /// is fetched and parsed with minimal regex extraction (no XML
 /// package).
@@ -201,8 +202,9 @@ parseDlnaDescription(String xml, Uri location) {
 
   String? control;
   String? eventSub;
+  // Prefix-tolerant: some renderers namespace UPnP elements.
   final serviceBlocks = RegExp(
-    r'<service(?:\s[^>]*)?>(.*?)</service\s*>',
+    r'<(?:[A-Za-z0-9_-]+:)?service(?:\s[^>]*)?>(.*?)</(?:[A-Za-z0-9_-]+:)?service\s*>',
     caseSensitive: false,
     dotAll: true,
   ).allMatches(xml);
@@ -216,6 +218,9 @@ parseDlnaDescription(String xml, Uri location) {
   // Fallback: a bare controlURL outside any AVTransport service block.
   control ??= _tagText(xml, 'controlURL');
   eventSub ??= _tagText(xml, 'eventSubURL');
+  // Real-world docs entity-escape URLs (&amp; in query strings).
+  if (control != null) control = _unescapeXml(control);
+  if (eventSub != null) eventSub = _unescapeXml(eventSub);
 
   final friendly = _tagText(xml, 'friendlyName');
   return (
@@ -425,14 +430,15 @@ class DlnaClient {
   final DlnaHttpPost post;
   final DlnaHttpGet get;
 
-  /// SSDP M-SEARCH discovery (single pass, see library doc): sends
-  /// one M-SEARCH for media renderers, collects unicast replies on a
-  /// bound ephemeral socket until [timeout], then fetches each unique
-  /// LOCATION's description XML. Best-effort: returns `[]` on any
-  /// socket failure; a device whose description fetch fails is kept
-  /// with a host-derived name and no control URL.
-  Future<List<DlnaDevice>> discover({
-    Duration timeout = const Duration(seconds: 4),
+  /// One SSDP M-SEARCH pass for [st]: binds an ephemeral socket,
+  /// sends the search, collects unicast replies for [window].
+  /// When [acceptAnySt] is false, replies whose ST does not contain
+  /// "MediaRenderer" are dropped (targeted pass); when true, any ST
+  /// is accepted (ssdp:all fallback — filtered later by description).
+  Future<Map<String, ({Uri location, String st})>> _ssdpCollect(
+    String st,
+    Duration window, {
+    required bool acceptAnySt,
   }) async {
     final locations = <String, ({Uri location, String st})>{};
     RawDatagramSocket? socket;
@@ -443,7 +449,7 @@ class DlnaClient {
           'HOST: 239.255.255.250:1900\r\n'
           'MAN: "ssdp:discover"\r\n'
           'MX: 3\r\n'
-          'ST: $kMediaRendererDeviceType\r\n'
+          'ST: $st\r\n'
           '\r\n';
       socket.send(search.codeUnits, InternetAddress('239.255.255.250'), 1900);
 
@@ -454,24 +460,54 @@ class DlnaClient {
         if (datagram == null) return;
         final parsed = parseSsdpResponse(utf8.decode(datagram.data));
         final location = parsed.location?.trim() ?? '';
-        final st = parsed.st?.trim() ?? '';
+        final respSt = parsed.st?.trim() ?? '';
         if (location.isEmpty) return;
-        if (st.isNotEmpty && !st.contains('MediaRenderer')) return;
+        if (!acceptAnySt &&
+            respSt.isNotEmpty &&
+            !respSt.contains('MediaRenderer')) {
+          return;
+        }
         final uri = Uri.tryParse(location);
         if (uri == null) return;
-        locations.putIfAbsent(location, () => (location: uri, st: st));
+        locations.putIfAbsent(location, () => (location: uri, st: respSt));
       });
       unawaited(
-        Future<void>.delayed(timeout).then((_) {
+        Future<void>.delayed(window).then((_) {
           if (!done.isCompleted) done.complete();
         }),
       );
       await done.future;
       await sub.cancel();
     } catch (_) {
-      return const [];
+      return const {};
     } finally {
       socket?.close();
+    }
+    return locations;
+  }
+
+  /// SSDP M-SEARCH discovery (see library doc): sends one M-SEARCH
+  /// for media renderers, collects unicast replies on a bound
+  /// ephemeral socket until [timeout], then fetches each unique
+  /// LOCATION's description XML. Best-effort: returns `[]` on any
+  /// socket failure; a device whose description fetch fails is kept
+  /// with a host-derived name and no control URL.
+  Future<List<DlnaDevice>> discover({
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    // Pass 1: targeted MediaRenderer search. Pass 2 (only when the
+    // first finds nothing): ssdp:all — many renderers ignore the
+    // device-type ST or only answer rootdevice searches; their
+    // descriptions are then filtered to actual MediaRenderers (or
+    // anything advertising AVTransport) below.
+    var locations = await _ssdpCollect(
+      kMediaRendererDeviceType,
+      timeout,
+      acceptAnySt: false,
+    );
+    var fallbackPass = locations.isEmpty;
+    if (fallbackPass) {
+      locations = await _ssdpCollect('ssdp:all', timeout, acceptAnySt: true);
     }
 
     final devices = <DlnaDevice>[];
@@ -480,6 +516,13 @@ class DlnaClient {
       try {
         final xml = await get(location);
         final parsed = parseDlnaDescription(xml, location);
+        // ssdp:all fallback surfaces every UPnP device; keep only
+        // actual renderers (deviceType or an AVTransport service).
+        if (fallbackPass &&
+            !(parsed.deviceType?.contains('MediaRenderer') ?? false) &&
+            parsed.controlUrl == null) {
+          continue;
+        }
         devices.add(
           DlnaDevice(
             name: parsed.friendlyName?.trim().isNotEmpty == true
