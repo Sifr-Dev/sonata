@@ -16,14 +16,19 @@
 /// contract lives in exactly one place.
 library;
 
+import 'dart:async';
+
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
+import '../../data/downloads/downloader.dart';
 import '../../domain/track.dart';
+import '../../state.dart' show httpProvider;
 import '../profile/sonata_profile.dart' show SonataProfile;
 import 'cover.dart';
 
@@ -460,6 +465,12 @@ Future<void> showTrackMenu(
                 title: Text(_tr(arabic, 'Go to artist', 'الانتقال إلى الفنان')),
                 onTap: () => Navigator.pop(sheetContext, 4),
               ),
+            if (track.source != TrackSource.device)
+              ListTile(
+                leading: const Icon(Icons.download_rounded),
+                title: Text(_tr(arabic, 'Download', 'تنزيل')),
+                onTap: () => Navigator.pop(sheetContext, 6),
+              ),
             ListTile(
               leading: const Icon(Icons.info_outline_rounded),
               title: Text(_tr(arabic, 'Edit details', 'تحرير التفاصيل')),
@@ -499,6 +510,76 @@ Future<void> showTrackMenu(
           'تحرير المقاطع قادم في موجة لاحقة',
         ),
       );
+    case 6:
+      await _downloadTrack(context, ref, track, arabic);
+  }
+}
+
+/// Downloads [track] to device storage (Music/Sonata under the app's
+/// external files dir) with a progress dialog, then rescans the
+/// library so the downloaded copy appears as a device track.
+Future<void> _downloadTrack(
+  BuildContext context,
+  WidgetRef ref,
+  Track track,
+  bool arabic,
+) async {
+  final progress = ValueNotifier<double?>(null);
+  final service = DownloadService(
+    http: ref.read(httpProvider),
+    musicDir: () async =>
+        await getExternalStorageDirectory() ??
+        await getApplicationDocumentsDirectory(),
+    youtube: ref.read(conductorProvider).youtube,
+  );
+  final dialogContext = context;
+  unawaited(
+    showDialog<void>(
+      context: dialogContext,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(_tr(arabic, 'Downloading', 'جارٍ التنزيل')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 16),
+            ValueListenableBuilder<double?>(
+              valueListenable: progress,
+              builder: (_, value, _) => LinearProgressIndicator(value: value),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  try {
+    final result = await service.download(
+      track,
+      onProgress: (p) => progress.value = p,
+    );
+    if (!dialogContext.mounted) return;
+    Navigator.of(dialogContext).pop();
+    _notice(
+      dialogContext,
+      _tr(
+        arabic,
+        'Downloaded to ${result.file.path.split('/').reversed.skip(1).first}/${result.file.path.split('/').last}',
+        'تم التنزيل',
+      ),
+    );
+    unawaited(ref.read(collectionProvider.notifier).scan());
+  } on DownloadException catch (e) {
+    if (!dialogContext.mounted) return;
+    Navigator.of(dialogContext).pop();
+    _notice(dialogContext, e.message);
+  } catch (e) {
+    if (!dialogContext.mounted) return;
+    Navigator.of(dialogContext).pop();
+    _notice(dialogContext, '$e');
+  } finally {
+    progress.dispose();
   }
 }
 
