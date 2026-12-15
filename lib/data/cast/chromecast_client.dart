@@ -5,11 +5,13 @@
 /// Discovery is hand-rolled mDNS: a PTR query for
 /// `_googlecast._tcp.local` to 224.0.0.251:5353 with the QU bit set
 /// (unicast responses requested on our ephemeral socket, same
-/// trick as the DLNA SSDP pass — no MulticastLock needed to
-/// *send*, and unicast replies don't need one either; receivers on
-/// APs that only deliver multicast replies simply never appear).
-/// Replies are parsed with full name-compression support and
-/// grouped PTR → SRV/TXT → A into [ChromecastDevice]s.
+/// trick as the DLNA SSDP pass). The native multicast lock is
+/// held for the collection window and the socket joins
+/// 224.0.0.251 (see `multicast_lock.dart`), so receivers that
+/// answer only via multicast are reachable too; APs with client
+/// isolation can still block delivery. Replies are parsed with
+/// full name-compression support and grouped PTR → SRV/TXT → A
+/// into [ChromecastDevice]s.
 ///
 /// The session speaks the standard sender flow against the
 /// Default Media Receiver (`CC1AD845`): CONNECT → GET_STATUS →
@@ -28,6 +30,7 @@ import '../../domain/track.dart';
 import 'cast_file_server.dart';
 import 'cast_session.dart';
 import 'castv2.dart';
+import 'multicast_lock.dart';
 
 /// DNS-SD service type Chromecast receivers advertise.
 const String kGooglecastServiceType = '_googlecast._tcp.local';
@@ -321,8 +324,16 @@ Future<List<ChromecastDevice>> discoverChromecastDevices({
   final seen = <String>{};
   RawDatagramSocket? socket;
   final group = InternetAddress('224.0.0.251');
+  // Hold the Wi-Fi multicast lock so multicast mDNS replies reach
+  // this socket on Android; no-op off-device (see multicast_lock).
+  await acquireDiscoveryMulticastLock();
   try {
     socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    try {
+      socket.joinMulticast(group);
+    } catch (_) {
+      // Best-effort: QU unicast replies still arrive.
+    }
     void sendQuery(String name, int type) {
       try {
         socket!.send(buildMdnsQuery(name, type), group, 5353);
@@ -365,6 +376,7 @@ Future<List<ChromecastDevice>> discoverChromecastDevices({
     // Fall through with whatever was collected.
   } finally {
     socket?.close();
+    await releaseDiscoveryMulticastLock();
   }
   return devicesFromDnsRecords(records);
 }

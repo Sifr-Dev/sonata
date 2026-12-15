@@ -13,6 +13,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -77,6 +78,49 @@ open class MainActivity : AudioServiceActivity() {
     // channel ("takePendingAction" pull + "widgetAction" push).
     private var pendingWidgetAction: String? = null
     private var widgetChannel: MethodChannel? = null
+
+    // Multicast lock for SSDP/mDNS discovery: Android drops
+    // multicast packets unless a WifiManager.MulticastLock is held.
+    // Reference-counted here (concurrent DLNA + Chromecast discovery
+    // passes each acquire once); released forcibly in onDestroy.
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var multicastLockCount = 0
+
+    @Synchronized
+    private fun acquireMulticastLock(): Boolean {
+        if (multicastLockCount == 0) {
+            try {
+                val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+                val lock = wifi?.createMulticastLock("sonata-discovery")
+                if (lock != null) {
+                    lock.setReferenceCounted(false)
+                    lock.acquire()
+                    multicastLock = lock
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "multicast lock acquire failed", t)
+                multicastLock = null
+            }
+        }
+        multicastLockCount++
+        val held = multicastLock?.isHeld == true
+        Log.i(TAG, "multicast lock acquire count=$multicastLockCount held=$held")
+        return held
+    }
+
+    @Synchronized
+    private fun releaseMulticastLock() {
+        if (multicastLockCount > 0) multicastLockCount--
+        if (multicastLockCount == 0) {
+            try {
+                if (multicastLock?.isHeld == true) multicastLock?.release()
+            } catch (t: Throwable) {
+                Log.w(TAG, "multicast lock release failed", t)
+            }
+            multicastLock = null
+        }
+        Log.i(TAG, "multicast lock release count=$multicastLockCount")
+    }
 
     // Audio-output routing for per-output sound profiles: pushes
     // "routeChanged" (wired/bluetooth/usb/speaker/other) to Dart on
@@ -295,6 +339,22 @@ open class MainActivity : AudioServiceActivity() {
                 Log.w(TAG, "audio route callback registration failed", t)
             }
         }
+
+        // Multicast-lock channel: Dart holds the lock across SSDP /
+        // mDNS discovery passes so multicast replies actually reach
+        // the socket (see lib/data/cast/multicast_lock.dart).
+        MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/multicast")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "acquire" -> result.success(acquireMulticastLock())
+                    "release" -> {
+                        releaseMulticastLock()
+                        result.success(null)
+                    }
+                    "held" -> result.success(multicastLock?.isHeld == true)
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     override fun onRequestPermissionsResult(
@@ -311,6 +371,13 @@ open class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        try {
+            if (multicastLock?.isHeld == true) multicastLock?.release()
+        } catch (_: Throwable) {
+            // Best-effort teardown.
+        }
+        multicastLock = null
+        multicastLockCount = 0
         unregisterMediaObserver()
         ioPool.shutdownNow()
         thumbPool.shutdownNow()

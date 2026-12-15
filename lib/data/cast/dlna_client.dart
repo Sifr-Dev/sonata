@@ -9,12 +9,13 @@
 /// is fetched and parsed with minimal regex extraction (no XML
 /// package).
 ///
-/// Android limitation: receiving SSDP *NOTIFY* multicast normally
-/// requires `WifiManager.MulticastLock`, which pure Dart cannot take.
-/// The M-SEARCH unicast responses on our bound socket work on many
-/// networks without it, but some devices/APs deliver multicast only —
-/// those renderers simply never appear in v1. A native multicast-lock
-/// channel is a follow-up wave.
+/// Multicast delivery: discovery holds the native
+/// `WifiManager.MulticastLock` (via `sonata/multicast`, see
+/// `multicast_lock.dart`) and joins the SSDP group
+/// 239.255.255.250, so both unicast M-SEARCH replies and multicast
+/// NOTIFY advertisements (`ssdp:alive`, withdrawn on `byebye`)
+/// reach the collection socket. APs with client isolation or
+/// IGMP snooping misconfiguration can still block delivery.
 ///
 /// Casting of device (local file) tracks serves the file from a
 /// local LAN HTTP server ([CastFileServer], Range-capable) — see
@@ -29,6 +30,7 @@ import 'dart:io';
 import '../../domain/track.dart';
 import 'cast_file_server.dart';
 import 'cast_session.dart';
+import 'multicast_lock.dart';
 
 export 'cast_file_server.dart'
     show CastFileServer, castContentTypeFor, parseHttpRange;
@@ -176,6 +178,31 @@ SsdpResponse parseSsdpResponse(String message) {
     usn: headers['usn'],
     headers: headers,
   );
+}
+
+/// Classifies one SSDP datagram for discovery collection:
+/// an M-SEARCH response (ST header) or a NOTIFY advertisement
+/// (NT/NTS headers). [goodbye] marks an `ssdp:byebye`
+/// withdrawal of [location]; otherwise [location] is the
+/// advertised description URL to track (null when the datagram
+/// carries none or names a non-renderer type on a targeted pass).
+({Uri? location, bool goodbye}) ssdpAdvertisement(
+  SsdpResponse parsed, {
+  required bool acceptAnySt,
+}) {
+  final nts = (parsed.headers['nts'] ?? '').trim().toLowerCase();
+  final locationText = (parsed.location ?? '').trim();
+  final uri = locationText.isEmpty ? null : Uri.tryParse(locationText);
+  if (uri == null) return (location: null, goodbye: false);
+  if (nts.contains('byebye')) return (location: uri, goodbye: true);
+  // Targeted passes match on ST; NOTIFY advertisements carry NT.
+  final type = (parsed.st ?? '').trim().isNotEmpty
+      ? parsed.st!.trim()
+      : (parsed.headers['nt'] ?? '').trim();
+  if (!acceptAnySt && type.isNotEmpty && !type.contains('MediaRenderer')) {
+    return (location: null, goodbye: false);
+  }
+  return (location: uri, goodbye: false);
 }
 
 String? _tagText(String xml, String tag) {
@@ -431,11 +458,13 @@ class DlnaClient {
   final DlnaHttpPost post;
   final DlnaHttpGet get;
 
-  /// One SSDP M-SEARCH pass for [st]: binds an ephemeral socket,
-  /// sends the search, collects unicast replies for [window].
-  /// When [acceptAnySt] is false, replies whose ST does not contain
-  /// "MediaRenderer" are dropped (targeted pass); when true, any ST
-  /// is accepted (ssdp:all fallback — filtered later by description).
+  /// One SSDP M-SEARCH pass for [st]: holds the multicast lock,
+  /// binds an ephemeral socket, joins the SSDP group, sends the
+  /// search, and collects unicast replies + NOTIFY advertisements
+  /// for [window]. When [acceptAnySt] is false, datagrams whose
+  /// ST/NT does not contain "MediaRenderer" are dropped (targeted
+  /// pass); when true, any type is accepted (ssdp:all fallback —
+  /// filtered later by description).
   Future<Map<String, ({Uri location, String st})>> _ssdpCollect(
     String st,
     Duration window, {
@@ -443,8 +472,17 @@ class DlnaClient {
   }) async {
     final locations = <String, ({Uri location, String st})>{};
     RawDatagramSocket? socket;
+    // Hold the Wi-Fi multicast lock for the whole collection
+    // window so NOTIFY advertisements (and any multicast replies)
+    // reach this socket on Android; no-op off-device.
+    await acquireDiscoveryMulticastLock();
     try {
       socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      try {
+        socket.joinMulticast(InternetAddress('239.255.255.250'));
+      } catch (_) {
+        // Best-effort: unicast M-SEARCH replies still arrive.
+      }
       final search =
           'M-SEARCH * HTTP/1.1\r\n'
           'HOST: 239.255.255.250:1900\r\n'
@@ -460,17 +498,18 @@ class DlnaClient {
         final datagram = socket!.receive();
         if (datagram == null) return;
         final parsed = parseSsdpResponse(utf8.decode(datagram.data));
-        final location = parsed.location?.trim() ?? '';
-        final respSt = parsed.st?.trim() ?? '';
-        if (location.isEmpty) return;
-        if (!acceptAnySt &&
-            respSt.isNotEmpty &&
-            !respSt.contains('MediaRenderer')) {
+        final ad = ssdpAdvertisement(parsed, acceptAnySt: acceptAnySt);
+        final uri = ad.location;
+        if (uri == null) return;
+        if (ad.goodbye) {
+          locations.remove(uri.toString());
           return;
         }
-        final uri = Uri.tryParse(location);
-        if (uri == null) return;
-        locations.putIfAbsent(location, () => (location: uri, st: respSt));
+        final respSt = (parsed.st ?? parsed.headers['nt'] ?? '').trim();
+        locations.putIfAbsent(
+          uri.toString(),
+          () => (location: uri, st: respSt),
+        );
       });
       unawaited(
         Future<void>.delayed(window).then((_) {
@@ -483,6 +522,7 @@ class DlnaClient {
       return const {};
     } finally {
       socket?.close();
+      await releaseDiscoveryMulticastLock();
     }
     return locations;
   }
