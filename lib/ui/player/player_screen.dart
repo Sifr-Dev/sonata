@@ -32,6 +32,8 @@ import '../../audio/conductor.dart';
 import '../../audio/engine.dart';
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
+import '../../data/cast/cast_session.dart';
+import '../../data/cast/chromecast_client.dart';
 import '../../data/cast/dlna_client.dart';
 import '../../data/youtube/youtube_client.dart' show Chapter;
 import '../../domain/animated_art.dart';
@@ -1269,7 +1271,7 @@ class _CastButton extends StatefulWidget {
 }
 
 class _CastButtonState extends State<_CastButton> {
-  DlnaCastSession? _session;
+  CastSession? _session;
 
   /// Whether local playback was running when casting started —
   /// stop-cast resumes locally at the renderer position only then.
@@ -1284,7 +1286,7 @@ class _CastButtonState extends State<_CastButton> {
   Future<void> _onPressed() async {
     final session = _session;
     if (session != null) {
-      final name = session.device.name;
+      final name = session.deviceName;
       Duration? resumeAt;
       try {
         final pos = await session.getPosition();
@@ -1322,7 +1324,7 @@ class _CastButtonState extends State<_CastButton> {
       return;
     }
     _wasPlayingBeforeCast = widget.conductor.playing;
-    final started = await showModalBottomSheet<DlnaCastSession>(
+    final started = await showModalBottomSheet<CastSession>(
       context: context,
       builder: (_) =>
           _CastPickerSheet(widget.conductor, widget.track, widget.arabic),
@@ -1333,8 +1335,8 @@ class _CastButtonState extends State<_CastButton> {
       context,
       _tr(
         widget.arabic,
-        'Casting to ${started.device.name}',
-        'جارٍ البث إلى ${started.device.name}',
+        'Casting to ${started.deviceName}',
+        'جارٍ البث إلى ${started.deviceName}',
       ),
     );
   }
@@ -1351,10 +1353,13 @@ class _CastButtonState extends State<_CastButton> {
   }
 }
 
-/// SSDP discovery sheet: spinner while searching, then the renderer
-/// list. Tapping a device resolves a castable URL and starts the
-/// cast, popping the live [DlnaCastSession] on success; failures
-/// stay in the sheet as an error line.
+/// Discovery sheet (DLNA SSDP + Chromecast mDNS): spinner while
+/// searching, then the device lists. Tapping a device resolves a
+/// castable URL and starts the cast, popping the live
+/// [CastSession] on success; failures stay in the sheet as an
+/// error line. Manual entry accepts either a DLNA description URL
+/// (`http://host:port/desc.xml`) or a bare Chromecast address
+/// (`host` / `host:port`, default CASTV2 port 8009).
 class _CastPickerSheet extends StatefulWidget {
   const _CastPickerSheet(this.conductor, this.track, this.arabic);
 
@@ -1371,13 +1376,17 @@ class _CastPickerSheet extends StatefulWidget {
 class _CastPickerSheetState extends State<_CastPickerSheet> {
   final DlnaClient _client = DlnaClient();
   late final Future<List<DlnaDevice>> _devices = _client.discover();
+  late final Future<List<ChromecastDevice>> _ccDevices =
+      discoverChromecastDevices();
   DlnaDevice? _busy;
+  ChromecastDevice? _busyCc;
   String? _error;
 
-  // Manual renderer address (SSDP misses renderers on some networks
-  // and in emulators; direct description-URL entry always works).
+  // Manual renderer address (SSDP/mDNS miss devices on some
+  // networks and in emulators; direct entry always works).
   final TextEditingController _manualController = TextEditingController();
   final List<DlnaDevice> _manualDevices = [];
+  final List<ChromecastDevice> _manualCcDevices = [];
   bool _manualBusy = false;
 
   @override
@@ -1390,6 +1399,32 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
     if (_manualBusy) return;
     var text = _manualController.text.trim();
     if (text.isEmpty) return;
+    // Bare `host` / `host:port` (no scheme, no path) is a Chromecast
+    // address; anything URL-shaped is treated as a DLNA description.
+    if (!text.contains('://') && !text.contains('/')) {
+      final parts = text.split(':');
+      final host = parts.first.trim();
+      final port = parts.length > 1
+          ? int.tryParse(parts[1].trim())
+          : kChromecastPort;
+      if (host.isEmpty || port == null || port < 1 || port > 65535) {
+        setState(
+          () => _error = _tr(
+            widget.arabic,
+            'That does not look like a Chromecast address',
+            'لا يبدو هذا عنوان Chromecast صالحاً',
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _error = null;
+        _manualCcDevices.add(
+          ChromecastDevice(name: host, host: host, port: port),
+        );
+      });
+      return;
+    }
     if (!text.contains('://')) text = 'http://$text';
     final uri = Uri.tryParse(text);
     if (uri == null || uri.host.isEmpty) {
@@ -1500,6 +1535,74 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
     }
   }
 
+  /// Chromecast counterpart of [_castTo]: same handoff semantics
+  /// (renderer starts at the local position; local pauses only
+  /// after the LOAD lands), against a [ChromecastCastSession].
+  Future<void> _castToChromecast(ChromecastDevice device) async {
+    if (_busy != null || _busyCc != null) return;
+    setState(() {
+      _busyCc = device;
+      _error = null;
+    });
+    ChromecastCastSession? session;
+    try {
+      session = ChromecastCastSession(device);
+      final startAt = widget.conductor.engine.position;
+      final wasPlaying = widget.conductor.playing;
+      if (CastFileServer.localFileFor(widget.track) != null) {
+        await session.playLocalTrack(widget.track, startAt: startAt);
+      } else {
+        final url = await resolveCastUrl(
+          widget.track,
+          youtubeResolver: widget.conductor.youtube.resolveAudio,
+        );
+        if (!mounted) return;
+        if (url == null) {
+          setState(() {
+            _busyCc = null;
+            _error = _tr(
+              widget.arabic,
+              'Could not resolve a stream URL for this track',
+              'تعذر الحصول على رابط بث لهذا المقطع',
+            );
+          });
+          return;
+        }
+        await session.playTrack(url, widget.track, startAt: startAt);
+      }
+      if (wasPlaying) {
+        try {
+          await widget.conductor.pause();
+        } catch (_) {
+          // Renderer is already playing; local pause is best-effort.
+        }
+      }
+      widget.conductor.attachCastSession(
+        session,
+        streamResolver: (track) => resolveCastUrl(
+          track,
+          youtubeResolver: widget.conductor.youtube.resolveAudio,
+        ),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, session);
+    } on CastException catch (e) {
+      unawaited(session?.close());
+      if (!mounted) return;
+      setState(() {
+        _busyCc = null;
+        _error = e.message;
+      });
+    } catch (e) {
+      unawaited(session?.close());
+      if (!mounted) return;
+      setState(() {
+        _busyCc = null;
+        _error = '$e';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -1522,54 +1625,136 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
-          Flexible(
-            child: FutureBuilder<List<DlnaDevice>>(
-              future: _devices,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                final devices = [
-                  ...(snapshot.data ?? const <DlnaDevice>[]),
-                  ..._manualDevices,
-                ];
-                if (devices.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
                     child: Text(
-                      _tr(
-                        widget.arabic,
-                        'No DLNA devices found on this network.\n'
-                            'Make sure the renderer is on the same Wi-Fi.',
-                        'لم يتم العثور على أجهزة DLNA على هذه الشبكة.\n'
-                            'تأكد من أن جهاز التشغيل على نفس شبكة Wi-Fi.',
-                      ),
+                      'DLNA',
+                      style: Theme.of(context).textTheme.labelLarge,
                     ),
-                  );
-                }
-                return ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: devices.length,
-                  itemBuilder: (context, index) {
-                    final device = devices[index];
-                    final busy = _busy == device;
-                    return ListTile(
-                      leading: busy
-                          ? const SizedBox.square(
-                              dimension: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.cast),
-                      title: Text(device.name),
-                      subtitle: Text(device.deviceType),
-                      onTap: _busy == null ? () => _castTo(device) : null,
-                    );
-                  },
-                );
-              },
+                  ),
+                  FutureBuilder<List<DlnaDevice>>(
+                    future: _devices,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      final devices = [
+                        ...(snapshot.data ?? const <DlnaDevice>[]),
+                        ..._manualDevices,
+                      ];
+                      if (devices.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                          child: Text(
+                            _tr(
+                              widget.arabic,
+                              'No DLNA devices found on this network.\n'
+                                  'Make sure the renderer is on the same Wi-Fi.',
+                              'لم يتم العثور على أجهزة DLNA على هذه الشبكة.\n'
+                                  'تأكد من أن جهاز التشغيل على نفس شبكة Wi-Fi.',
+                            ),
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: devices.length,
+                        itemBuilder: (context, index) {
+                          final device = devices[index];
+                          final busy = _busy == device;
+                          return ListTile(
+                            leading: busy
+                                ? const SizedBox.square(
+                                    dimension: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.cast),
+                            title: Text(device.name),
+                            subtitle: Text(device.deviceType),
+                            onTap: _busy == null && _busyCc == null
+                                ? () => _castTo(device)
+                                : null,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Text(
+                      'Chromecast',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                  ),
+                  FutureBuilder<List<ChromecastDevice>>(
+                    future: _ccDevices,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done &&
+                          _manualCcDevices.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      final devices = [
+                        ...(snapshot.data ?? const <ChromecastDevice>[]),
+                        ..._manualCcDevices,
+                      ];
+                      if (devices.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                          child: Text(
+                            _tr(
+                              widget.arabic,
+                              'No Chromecast devices found on this network.',
+                              'لم يتم العثور على أجهزة Chromecast على هذه الشبكة.',
+                            ),
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: devices.length,
+                        itemBuilder: (context, index) {
+                          final device = devices[index];
+                          final busy = _busyCc == device;
+                          return ListTile(
+                            leading: busy
+                                ? const SizedBox.square(
+                                    dimension: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.cast_connected),
+                            title: Text(device.name),
+                            subtitle: Text(
+                              device.model == null
+                                  ? 'Chromecast'
+                                  : 'Chromecast · ${device.model}',
+                            ),
+                            onTap: _busy == null && _busyCc == null
+                                ? () => _castToChromecast(device)
+                                : null,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
           Padding(
@@ -1589,7 +1774,8 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
                         'Renderer address',
                         'عنوان جهاز التشغيل',
                       ),
-                      hintText: 'http://192.168.1.50:8200/desc.xml',
+                      hintText:
+                          '192.168.1.50:8009 · http://192.168.1.50/desc.xml',
                     ),
                   ),
                 ),

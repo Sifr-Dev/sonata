@@ -28,6 +28,7 @@ import 'dart:io';
 
 import '../../domain/track.dart';
 import 'cast_file_server.dart';
+import 'cast_session.dart';
 
 export 'cast_file_server.dart'
     show CastFileServer, castContentTypeFor, parseHttpRange;
@@ -676,7 +677,7 @@ Future<DlnaDevice?> deviceFromDescriptionUrl(DlnaHttpGet get, Uri url) async {
 
 /// A casting session against one [device]: remembers the current
 /// track/URL and sequences SetAVTransportURI + Play.
-class DlnaCastSession {
+class DlnaCastSession implements CastSession {
   DlnaCastSession(this.device, {DlnaClient? client, CastFileServer? fileServer})
     : client = client ?? DlnaClient(),
       // Public param name differs from the private field by design.
@@ -691,6 +692,10 @@ class DlnaCastSession {
   /// LAN file server backing [playLocalTrack] (created lazily).
   CastFileServer get fileServer => _fileServer ??= CastFileServer();
 
+  @override
+  String get deviceName => device.name;
+
+  @override
   Track? currentTrack;
   String? currentUrl;
 
@@ -703,6 +708,7 @@ class DlnaCastSession {
   /// renderer picks up at the local playback position instead of
   /// restarting the track. The session only records the track
   /// after all SOAP calls succeed.
+  @override
   Future<void> playTrack(
     String trackUrl,
     Track track, {
@@ -724,6 +730,7 @@ class DlnaCastSession {
   /// Casts a device-local [track] by serving its file from this
   /// device over LAN HTTP (see [CastFileServer]) and handing the
   /// renderer that URL. Throws [StateError] for non-file tracks.
+  @override
   Future<void> playLocalTrack(Track track, {Duration? startAt}) async {
     final url = await fileServer.urlForTrack(track);
     await playTrack(url.toString(), track, startAt: startAt);
@@ -731,25 +738,30 @@ class DlnaCastSession {
 
   /// Releases the LAN file server (call when the picker/session is
   /// discarded; [stop] alone keeps it available for the next cast).
+  @override
   Future<void> close() async {
     await _fileServer?.close();
     _fileServer = null;
   }
 
+  @override
   Future<void> pause() => client.pause(device);
 
   /// Resumes playback (`Play`).
+  @override
   Future<void> resume() => client.play(device);
 
   /// Alias for [resume].
   Future<void> play() => resume();
 
+  @override
   Future<void> seek(Duration position) => client.seek(device, position);
 
-  Future<({Duration position, Duration duration, String state})>
-  getPosition() => client.getPosition(device);
+  @override
+  Future<CastPosition> getPosition() => client.getPosition(device);
 
   /// Stops the renderer and clears the remembered track.
+  @override
   Future<void> stop() async {
     await client.stop(device);
     currentTrack = null;

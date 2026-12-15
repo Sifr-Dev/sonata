@@ -32,6 +32,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 // The DB row model (repositories.dart TransitionRule, stringly
 // typed) is hidden here: the typed rule in transitions.dart wins.
+import '../data/cast/cast_session.dart';
 import '../data/cast/dlna_client.dart';
 import '../data/catalog/subsonic_client.dart';
 import '../data/db/repositories.dart' hide TransitionRule;
@@ -253,11 +254,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// artwork file. Null (tests) disables widget artwork.
   final Future<Uint8List?> Function(String id)? artworkBytes;
 
-  /// Active DLNA cast session: while set, transport controls drive
-  /// the renderer instead of the local engine (local playback was
-  /// paused at cast start by the picker). Managed via
+  /// Active cast session (DLNA or Chromecast): while set, transport
+  /// controls drive the renderer instead of the local engine (local
+  /// playback was paused at cast start by the picker). Managed via
   /// [attachCastSession] / [detachCastSession].
-  DlnaCastSession? castSession;
+  CastSession? castSession;
 
   /// Resolves a playable URL for streamed tracks while casting
   /// (injected by the cast picker; null = streams uncastable).
@@ -330,7 +331,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   /// Attaches [session] as the transport target (cast start).
   void attachCastSession(
-    DlnaCastSession session, {
+    CastSession session, {
     Future<String?> Function(Track track)? streamResolver,
   }) {
     castSession = session;
