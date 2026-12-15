@@ -20,15 +20,19 @@
 /// the conductor persists asynchronously.
 library;
 
+import 'dart:convert';
+
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../../audio/conductor.dart' show Conductor, kReplayGainEnabledKey;
 import '../../audio/engine.dart';
 import '../../audio/sound_control.dart';
 import '../../core/providers.dart';
+import '../../domain/autoeq.dart';
 import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
 import 'transitions_section.dart';
 
@@ -241,6 +245,7 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
 
   bool _replayGain = true;
   bool _sponsorBlock = true;
+  bool _importingAutoEq = false;
 
   @override
   void initState() {
@@ -474,6 +479,113 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
     if (ok != true || !mounted) return;
     await conductor.deletePreset(name);
     if (mounted) setState(() {});
+  }
+
+  /// Imports an EqualizerAPO (.txt) AutoEQ profile: its response is
+  /// sampled onto the device bands, saved as a preset, and applied so
+  /// it is audible immediately. The profile preamp is headroom, not
+  /// response, so it is reported but not applied.
+  Future<void> _importAutoEq(bool arabic) async {
+    if (_importingAutoEq) return;
+    setState(() => _importingAutoEq = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        dialogTitle: _tr(arabic, 'Choose AutoEQ profile', 'اختر ملف AutoEQ'),
+        type: FileType.custom,
+        allowedExtensions: const ['txt'],
+      );
+      if (picked.isEmpty || !mounted) return;
+      final file = picked.first;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      String text;
+      try {
+        text = utf8.decode(bytes);
+      } catch (_) {
+        text = latin1.decode(bytes);
+      }
+      final profile = parseAutoEq(text);
+      if (profile.filters.isEmpty) {
+        _notice(
+          _tr(
+            arabic,
+            'No EQ filters found in that file',
+            'لم يتم العثور على مرشحات معادل في هذا الملف',
+          ),
+        );
+        return;
+      }
+      final conductor = ref.read(conductorProvider);
+      final bands = conductor.eqBands;
+      if (bands.isEmpty) {
+        _notice(
+          _tr(
+            arabic,
+            'EQ bands are not available on this device yet',
+            'نطاقات المعادل غير متاحة على هذا الجهاز بعد',
+          ),
+        );
+        return;
+      }
+      final gains = fitAutoEqToBands(
+        profile,
+        [for (final b in bands) b.centerFrequency],
+        minDb: bands.first.minDb,
+        maxDb: bands.first.maxDb,
+      );
+      var base = file.name.trim();
+      final dot = base.lastIndexOf('.');
+      if (dot >= 0) base = base.substring(0, dot);
+      base = base
+          .replaceAll(RegExp(r'[/\\]+'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (base.length > 48) base = base.substring(0, 48).trim();
+      if (base.isEmpty) base = 'AutoEQ import';
+      final taken = {
+        for (final p in conductor.presets) p.name.trim().toLowerCase(),
+      };
+      var name = base;
+      var suffix = 2;
+      while (taken.contains(name.toLowerCase())) {
+        final tag = ' ($suffix)';
+        final stemLimit = 48 - tag.length;
+        final stem = base.length > stemLimit
+            ? base.substring(0, stemLimit).trim()
+            : base;
+        name = '$stem$tag';
+        suffix++;
+      }
+      await conductor.savePreset(
+        name,
+        SoundSettings(eqEnabled: true, eqGains: gains),
+      );
+      await conductor.applySoundPreset(name);
+      if (!mounted) return;
+      setState(() {});
+      final preamp = profile.preampDb;
+      _notice(
+        _tr(
+          arabic,
+          'Imported AutoEQ preset "$name"'
+              '${preamp != 0 ? ' (preamp ${preamp.toStringAsFixed(1)} dB not applied)' : ''}',
+          'تم استيراد إعداد AutoEQ المسبق "$name"'
+              '${preamp != 0 ? ' (لم يُطبق الـpreamp ${preamp.toStringAsFixed(1)} dB)' : ''}',
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        _notice(
+          _tr(
+            arabic,
+            'Could not import the AutoEQ profile',
+            'تعذّر استيراد ملف AutoEQ',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importingAutoEq = false);
+    }
   }
 
   @override
@@ -792,6 +904,14 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                     'حفظ الحالي كإعداد مسبق',
                   ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _importingAutoEq
+                    ? null
+                    : () => _importAutoEq(arabic),
+                icon: const Icon(Icons.upload_file_rounded),
+                label: Text(_tr(arabic, 'Import AutoEQ', 'استيراد AutoEQ')),
               ),
               Text(
                 _tr(
