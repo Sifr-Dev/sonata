@@ -4,7 +4,9 @@
 /// Row behaviour:
 /// * tap → play this track in the context of [SongTile.tracks] at
 ///   [SongTile.index] (via the conductor);
-/// * swipe end→start → play next (queued, nothing is removed);
+/// * swipes are configurable (Settings → Library): start→end
+///   defaults to favourite, end→start to play-next (queued,
+///   nothing is removed);
 /// * long-press (or the overflow button) → track menu bottom sheet:
 ///   favourite toggle, Play next, Add to queue, Add to playlist,
 ///   Go to album / Go to artist (when the host supplies filters), and an
@@ -27,6 +29,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
 import '../../data/downloads/downloader.dart';
+import '../../domain/swipe_actions.dart';
 import '../../domain/track.dart';
 import '../../state.dart' show httpProvider;
 import '../profile/sonata_profile.dart' show SonataProfile;
@@ -220,6 +223,92 @@ void _notice(BuildContext context, String message) {
 }
 
 // ---------------------------------------------------------------------------
+// Configurable swipe actions (Super-Namida customization)
+// ---------------------------------------------------------------------------
+
+TileSwipeAction _tileSwipeAction(
+  WidgetRef ref,
+  String key,
+  TileSwipeAction fallback,
+) {
+  try {
+    return TileSwipeAction.fromStored(
+      ref.read(prefsProvider).getString(key),
+      fallback,
+    );
+  } catch (_) {
+    return fallback;
+  }
+}
+
+bool tileFavouriteButtonVisible(WidgetRef ref) {
+  try {
+    return ref
+            .read(prefsProvider)
+            .getBool(TileCustomizationKeys.showFavouriteButton) ??
+        true;
+  } catch (_) {
+    return true;
+  }
+}
+
+IconData swipeActionIcon(TileSwipeAction action) => switch (action) {
+  TileSwipeAction.none => Icons.block_rounded,
+  TileSwipeAction.playNext => Icons.queue_play_next_rounded,
+  TileSwipeAction.addToQueue => Icons.queue_music_rounded,
+  TileSwipeAction.favourite => Icons.favorite_rounded,
+  TileSwipeAction.download => Icons.download_rounded,
+};
+
+String swipeActionLabel(TileSwipeAction action, {required bool arabic}) =>
+    switch (action) {
+      TileSwipeAction.none => _tr(arabic, 'None', 'لا شيء'),
+      TileSwipeAction.playNext => _tr(arabic, 'Play next', 'تشغيل تالياً'),
+      TileSwipeAction.addToQueue => _tr(
+        arabic,
+        'Add to queue',
+        'إضافة إلى قائمة الانتظار',
+      ),
+      TileSwipeAction.favourite => _tr(arabic, 'Favourite', 'مفضلة'),
+      TileSwipeAction.download => _tr(arabic, 'Download', 'تنزيل'),
+    };
+
+Future<void> runTileSwipeAction(
+  BuildContext context,
+  WidgetRef ref,
+  TileSwipeAction action,
+  Track track,
+  bool arabic,
+) async {
+  switch (action) {
+    case TileSwipeAction.none:
+      return;
+    case TileSwipeAction.playNext:
+      playNextTrack(ref, track);
+      _notice(context, _tr(arabic, 'Playing next', 'سيُشغَّل تالياً'));
+    case TileSwipeAction.addToQueue:
+      enqueueTrack(ref, track);
+      _notice(
+        context,
+        _tr(arabic, 'Added to queue', 'أُضيف إلى قائمة الانتظار'),
+      );
+    case TileSwipeAction.favourite:
+      await toggleFavourite(ref, track);
+      if (!context.mounted) return;
+      _notice(context, _tr(arabic, 'Favourites updated', 'تم تحديث المفضلة'));
+    case TileSwipeAction.download:
+      if (track.source == TrackSource.device) {
+        _notice(
+          context,
+          _tr(arabic, 'Already on this device', 'موجود على هذا الجهاز أصلاً'),
+        );
+        return;
+      }
+      await _downloadTrack(context, ref, track, arabic);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // SongTile
 // ---------------------------------------------------------------------------
 
@@ -322,16 +411,17 @@ class SongTile extends ConsumerWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                tooltip: _tr(arabic, 'Favourite', 'مفضلة'),
-                onPressed: () => toggleFavourite(ref, track),
-                icon: Icon(
-                  favourite
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  color: favourite ? theme.colorScheme.primary : null,
+              if (tileFavouriteButtonVisible(ref))
+                IconButton(
+                  tooltip: _tr(arabic, 'Favourite', 'مفضلة'),
+                  onPressed: () => toggleFavourite(ref, track),
+                  icon: Icon(
+                    favourite
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    color: favourite ? theme.colorScheme.primary : null,
+                  ),
                 ),
-              ),
               IconButton(
                 tooltip: _tr(arabic, 'Track options', 'خيارات المقطع'),
                 onPressed: openMenu,
@@ -343,35 +433,79 @@ class SongTile extends ConsumerWidget {
       onLongPress: openMenu,
     );
 
-    return Dismissible(
-      key: ValueKey('${track.id}#$index'),
-      direction: DismissDirection.endToStart,
-      confirmDismiss: (_) async {
-        playNextTrack(ref, track);
-        _notice(context, _tr(arabic, 'Playing next', 'سيُشغَّل تالياً'));
-        return false;
-      },
-      background: Container(
-        color: theme.colorScheme.secondaryContainer,
-        alignment: AlignmentDirectional.centerEnd,
-        padding: EdgeInsetsDirectional.only(end: tokens.spacingMd),
+    // Configurable two-way swipes (Settings → Library). Defaults:
+    // start→end favourite, end→start play-next (historical).
+    final startAction = _tileSwipeAction(
+      ref,
+      TileCustomizationKeys.swipeStart,
+      TileSwipeDefaults.swipeStart,
+    );
+    final endAction = _tileSwipeAction(
+      ref,
+      TileCustomizationKeys.swipeEnd,
+      TileSwipeDefaults.swipeEnd,
+    );
+    final direction = switch ((startAction, endAction)) {
+      (TileSwipeAction.none, TileSwipeAction.none) => DismissDirection.none,
+      (_, TileSwipeAction.none) => DismissDirection.startToEnd,
+      (TileSwipeAction.none, _) => DismissDirection.endToStart,
+      _ => DismissDirection.horizontal,
+    };
+
+    Widget swipeBackground(TileSwipeAction action, bool startSide) {
+      final color = startSide
+          ? theme.colorScheme.primaryContainer
+          : theme.colorScheme.secondaryContainer;
+      final onColor = startSide
+          ? theme.colorScheme.onPrimaryContainer
+          : theme.colorScheme.onSecondaryContainer;
+      return Container(
+        color: color,
+        alignment: startSide
+            ? AlignmentDirectional.centerStart
+            : AlignmentDirectional.centerEnd,
+        padding: EdgeInsetsDirectional.only(
+          start: startSide ? tokens.spacingMd : 0,
+          end: startSide ? 0 : tokens.spacingMd,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.queue_play_next_rounded,
-              color: theme.colorScheme.onSecondaryContainer,
-            ),
-            SizedBox(width: tokens.spacingSm),
-            Text(
-              _tr(arabic, 'Play next', 'تشغيل تالياً'),
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: theme.colorScheme.onSecondaryContainer,
+            if (!startSide) ...[
+              Text(
+                swipeActionLabel(action, arabic: arabic),
+                style: theme.textTheme.labelLarge?.copyWith(color: onColor),
               ),
-            ),
+              SizedBox(width: tokens.spacingSm),
+            ],
+            Icon(swipeActionIcon(action), color: onColor),
+            if (startSide) ...[
+              SizedBox(width: tokens.spacingSm),
+              Text(
+                swipeActionLabel(action, arabic: arabic),
+                style: theme.textTheme.labelLarge?.copyWith(color: onColor),
+              ),
+            ],
           ],
         ),
-      ),
+      );
+    }
+
+    return Dismissible(
+      key: ValueKey('${track.id}#$index'),
+      direction: direction,
+      confirmDismiss: (dir) async {
+        await runTileSwipeAction(
+          context,
+          ref,
+          dir == DismissDirection.startToEnd ? startAction : endAction,
+          track,
+          arabic,
+        );
+        return false;
+      },
+      background: swipeBackground(startAction, true),
+      secondaryBackground: swipeBackground(endAction, false),
       child: row,
     );
   }

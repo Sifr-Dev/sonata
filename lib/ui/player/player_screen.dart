@@ -1175,78 +1175,90 @@ class _ActionRow extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         const Divider(),
-        Wrap(
-          alignment: WrapAlignment.spaceEvenly,
-          children: [
-            IconButton(
-              tooltip: _tr(arabic, 'Bookmark', 'إشارة مرجعية'),
-              icon: const Icon(Icons.bookmark_add_outlined),
-              onPressed: () async {
-                await conductor.bookmark();
-                if (context.mounted) {
-                  _notice(
+        // One-handed: single horizontally scrollable row of ≥48dp
+        // targets — never wraps Cast/Sleep below the fold.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: _tr(arabic, 'Bookmark', 'إشارة مرجعية'),
+                icon: const Icon(Icons.bookmark_add_outlined),
+                onPressed: () async {
+                  await conductor.bookmark();
+                  if (context.mounted) {
+                    _notice(
+                      context,
+                      '${_tr(arabic, 'Bookmark', 'إشارة مرجعية')} · '
+                      '${clock(conductor.engine.position)}',
+                    );
+                  }
+                },
+              ),
+              if (!track.isLive)
+                TextButton.icon(
+                  // One-handed floor: action-row buttons ≥48dp tall.
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: () => _openRoute(
                     context,
-                    '${_tr(arabic, 'Bookmark', 'إشارة مرجعية')} · '
-                    '${clock(conductor.engine.position)}',
-                  );
-                }
-              },
-            ),
-            if (!track.isLive)
+                    '/lyrics',
+                    (_) => LyricsView(track: track),
+                    extra: track,
+                  ),
+                  icon: const Icon(Icons.lyrics_outlined),
+                  label: Text(_tr(arabic, 'Lyrics', 'الكلمات')),
+                ),
+              if (!track.isLive && chapters.isNotEmpty)
+                TextButton.icon(
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    builder: (_) => _ChaptersSheet(conductor, chapters),
+                  ),
+                  icon: const Icon(Icons.list),
+                  label: Text(_tr(arabic, 'Chapters', 'الفصول')),
+                ),
+              if (!track.isLive)
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: conductor.loopPoints,
+                  child: Text(
+                    conductor.pointA == null
+                        ? 'A – B'
+                        : conductor.pointB == null
+                        ? '${clock(conductor.pointA!)} – B'
+                        : '${clock(conductor.pointA!)} – '
+                              '${clock(conductor.pointB!)} ×',
+                  ),
+                ),
               TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () =>
+                    _openRoute(context, '/queue', (_) => const QueueView()),
+                icon: const Icon(Icons.queue_music),
+                label: Text(_tr(arabic, 'Queue', 'قائمة الانتظار')),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: () => _openRoute(
                   context,
-                  '/lyrics',
-                  (_) => LyricsView(track: track),
-                  extra: track,
+                  '/sound',
+                  (_) => const SoundScreen(),
+                  useRouter: false,
                 ),
-                icon: const Icon(Icons.lyrics_outlined),
-                label: Text(_tr(arabic, 'Lyrics', 'الكلمات')),
+                icon: const Icon(Icons.equalizer),
+                label: Text(_tr(arabic, 'Sound', 'الصوت')),
               ),
-            if (!track.isLive && chapters.isNotEmpty)
               TextButton.icon(
-                onPressed: () => showModalBottomSheet<void>(
-                  context: context,
-                  builder: (_) => _ChaptersSheet(conductor, chapters),
-                ),
-                icon: const Icon(Icons.list),
-                label: Text(_tr(arabic, 'Chapters', 'الفصول')),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => _showSleepSheet(context, conductor, arabic),
+                icon: const Icon(Icons.bedtime_outlined),
+                label: Text(sleepLabel),
               ),
-            if (!track.isLive)
-              TextButton(
-                onPressed: conductor.loopPoints,
-                child: Text(
-                  conductor.pointA == null
-                      ? 'A – B'
-                      : conductor.pointB == null
-                      ? '${clock(conductor.pointA!)} – B'
-                      : '${clock(conductor.pointA!)} – '
-                            '${clock(conductor.pointB!)} ×',
-                ),
-              ),
-            TextButton.icon(
-              onPressed: () =>
-                  _openRoute(context, '/queue', (_) => const QueueView()),
-              icon: const Icon(Icons.queue_music),
-              label: Text(_tr(arabic, 'Queue', 'قائمة الانتظار')),
-            ),
-            TextButton.icon(
-              onPressed: () => _openRoute(
-                context,
-                '/sound',
-                (_) => const SoundScreen(),
-                useRouter: false,
-              ),
-              icon: const Icon(Icons.equalizer),
-              label: Text(_tr(arabic, 'Sound', 'الصوت')),
-            ),
-            TextButton.icon(
-              onPressed: () => _showSleepSheet(context, conductor, arabic),
-              icon: const Icon(Icons.bedtime_outlined),
-              label: Text(sleepLabel),
-            ),
-            _CastButton(conductor, track, arabic),
-          ],
+              _CastButton(conductor, track, arabic),
+            ],
+          ),
         ),
       ],
     );

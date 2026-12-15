@@ -45,6 +45,7 @@ import '../../data/backup.dart';
 import '../../data/repair/repair_bot.dart';
 import '../../data/db/repositories.dart';
 import '../../data/scrobble.dart';
+import '../../domain/swipe_actions.dart';
 import '../../domain/track.dart' show Track;
 import '../../domain/youtube_quality.dart';
 import '../../state.dart' show httpProvider;
@@ -52,6 +53,7 @@ import '../jellyfin_settings.dart';
 import 'subsonic_settings.dart';
 import '../player/sound_screen.dart' show kSponsorBlockPrefsKey;
 import '../profile/sonata_profile.dart';
+import '../widgets/track_tile.dart' show swipeActionLabel;
 
 // ---------------------------------------------------------------------------
 // Constants / pure helpers (unit-tested in test/wave9_settings_test.dart)
@@ -1342,6 +1344,98 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           onPressed: () => _applyLibraryFilters(arabic),
           icon: const Icon(Icons.refresh),
           label: Text(_tr(arabic, 'Apply and rescan', 'تطبيق وإعادة المسح')),
+        ),
+        SizedBox(height: tokens.spacingMd),
+        // Track-tile customization (Super-Namida Phase 3/4).
+        _dropdown<TileSwipeAction>(
+          label: _tr(
+            arabic,
+            'Swipe right on a track',
+            'التمرير لليمين على مقطع',
+          ),
+          subtitle: _tr(
+            arabic,
+            'Action when a track row is swiped towards the end',
+            'الإجراء عند تمرير صف المقطع باتجاه النهاية',
+          ),
+          value: TileSwipeAction.fromStored(
+            ref.read(prefsProvider).getString(TileCustomizationKeys.swipeStart),
+            TileSwipeDefaults.swipeStart,
+          ),
+          items: [
+            for (final a in TileSwipeAction.values)
+              DropdownMenuItem<TileSwipeAction>(
+                value: a,
+                child: Text(swipeActionLabel(a, arabic: arabic)),
+              ),
+          ],
+          onChanged: (a) {
+            if (a == null) return;
+            unawaited(
+              ref
+                  .read(prefsProvider)
+                  .setString(TileCustomizationKeys.swipeStart, a.name),
+            );
+            setState(() {});
+          },
+        ),
+        SizedBox(height: tokens.spacingMd),
+        _dropdown<TileSwipeAction>(
+          label: _tr(
+            arabic,
+            'Swipe left on a track',
+            'التمرير لليسار على مقطع',
+          ),
+          subtitle: _tr(
+            arabic,
+            'Action when a track row is swiped towards the start',
+            'الإجراء عند تمرير صف المقطع باتجاه البداية',
+          ),
+          value: TileSwipeAction.fromStored(
+            ref.read(prefsProvider).getString(TileCustomizationKeys.swipeEnd),
+            TileSwipeDefaults.swipeEnd,
+          ),
+          items: [
+            for (final a in TileSwipeAction.values)
+              DropdownMenuItem<TileSwipeAction>(
+                value: a,
+                child: Text(swipeActionLabel(a, arabic: arabic)),
+              ),
+          ],
+          onChanged: (a) {
+            if (a == null) return;
+            unawaited(
+              ref
+                  .read(prefsProvider)
+                  .setString(TileCustomizationKeys.swipeEnd, a.name),
+            );
+            setState(() {});
+          },
+        ),
+        SwitchListTile(
+          title: Text(
+            _tr(arabic, 'Favourite button on tiles', 'زر المفضلة على الصفوف'),
+          ),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Show the heart button on every track row',
+              'إظهار زر القلب على كل صف مقطع',
+            ),
+          ),
+          value:
+              ref
+                  .read(prefsProvider)
+                  .getBool(TileCustomizationKeys.showFavouriteButton) ??
+              true,
+          onChanged: (v) {
+            unawaited(
+              ref
+                  .read(prefsProvider)
+                  .setBool(TileCustomizationKeys.showFavouriteButton, v),
+            );
+            setState(() {});
+          },
         ),
         SizedBox(height: tokens.spacingMd),
         OutlinedButton.icon(

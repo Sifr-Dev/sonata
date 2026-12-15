@@ -138,7 +138,8 @@ class WaveformSeekbar extends ConsumerStatefulWidget {
     required this.totalMs,
     required this.onSeek,
     this.chapterFractions = const [],
-    this.height = 44,
+    // One-handed floor: 52dp tall waveform = comfortable thumb scrub.
+    this.height = 52,
     this.showTimes = true,
   });
 
