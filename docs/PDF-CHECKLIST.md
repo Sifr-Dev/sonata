@@ -67,14 +67,20 @@ below come from `screenrecord` frame-interval analysis instead
   by memoizing sections in `homeSectionsProvider` (recompute only
   when collection/history/shelves change) and wrapping the hero in
   a `RepaintBoundary`. After: p95 18.1ms, 0 intervals >50ms.
-- **Queue scroll:** smooth paused (p95 18.0ms, 0 >50ms) but
-  hitches while playing (p95 83ms, 36 intervals >50ms);
-  Library-while-playing degrades to p95 34ms (8 intervals >50ms).
-  Playback-correlated tax under the 2-core emulator (audio decode +
-  position-tick rebuilds + capture encode competing); MiniPlayer
-  progress is already scoped to its indicator subtree. No code
-  change made on this evidence alone — needs a real-device
-  timeline trace to attribute.
+- **Queue scroll:** smooth paused (p95 18.0ms, 0 >50ms). While
+  playing, naive whole-window stats show p95 83ms — bisected and
+  attributed to a *measurement artifact*: the 6-track queue fits
+  the screen, so after the flings settle the only frames produced
+  are offscreen MiniPlayer progress repaints at the fork's ~12Hz
+  position-tick cadence, which screenrecord captures as 83ms
+  intervals. During the active-scroll window itself Queue-while-
+  playing is smooth (p95 17.4ms, max 31ms, 0 intervals >50ms,
+  identical on 2 and 4 cores). Bisects that changed nothing:
+  MiniPlayer progress stubbed static, QueueView
+  `playbackProvider` watch removed. Library-while-playing
+  degrades mildly (p95 34ms vs 18.7ms paused) — emulator CPU
+  contention (audio decode + capture encode); no code change
+  justified without a real-device timeline.
 - **Cold start → Home:** ~2.7s (incl. probe overhead).
 - **Tap → PLAYING (local track):** ~0.9s after the
   play-before-sound reorder (was 1.14s).
