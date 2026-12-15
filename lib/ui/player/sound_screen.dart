@@ -20,11 +20,14 @@
 /// the conductor persists asynchronously.
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show log, pow;
 
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 
@@ -247,13 +250,73 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
   bool _sponsorBlock = true;
   bool _importingAutoEq = false;
 
+  /// Parametric-curve filters (freq Hz / gain dB / Q), persisted as
+  /// JSON under [_kParametricPrefsKey] and fitted onto the device
+  /// bands (see `fitAutoEqToBands`) when applied.
+  static const _kParametricPrefsKey = 'sound.parametric.v1';
+  final List<({double freq, double gain, double q})> _paraFilters = [];
+  int _paraSelected = 0;
+
   @override
   void initState() {
     super.initState();
     final prefs = ref.read(prefsProvider);
     _replayGain = prefs.getBool(kReplayGainEnabledKey) ?? true;
     _sponsorBlock = prefs.getBool(kSponsorBlockPrefsKey) ?? true;
+    _loadParametric(prefs);
   }
+
+  void _loadParametric(SharedPreferences prefs) {
+    try {
+      final raw = prefs.getString(_kParametricPrefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final f = (entry['f'] as num?)?.toDouble();
+        final g = (entry['g'] as num?)?.toDouble();
+        final q = (entry['q'] as num?)?.toDouble();
+        if (f == null || g == null || q == null) continue;
+        _paraFilters.add((freq: f, gain: g, q: q));
+      }
+    } catch (_) {
+      _paraFilters.clear();
+    }
+  }
+
+  void _persistParametric() {
+    unawaited(
+      ref
+          .read(prefsProvider)
+          .setString(
+            _kParametricPrefsKey,
+            jsonEncode([
+              for (final f in _paraFilters)
+                {'f': f.freq, 'g': f.gain, 'q': f.q},
+            ]),
+          ),
+    );
+  }
+
+  AutoEqProfile _paraProfile() => AutoEqProfile(
+    preampDb: 0,
+    filters: [
+      for (final f in _paraFilters)
+        AutoEqFilter(type: 'PK', freqHz: f.freq, q: f.q, gainDb: f.gain),
+    ],
+  );
+
+  static double _paraFreqFromSlider(double t) => 20 * pow(1000, t).toDouble();
+  static double _paraSliderFromFreq(double f) =>
+      log(f.clamp(20, 20000) / 20) / log(1000);
+  static double _paraQFromSlider(double t) => 0.3 * pow(8 / 0.3, t).toDouble();
+  static double _paraSliderFromQ(double q) =>
+      log(q.clamp(0.3, 8) / 0.3) / log(8 / 0.3);
+
+  static String _paraFreqText(double freq) => freq >= 1000
+      ? '${(freq / 1000).toStringAsFixed(freq >= 10000 ? 0 : 1)} kHz'
+      : '${freq.round()} Hz';
 
   void _notice(String message) {
     if (!mounted) return;
@@ -920,6 +983,174 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                   'اضغط مطولاً على إعداد مسبق محفوظ لحذفه.',
                 ),
                 style: Theme.of(context).textTheme.bodySmall,
+              ),
+
+              // --- Parametric curve (fitted onto device bands) ---
+              _sectionHeader(
+                context,
+                _tr(arabic, 'Parametric curve', 'منحنى بارامتري'),
+              ),
+              Text(
+                _tr(
+                  arabic,
+                  'Peaking filters fitted onto this device’s EQ bands. '
+                      'Apply replaces the global EQ gains.',
+                  'مرشحات ذروة مُلائمة لنطاقات معادل هذا الجهاز. '
+                      'التطبيق يستبدل كسب المعادل العام.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              if (_paraFilters.isEmpty)
+                Text(
+                  _tr(
+                    arabic,
+                    'No filters yet — add one to shape the curve.',
+                    'لا توجد مرشحات بعد — أضف واحداً لتشكيل المنحنى.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                )
+              else ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var i = 0; i < _paraFilters.length; i++)
+                      ChoiceChip(
+                        label: Text(
+                          '${_paraFreqText(_paraFilters[i].freq)} '
+                          '${_paraFilters[i].gain >= 0 ? '+' : ''}'
+                          '${_paraFilters[i].gain.toStringAsFixed(1)}dB '
+                          'Q${_paraFilters[i].q.toStringAsFixed(1)}',
+                        ),
+                        selected: i == _paraSelected,
+                        onSelected: (_) => setState(() => _paraSelected = i),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _slider(
+                  label: _tr(
+                    arabic,
+                    'Frequency ${_paraFreqText(_paraFilters[_paraSelected].freq)}',
+                    'التردد ${_paraFreqText(_paraFilters[_paraSelected].freq)}',
+                  ),
+                  value: _paraSliderFromFreq(_paraFilters[_paraSelected].freq),
+                  min: 0,
+                  max: 1,
+                  divisions: 100,
+                  onChanged: (v) => setState(() {
+                    final f = _paraFilters[_paraSelected];
+                    _paraFilters[_paraSelected] = (
+                      freq: _paraFreqFromSlider(v),
+                      gain: f.gain,
+                      q: f.q,
+                    );
+                  }),
+                  onChangeEnd: (_) => _persistParametric(),
+                ),
+                _slider(
+                  label: _tr(
+                    arabic,
+                    'Gain ${_paraFilters[_paraSelected].gain.toStringAsFixed(1)} dB',
+                    'الكسب ${_paraFilters[_paraSelected].gain.toStringAsFixed(1)} dB',
+                  ),
+                  value: _paraFilters[_paraSelected].gain,
+                  min: -12,
+                  max: 12,
+                  divisions: 48,
+                  onChanged: (v) => setState(() {
+                    final f = _paraFilters[_paraSelected];
+                    _paraFilters[_paraSelected] = (
+                      freq: f.freq,
+                      gain: v,
+                      q: f.q,
+                    );
+                  }),
+                  onChangeEnd: (_) => _persistParametric(),
+                ),
+                _slider(
+                  label: _tr(
+                    arabic,
+                    'Q ${_paraFilters[_paraSelected].q.toStringAsFixed(1)}',
+                    'Q ${_paraFilters[_paraSelected].q.toStringAsFixed(1)}',
+                  ),
+                  value: _paraSliderFromQ(_paraFilters[_paraSelected].q),
+                  min: 0,
+                  max: 1,
+                  divisions: 100,
+                  onChanged: (v) => setState(() {
+                    final f = _paraFilters[_paraSelected];
+                    _paraFilters[_paraSelected] = (
+                      freq: f.freq,
+                      gain: f.gain,
+                      q: _paraQFromSlider(v),
+                    );
+                  }),
+                  onChangeEnd: (_) => _persistParametric(),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _paraFilters.removeAt(_paraSelected);
+                        if (_paraSelected >= _paraFilters.length) {
+                          _paraSelected = _paraFilters.length - 1;
+                        }
+                      });
+                      _persistParametric();
+                    },
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    label: Text(_tr(arabic, 'Remove filter', 'إزالة المرشح')),
+                  ),
+                ),
+                if (bands.isNotEmpty)
+                  Text(
+                    'Fit: ${fitAutoEqToBands(_paraProfile(), frequencies, minDb: minDb, maxDb: maxDb).map((g) => '${g >= 0 ? '+' : ''}${g.toStringAsFixed(1)}').join(' · ')}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _paraFilters.add((freq: 1000, gain: 0, q: 1.4));
+                        _paraSelected = _paraFilters.length - 1;
+                      });
+                      _persistParametric();
+                    },
+                    icon: const Icon(Icons.add_rounded),
+                    label: Text(_tr(arabic, 'Add filter', 'إضافة مرشح')),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    onPressed: (bands.isEmpty || _paraFilters.isEmpty)
+                        ? null
+                        : () {
+                            final fitted = fitAutoEqToBands(
+                              _paraProfile(),
+                              frequencies,
+                              minDb: minDb,
+                              maxDb: maxDb,
+                            );
+                            conductor.setGlobalSound(
+                              global.copyWith(eqEnabled: true, eqGains: fitted),
+                            );
+                            _notice(
+                              _tr(
+                                arabic,
+                                'Parametric curve applied',
+                                'طُبّق المنحنى البارامتري',
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.tune_rounded),
+                    label: Text(_tr(arabic, 'Apply curve', 'تطبيق المنحنى')),
+                  ),
+                ],
               ),
 
               // --- Playback behaviour ---
