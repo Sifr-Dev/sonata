@@ -178,11 +178,19 @@ EN/AR) is always available offline and is the default tier-0.
   (EQ presets/loudness/ReplayGain/speed/pitch), transitions engine.
 - **N4 Agent + Studio**: agent chat UI, DJ mode, mix building, explanations.
 - **N5 Sources**: Subsonic/Jellyfin/Archive/Radio browse+play, downloads.
+  _(Done incl. downloads to Music/Sonata with progress UI; verified
+  on emulator.)_
 - **N6 Surfaces**: widgets, QS tiles, TV polish, notifications customization.
+  _(Home widget done with documented click-action limitation; QS
+  tiles/custom notifications not done; TV verified on TV image.)_
 - **N7 Audiophile**: parametric EQ UI, per-output profiles, AutoEQ import,
   per-pair transitions UI, hi-res output info.
+  _(AutoEQ import done — APO profiles fitted onto device bands;
+  per-pair transitions UI done. Parametric-per-output/hi-res info
+  not done: the platform EQ is fixed-band.)_
 - **N8 Innovation**: Context Modes, taste learner, repair-bot (MBIDs),
   animated covers, audiobook mode.
+  _(All but repair-bot done; `mbids` column reserves room for it.)_
 
 Release discipline: arm64 split APK only (~40MB), R8 on with keep-rules,
 analyze + full tests + emulator smoke (playback, Auto browse, YT play,

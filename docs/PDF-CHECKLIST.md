@@ -111,6 +111,17 @@ below come from `screenrecord` frame-interval analysis instead
 Caveat: emulator + host GPU ≠ real mid-range phones; treat as a
 smoke signal, not a benchmark.
 
+## Wave-plan remaining items (DESIGN.md N5–N8)
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| Downloads (N5) | PASS | `DownloadService` (atomic .part→rename, Failure-mapped errors) + track-menu Download with progress dialog; verified on emulator (YouTube track → 2.5MB file in Music/Sonata) |
+| Home widget (N6) | PASS (limited) | RemoteViews now-playing widget + Conductor publish hook; provider registered on device. Play/next broadcast actions forward via MainActivity launch extras — Dart-side consumption not yet wired |
+| QS tiles / notification customization (N6) | FAIL (accepted) | Not implemented; media notification via audio_service only |
+| AutoEQ import (N7) | PASS | APO parser + RBJ response fitting onto device bands; Sound screen import saves+applies preset — verified on emulator (fitted gains persisted + applied globally) |
+| Parametric EQ / per-output / hi-res info (N7) | FAIL (accepted) | Platform EQ is fixed-band; no parametric surface exists to expose. Per-pair transitions UI (also N7) is done |
+| Repair bot (N8) | FAIL (accepted) | `mbids` column reserves room only; no repair bot |
+
 ## Release policy
 
 One **Beta** release exists. **1.0 stable** ships only when the
