@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -105,6 +106,66 @@ open class MainActivity : AudioServiceActivity() {
             has(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) -> "speaker"
             else -> "other"
         }
+    }
+
+    /** Hi-res output info for the preferred output device. */
+    private fun outputInfo(): Map<String, Any?> {
+        val type = currentOutputType()
+        var sampleRate = 0
+        var bits: Int? = null
+        var floatPcm = false
+        var channels = 0
+        var deviceName: String? = null
+        try {
+            val am = getSystemService(AUDIO_SERVICE) as? AudioManager
+            val propRate = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+            sampleRate = propRate?.toIntOrNull() ?: 0
+            if (Build.VERSION.SDK_INT >= 23 && am != null) {
+                val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                val device = preferredOutputDevice(devices)
+                if (device != null) {
+                    deviceName = device.productName?.toString()
+                    val rates = device.sampleRates
+                    if (rates.isNotEmpty()) {
+                        sampleRate = rates.maxOrNull() ?: sampleRate
+                    }
+                    val encodings = device.encodings ?: intArrayOf()
+                    when {
+                        AudioFormat.ENCODING_PCM_FLOAT in encodings -> {
+                            bits = 32
+                            floatPcm = true
+                        }
+                        AudioFormat.ENCODING_PCM_24BIT_PACKED in encodings -> bits = 24
+                        AudioFormat.ENCODING_PCM_16BIT in encodings -> bits = 16
+                    }
+                    val masks = device.channelMasks ?: intArrayOf()
+                    val mask = masks.firstOrNull { it != 0 } ?: 0
+                    channels = Integer.bitCount(mask)
+                }
+            }
+        } catch (_: Exception) {
+            // Best-effort probe: Dart falls back to partial info.
+        }
+        return mapOf(
+            "type" to type,
+            "sampleRate" to sampleRate,
+            "bits" to bits,
+            "floatPcm" to floatPcm,
+            "channels" to channels,
+            "deviceName" to deviceName,
+        )
+    }
+
+    private fun preferredOutputDevice(devices: Array<AudioDeviceInfo>): AudioDeviceInfo? {
+        fun firstOf(vararg types: Int): AudioDeviceInfo? =
+            devices.firstOrNull { it.type in types }
+        return firstOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        ) ?: firstOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            ?: firstOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)
+            ?: firstOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+            ?: devices.firstOrNull()
     }
 
     private fun pushAudioRoute() {
@@ -220,6 +281,7 @@ open class MainActivity : AudioServiceActivity() {
                     channel.setMethodCallHandler { call, result ->
                         when (call.method) {
                             "currentRoute" -> result.success(currentOutputType())
+                            "outputInfo" -> result.success(outputInfo())
                             else -> result.notImplemented()
                         }
                     }

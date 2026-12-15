@@ -36,6 +36,7 @@ import '../../audio/engine.dart';
 import '../../audio/sound_control.dart';
 import '../../core/providers.dart';
 import '../../domain/autoeq.dart';
+import '../../domain/output_info.dart';
 import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
 import 'transitions_section.dart';
 
@@ -250,6 +251,10 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
   bool _sponsorBlock = true;
   bool _importingAutoEq = false;
 
+  /// Hi-res output info probe result (null until loaded/unavailable).
+  AudioOutputInfo? _outputInfo;
+  bool _outputLoading = false;
+
   /// Parametric-curve filters (freq Hz / gain dB / Q), persisted as
   /// JSON under [_kParametricPrefsKey] and fitted onto the device
   /// bands (see `fitAutoEqToBands`) when applied.
@@ -264,6 +269,22 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
     _replayGain = prefs.getBool(kReplayGainEnabledKey) ?? true;
     _sponsorBlock = prefs.getBool(kSponsorBlockPrefsKey) ?? true;
     _loadParametric(prefs);
+    unawaited(_loadOutputInfo());
+  }
+
+  Future<void> _loadOutputInfo() async {
+    setState(() => _outputLoading = true);
+    AudioOutputInfo? info;
+    try {
+      info = await ref.read(conductorProvider).fetchOutputInfo();
+    } catch (_) {
+      info = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _outputInfo = info;
+      _outputLoading = false;
+    });
   }
 
   void _loadParametric(SharedPreferences prefs) {
@@ -1223,6 +1244,47 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                     ],
                   ),
                 ),
+
+              // --- Hi-res output info (probed from the platform) ---
+              _sectionHeader(
+                context,
+                _tr(arabic, 'Audio output', 'إخراج الصوت'),
+              ),
+              if (_outputInfo == null)
+                Text(
+                  _outputLoading
+                      ? _tr(arabic, 'Probing output…', 'جارٍ فحص الإخراج…')
+                      : _tr(
+                          arabic,
+                          'Output info unavailable on this device.',
+                          'معلومات الإخراج غير متاحة على هذا الجهاز.',
+                        ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                )
+              else ...[
+                Text(
+                  [
+                    if (_outputInfo!.deviceName != null &&
+                        _outputInfo!.deviceName!.isNotEmpty)
+                      _outputInfo!.deviceName!,
+                    _outputInfo!.type,
+                  ].join(' · '),
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                Text(
+                  _outputInfo!.describe(),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _outputLoading ? null : _loadOutputInfo,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(_tr(arabic, 'Refresh', 'تحديث')),
+                ),
+              ),
 
               // --- Playback behaviour ---
               _sectionHeader(context, _tr(arabic, 'Playback', 'التشغيل')),

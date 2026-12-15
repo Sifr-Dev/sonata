@@ -39,6 +39,7 @@ import '../data/scrobble.dart';
 import '../data/youtube/youtube_client.dart';
 import '../domain/audiobook.dart';
 import '../domain/context_modes.dart';
+import '../domain/output_info.dart';
 import '../domain/track.dart';
 import 'auto_browse.dart';
 import 'engine.dart';
@@ -311,6 +312,20 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     final name = _outputProfiles[output];
     if (name == null) return;
     await applySoundPreset(name);
+  }
+
+  /// Probes the current audio output (sample rate / bit depth /
+  /// channels / device name) via the native route channel.
+  /// Null when unavailable (tests/desktop/no native side).
+  Future<AudioOutputInfo?> fetchOutputInfo() async {
+    try {
+      const channel = MethodChannel('sonata/audioRoute');
+      final map = await channel.invokeMapMethod<Object?, Object?>('outputInfo');
+      if (map == null) return null;
+      return AudioOutputInfo.fromMap(map);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Attaches [session] as the transport target (cast start).
