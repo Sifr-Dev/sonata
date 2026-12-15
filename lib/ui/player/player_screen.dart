@@ -1305,6 +1305,9 @@ class _CastButtonState extends State<_CastButton> {
           _tr(widget.arabic, 'Stopped casting to $name', 'توقف البث إلى $name'),
         );
       }
+      // Detach first: seek/play below must drive the local engine,
+      // not the (now stopped) renderer.
+      widget.conductor.detachCastSession();
       // Hand back: seek local engine to where the renderer got to,
       // and resume if casting interrupted playback.
       if (resumeAt != null) {
@@ -1377,8 +1380,9 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
       _busy = device;
       _error = null;
     });
+    DlnaCastSession? session;
     try {
-      final session = DlnaCastSession(device, client: _client);
+      session = DlnaCastSession(device, client: _client);
       // Cast-start handoff: renderer seeks to the local position
       // before playing; local playback pauses once it succeeds.
       final startAt = widget.conductor.engine.position;
@@ -1405,6 +1409,8 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
         }
         await session.playTrack(url, widget.track, startAt: startAt);
       }
+      // Pause local BEFORE attaching (attach reroutes transport to
+      // the renderer; pausing after would pause the cast itself).
       if (wasPlaying) {
         try {
           await widget.conductor.pause();
@@ -1412,15 +1418,24 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
           // Renderer is already playing; local pause is best-effort.
         }
       }
+      widget.conductor.attachCastSession(
+        session,
+        streamResolver: (track) => resolveCastUrl(
+          track,
+          youtubeResolver: widget.conductor.youtube.resolveAudio,
+        ),
+      );
       if (!mounted) return;
       Navigator.pop(context, session);
     } on DlnaException catch (e) {
+      unawaited(session?.close());
       if (!mounted) return;
       setState(() {
         _busy = null;
         _error = e.message;
       });
     } catch (e) {
+      unawaited(session?.close());
       if (!mounted) return;
       setState(() {
         _busy = null;

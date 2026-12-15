@@ -10,6 +10,7 @@ import 'package:sonata/audio/conductor.dart';
 import 'package:sonata/audio/engine.dart';
 import 'package:sonata/audio/queue_store.dart';
 import 'package:sonata/audio/sound_control.dart';
+import 'package:sonata/data/cast/dlna_client.dart';
 import 'package:sonata/data/db/app_db.dart';
 import 'package:sonata/data/db/repositories.dart';
 import 'package:sonata/data/youtube/youtube_client.dart';
@@ -354,6 +355,53 @@ class FakePlaybackEngine implements PlaybackEngine {
   }
 
   List<String?> get sourceTags => [for (final s in sources) s.tag as String?];
+}
+
+/// DLNA cast session recording every transport call.
+class FakeCastSession extends DlnaCastSession {
+  FakeCastSession()
+    : super(
+        DlnaDevice(
+          name: 'Fake Renderer',
+          location: Uri.parse('http://127.0.0.1/desc.xml'),
+          deviceType: kMediaRendererDeviceType,
+        ),
+      );
+
+  final List<String> calls = [];
+  Duration fakePosition = const Duration(seconds: 42);
+
+  @override
+  Future<void> playTrack(String url, Track track, {Duration? startAt}) async {
+    calls.add('playTrack:$url@${startAt?.inSeconds}');
+    currentTrack = track;
+    currentUrl = url;
+  }
+
+  @override
+  Future<void> playLocalTrack(Track track, {Duration? startAt}) async {
+    calls.add('playLocal:${track.id}');
+    currentTrack = track;
+    currentUrl = 'file://${track.path}';
+  }
+
+  @override
+  Future<void> resume() async => calls.add('resume');
+
+  @override
+  Future<void> pause() async => calls.add('pause');
+
+  @override
+  Future<void> seek(Duration position) async =>
+      calls.add('seek:${position.inSeconds}');
+
+  @override
+  Future<({Duration position, Duration duration, String state})>
+  getPosition() async => (
+    position: fakePosition,
+    duration: const Duration(minutes: 3),
+    state: 'PLAYING',
+  );
 }
 
 /// YouTube client whose resolutions stay pending until the test
@@ -764,6 +812,61 @@ void main() {
       expect(capped, hasLength(kTasteSkipsMaxEntries));
       expect(capped.containsKey('t0'), isFalse);
       expect(capped['tNew'], 1);
+    });
+
+    test('cast transport forwards play/pause/seek/skips to session', () async {
+      final a = _device(1);
+      final b = _device(2);
+      final c = _device(3);
+      await conductor.start([a, b, c], 0);
+      await _pump();
+      expect(engine.playing, isTrue);
+
+      final session = FakeCastSession();
+      conductor.attachCastSession(
+        session,
+        streamResolver: (track) async => 'https://example.com/${track.id}.mp3',
+      );
+      expect(conductor.isCasting, isTrue);
+      expect(conductor.playing, isTrue);
+
+      // Pause/play forward to the renderer, not the local engine.
+      final pausesBefore = engine.pauseCalls;
+      await conductor.pause();
+      expect(session.calls, ['pause']);
+      expect(engine.pauseCalls, pausesBefore);
+      expect(conductor.playing, isFalse);
+
+      await conductor.play();
+      expect(session.calls, ['pause', 'resume']);
+      expect(conductor.playing, isTrue);
+
+      // Seek forwards (clamped at zero).
+      await conductor.seek(const Duration(seconds: 30));
+      await conductor.seek(const Duration(seconds: -5));
+      expect(session.calls, containsAll(['seek:30', 'seek:0']));
+
+      // Skip-next while casting plays the next track on the renderer
+      // and moves the conductor index without touching the engine.
+      final engineSkipsBefore = engine.seekToIndexCalls.length;
+      await conductor.skipToNext();
+      await _pump();
+      expect(conductor.index, 1);
+      expect(session.calls.last, contains('playTrack:https://example.com/'));
+      expect(engine.seekToIndexCalls.length, engineSkipsBefore);
+
+      // Skip-previous with renderer position >3s restarts the track.
+      session.fakePosition = const Duration(seconds: 42);
+      await conductor.skipToPrevious();
+      expect(session.calls.last, 'seek:0');
+      expect(conductor.index, 1);
+
+      // Detach restores local-engine transport.
+      conductor.detachCastSession();
+      expect(conductor.isCasting, isFalse);
+      final playsBefore = engine.playCalls;
+      await conductor.play();
+      expect(engine.playCalls, playsBefore + 1);
     });
 
     test(

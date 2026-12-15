@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 // The DB row model (repositories.dart TransitionRule, stringly
 // typed) is hidden here: the typed rule in transitions.dart wins.
+import '../data/cast/dlna_client.dart';
 import '../data/catalog/subsonic_client.dart';
 import '../data/db/repositories.dart' hide TransitionRule;
 import '../data/scrobble.dart';
@@ -225,6 +226,41 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// artwork file. Null (tests) disables widget artwork.
   final Future<Uint8List?> Function(String id)? artworkBytes;
 
+  /// Active DLNA cast session: while set, transport controls drive
+  /// the renderer instead of the local engine (local playback was
+  /// paused at cast start by the picker). Managed via
+  /// [attachCastSession] / [detachCastSession].
+  DlnaCastSession? castSession;
+
+  /// Resolves a playable URL for streamed tracks while casting
+  /// (injected by the cast picker; null = streams uncastable).
+  Future<String?> Function(Track track)? castStreamResolver;
+
+  bool _castPlaying = false;
+
+  /// Whether a cast session is currently attached.
+  bool get isCasting => castSession != null;
+
+  /// Attaches [session] as the transport target (cast start).
+  void attachCastSession(
+    DlnaCastSession session, {
+    Future<String?> Function(Track track)? streamResolver,
+  }) {
+    castSession = session;
+    castStreamResolver = streamResolver;
+    _castPlaying = true;
+    _publish();
+    _notify();
+  }
+
+  /// Detaches the cast session (cast stop), restoring local-engine
+  /// transport. Does not touch the renderer or the file server.
+  void detachCastSession() {
+    castSession = null;
+    castStreamResolver = null;
+    _castPlaying = false;
+  }
+
   /// Last track id whose artwork was written for the widget, and
   /// the file it was written to (empty = no art for that track).
   String? _widgetArtForId;
@@ -276,7 +312,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   bool resolving = false;
   String? resolvingId;
 
-  bool get playing => engine.playing;
+  /// Effective playing state for UI/media-session: while casting
+  /// this mirrors the renderer state tracked in [_castPlaying].
+  bool get playing => castSession != null ? _castPlaying : engine.playing;
   Stream<Duration> get positionStream => engine.positionStream;
 
   Processing _processing = Processing.idle;
@@ -647,6 +685,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> play() async {
+    final session = castSession;
+    if (session != null) {
+      await session.resume();
+      _castPlaying = true;
+      _publish();
+      _notify();
+      return;
+    }
     await engine.play();
     _publish();
     _notify();
@@ -654,6 +700,14 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> pause() async {
+    final session = castSession;
+    if (session != null) {
+      await session.pause();
+      _castPlaying = false;
+      _publish();
+      _notify();
+      return;
+    }
     await _flushListen();
     await engine.pause();
     unawaited(_writeCursor());
@@ -679,22 +733,87 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> seek(Duration position) async {
-    await engine.seek(position < Duration.zero ? Duration.zero : position);
+    final clamped = position < Duration.zero ? Duration.zero : position;
+    final session = castSession;
+    if (session != null) {
+      try {
+        await session.seek(clamped);
+      } catch (_) {
+        // Renderer may reject seeks while stopped; local seek below
+        // keeps the cursor consistent for stop-cast handoff.
+      }
+      _publish();
+      return;
+    }
+    await engine.seek(clamped);
     _publish();
     unawaited(_writeCursor());
   }
 
+  /// Renderer position for relative seeks while casting (0 on error).
+  Future<Duration> _castPosition() async {
+    final session = castSession;
+    if (session == null) return engine.position;
+    try {
+      return (await session.getPosition()).position;
+    } catch (_) {
+      return engine.position;
+    }
+  }
+
   @override
   Future<void> seekForward(bool begin) async {
-    if (begin) await seek(engine.position + const Duration(seconds: 10));
+    if (!begin) return;
+    final base = castSession != null ? await _castPosition() : engine.position;
+    await seek(base + const Duration(seconds: 10));
   }
 
   @override
   Future<void> seekBackward(bool begin) async {
-    if (begin) {
-      final back = engine.position - const Duration(seconds: 10);
-      await seek(back < Duration.zero ? Duration.zero : back);
+    if (!begin) return;
+    final base = castSession != null ? await _castPosition() : engine.position;
+    final back = base - const Duration(seconds: 10);
+    await seek(back < Duration.zero ? Duration.zero : back);
+  }
+
+  /// Plays [target] on the renderer (cast transport): local files
+  /// via the session file server, streams via [castStreamResolver].
+  /// Local engine stays paused; queue index/cursor follow along.
+  Future<void> _castPlayAt(int target) async {
+    final session = castSession;
+    if (session == null || target < 0 || target >= tracks.length) return;
+    final track = tracks[target];
+    try {
+      if (CastFileServer.localFileFor(track) != null) {
+        await session.playLocalTrack(track);
+      } else {
+        final resolver = castStreamResolver;
+        final url = resolver == null ? null : await resolver(track);
+        if (url == null) {
+          failed = true;
+          _publish();
+          _notify();
+          return;
+        }
+        await session.playTrack(url, track);
+      }
+    } catch (_) {
+      failed = true;
+      _publish();
+      _notify();
+      return;
     }
+    failed = false;
+    index = target;
+    _listenTrackId = track.id;
+    _playedMs = 0;
+    _lastPosition = null;
+    _resetTrackScopedState();
+    _castPlaying = true;
+    _schedulePersistSession();
+    unawaited(_writeCursor());
+    _publish();
+    _notify();
   }
 
   @override
@@ -702,6 +821,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (!_hasNext) return;
     _noteTasteSkip();
     final target = index >= tracks.length - 1 ? 0 : index + 1;
+    if (castSession != null) {
+      await _castPlayAt(target);
+      return;
+    }
     final wraps = target == 0 && index == tracks.length - 1;
     // _fadeSkipTo resolves the effective transition spec for this
     // pair and hard-cuts via [hardSkip] when the spec says so.
@@ -721,6 +844,17 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> skipToPrevious() async {
+    if (castSession != null) {
+      if ((await _castPosition()) > const Duration(seconds: 3)) {
+        await seek(Duration.zero);
+        return;
+      }
+      if (!_hasPrevious) return;
+      _noteTasteSkip();
+      final target = index <= 0 ? tracks.length - 1 : index - 1;
+      await _castPlayAt(target);
+      return;
+    }
     if (engine.position > const Duration(seconds: 3)) {
       await engine.seek(Duration.zero);
       return;
@@ -746,6 +880,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<void> skipToQueueItem(int index) async {
     if (index < 0 || index >= tracks.length || index == this.index) return;
     _noteTasteSkip();
+    if (castSession != null) {
+      await _castPlayAt(index);
+      return;
+    }
     await _fadeSkipTo(index, hardSkip: () => engine.seekToIndex(index));
     _publish();
   }
@@ -1908,7 +2046,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
     final controls = <MediaControl>[
       if (_hasPrevious) MediaControl.skipToPrevious,
-      engine.playing ? MediaControl.pause : MediaControl.play,
+      playing ? MediaControl.pause : MediaControl.play,
       if (_hasNext) MediaControl.skipToNext,
       MediaControl.stop,
     ];
@@ -1927,7 +2065,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     playbackState.add(
       PlaybackState(
         processingState: _mapProcessing(),
-        playing: engine.playing,
+        playing: playing,
         controls: controls,
         androidCompactActionIndices: compact,
         systemActions: {
