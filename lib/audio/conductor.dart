@@ -24,6 +24,7 @@ import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:dio/dio.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // The DB row model (repositories.dart TransitionRule, stringly
@@ -1917,7 +1918,37 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       ),
     );
 
-    // TODO(widget): home-widget publish hook joins in a later wave.
+    _publishHomeWidget(track);
+  }
+
+  /// Publishes now-playing state to the Android home-screen widget
+  /// (best-effort: widget failures must never break playback).
+  ///
+  /// Keys are read by `SonataWidgetProvider.kt`: `widget_title`,
+  /// `widget_artist` and `widget_playing` (the provider also reads an
+  /// optional `widget_art_uri` file path). Async failures are
+  /// swallowed via [Future.catchError] — a bare try/catch around
+  /// [Future.wait] would not catch platform-channel errors.
+  void _publishHomeWidget(Track? track) {
+    try {
+      unawaited(
+        Future.wait<bool?>([
+          HomeWidget.saveWidgetData<String>('widget_title', track?.title ?? ''),
+          HomeWidget.saveWidgetData<String>(
+            'widget_artist',
+            track?.artist ?? '',
+          ),
+          HomeWidget.saveWidgetData<bool>('widget_playing', engine.playing),
+          HomeWidget.updateWidget(
+            androidName: 'SonataWidgetProvider',
+            qualifiedAndroidName:
+                'app.sifrmusic.sonata.widget.SonataWidgetProvider',
+          ),
+        ]).catchError((Object _, StackTrace _) => const <bool?>[]),
+      );
+    } catch (_) {
+      // Widget publishing is best-effort; playback continues.
+    }
   }
 
   // -- Android Auto / browse overrides ------------------------------------------------------
