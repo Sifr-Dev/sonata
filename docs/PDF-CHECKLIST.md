@@ -46,7 +46,7 @@ package) remains possible follow-up work; it is **not** in Beta.
 | Surface | Verdict | Evidence |
 |---|---|---|
 | DLNA casting | NOT VERIFIED (hardware) | Protocol-verified locally: live test against a real UPnP MediaRenderer process (SSDP discovery, description, SetAVTransportURI/Play/Stop) — `SONATA_DLNA_LIVE=1 flutter test test/wave11_dlna_live_test.dart`. No physical renderer tested; casting local device files not implemented (streamed tracks only) |
-| Android TV | NOT VERIFIED (hardware) | Leanback launch + D-pad navigation verified on the phone emulator by injecting TvActivity D-pad keyevents; a TV system image (API 36 android-tv x86_64) is installed on the dev host for a future TV-AVD smoke. Real TV hardware behavior (focus restore, row scrolling off-viewport) unproven |
+| Android TV | PASS (TV image emulator) | API 36 `android-tv` x86_64 AVD (1920×1080): cold leanback launch → Albums grid populated by the bootstrap scan (after fixing channel registration: `TvActivity` now extends `MainActivity` so a cold TV launch registers `sonata/library`+`sonata/tags` — previously the scan silently failed with MissingPluginException and the grid stayed empty) → focused tile border → D-pad Enter starts playback and navigates to NowPlaying → Back returns with focus restored to the originating tile. Real TV hardware still unproven |
 | Animated covers | PASS (emulator) | Seeded `anim/<Album>.mp4` played as the immersive background texture (frame-diff measured), loop plumbed to the fork; needs All-files access for direct reads |
 | YouTube Music playback | PASS (emulator) | Tap→PLAYING ~1–3s; skip-next plays background-resolved tracks; strict Songs list verified clean on device |
 

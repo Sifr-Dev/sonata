@@ -50,7 +50,7 @@ import kotlin.math.sqrt
  * shared-engine linking) so background playback keeps the same engine
  * the Dart audio handler runs on, as the previous app did.
  */
-class MainActivity : AudioServiceActivity() {
+open class MainActivity : AudioServiceActivity() {
 
     private val ioPool = Executors.newFixedThreadPool(4)
     private val thumbPool = Executors.newFixedThreadPool(2)

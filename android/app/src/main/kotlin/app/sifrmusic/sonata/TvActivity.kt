@@ -1,7 +1,5 @@
 package app.sifrmusic.sonata
 
-import com.ryanheise.audioservice.AudioServiceActivity
-
 /**
  * Android TV entrypoint (Leanback launcher).
  *
@@ -16,7 +14,14 @@ import com.ryanheise.audioservice.AudioServiceActivity
  * already alive (e.g. started from `MainActivity`), switching to this
  * activity attaches the existing engine (audio_service v1 documented
  * limitation — the running route wins).
+ *
+ * Extends [MainActivity] (not bare AudioServiceActivity) so a cold TV
+ * launch — where this activity creates the engine — inherits
+ * `configureFlutterEngine` and with it the `sonata/library` +
+ * `sonata/tags` MethodChannel registrations. Without this the TV
+ * library scan silently fails (MissingPluginException) and the
+ * albums grid stays permanently empty on TV-only installs.
  */
-class TvActivity : AudioServiceActivity() {
+class TvActivity : MainActivity() {
     override fun getInitialRoute(): String = "/tv"
 }
