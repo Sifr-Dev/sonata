@@ -38,6 +38,8 @@ import '../../core/providers.dart';
 import '../../domain/autoeq.dart';
 import '../../domain/output_info.dart';
 import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
+import 'parametric_curve_editor.dart';
+import 'signal_path_sheet.dart';
 import 'transitions_section.dart';
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
@@ -1022,6 +1024,38 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
+              // Draggable curve editor: drag empty canvas to add a
+              // node, drag nodes to shape freq/gain (Q via slider).
+              ParametricCurveEditor(
+                filters: _paraFilters,
+                selectedIndex: _paraFilters.isEmpty
+                    ? -1
+                    : _paraSelected.clamp(0, _paraFilters.length - 1),
+                onSelect: (i) => setState(() => _paraSelected = i),
+                onMove: (i, freq, gain) => setState(() {
+                  if (i < 0 || i >= _paraFilters.length) return;
+                  _paraFilters[i] = (
+                    freq: freq,
+                    gain: gain,
+                    q: _paraFilters[i].q,
+                  );
+                }),
+                onCreate: (freq, gain) => setState(() {
+                  _paraFilters.add((freq: freq, gain: gain, q: 1.4));
+                  _paraSelected = _paraFilters.length - 1;
+                }),
+                onDragEnd: () => _persistParametric(),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _tr(
+                  arabic,
+                  'Drag a node to shape the curve · tap the canvas to add a filter',
+                  'اسحب عقدة لتشكيل المنحنى · اضغط على اللوحة لإضافة مرشح',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
               if (_paraFilters.isEmpty)
                 Text(
                   _tr(
@@ -1279,10 +1313,24 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _outputLoading ? null : _loadOutputInfo,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(_tr(arabic, 'Refresh', 'تحديث')),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _outputLoading ? null : _loadOutputInfo,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(_tr(arabic, 'Refresh', 'تحديث')),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => showSignalPathSheet(
+                        context,
+                        ref.read(conductorProvider),
+                        arabic: arabic,
+                      ),
+                      icon: const Icon(Icons.route_rounded),
+                      label: Text(_tr(arabic, 'Signal path', 'مسار الإشارة')),
+                    ),
+                  ],
                 ),
               ),
 
