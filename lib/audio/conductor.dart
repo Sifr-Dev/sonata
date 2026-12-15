@@ -1937,48 +1937,55 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// (best-effort: widget failures must never break playback).
   ///
   /// Keys are read by `SonataWidgetProvider.kt`: `widget_title`,
-  /// `widget_artist` and `widget_playing` (the provider also reads an
-  /// optional `widget_art_uri` file path). Async failures are
-  /// swallowed via [Future.catchError] — a bare try/catch around
-  /// [Future.wait] would not catch platform-channel errors.
+  /// `widget_artist`, `widget_playing` and `widget_art_uri` (a local
+  /// file path). All platform-channel failures are swallowed by the
+  /// async block's try/catch.
   void _publishHomeWidget(Track? track) {
-    try {
-      unawaited(
-        Future.wait<bool?>([
+    // Sequential on purpose: updateWidget must run AFTER the data
+    // saves (above all the async artwork fetch) or the provider
+    // renders the new title over the previous track's artwork.
+    unawaited(() async {
+      try {
+        await Future.wait<bool?>([
           HomeWidget.saveWidgetData<String>('widget_title', track?.title ?? ''),
           HomeWidget.saveWidgetData<String>(
             'widget_artist',
             track?.artist ?? '',
           ),
           HomeWidget.saveWidgetData<bool>('widget_playing', engine.playing),
-          _widgetArtUri(track).then(
-            (path) => HomeWidget.saveWidgetData<String>('widget_art_uri', path),
-          ),
-          HomeWidget.updateWidget(
-            androidName: 'SonataWidgetProvider',
-            qualifiedAndroidName:
-                'app.sifrmusic.sonata.widget.SonataWidgetProvider',
-          ),
-        ]).catchError((Object _, StackTrace _) => const <bool?>[]),
-      );
-    } catch (_) {
-      // Widget publishing is best-effort; playback continues.
-    }
+        ]);
+        final artPath = await _widgetArtUri(track);
+        await HomeWidget.saveWidgetData<String>('widget_art_uri', artPath);
+        await HomeWidget.updateWidget(
+          androidName: 'SonataWidgetProvider',
+          qualifiedAndroidName:
+              'app.sifrmusic.sonata.widget.SonataWidgetProvider',
+        );
+      } catch (_) {
+        // Widget publishing is best-effort; playback continues.
+      }
+    }());
   }
 
   /// Local file path of [track]'s artwork for the widget provider
-  /// (`widget_art_uri`): fetched via [artworkBytes] and written to a
-  /// stable temp file, cached per track id so repeated publishes
-  /// (play/pause toggles) don't re-decode. Empty when the track has
-  /// no embedded art or no fetcher is wired.
+  /// (`widget_art_uri`): embedded bytes via [artworkBytes] for
+  /// device tracks, downloaded from `track.art` for streamed tracks
+  /// (YouTube thumbnails, server cover art), written to a stable
+  /// temp file and cached per track id so repeated publishes
+  /// (play/pause toggles) don't re-fetch. Empty when the track has
+  /// no art or no fetcher/network is available.
   Future<String> _widgetArtUri(Track? track) async {
-    final fetcher = artworkBytes;
-    if (track == null || fetcher == null) return '';
+    if (track == null) return '';
     if (_widgetArtForId == track.id) return _widgetArtPath;
     _widgetArtForId = track.id;
     _widgetArtPath = '';
     try {
-      final bytes = await fetcher(track.id);
+      Uint8List? bytes;
+      final fetcher = artworkBytes;
+      if (fetcher != null) bytes = await fetcher(track.id);
+      if ((bytes == null || bytes.isEmpty) && _isHttpArtUrl(track.art)) {
+        bytes = await _downloadWidgetArt(track.art.trim());
+      }
       if (bytes == null || bytes.isEmpty) return '';
       final file = File('${Directory.systemTemp.path}/sonata_widget_art.img');
       await file.writeAsBytes(bytes, flush: true);
@@ -1986,6 +1993,29 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       return file.path;
     } catch (_) {
       return '';
+    }
+  }
+
+  static bool _isHttpArtUrl(String art) {
+    final lower = art.trim().toLowerCase();
+    return lower.startsWith('http://') || lower.startsWith('https://');
+  }
+
+  /// Downloads streamed-track artwork (best-effort, size-capped so a
+  /// huge cover cannot stall the publish path).
+  Future<Uint8List?> _downloadWidgetArt(String url) async {
+    try {
+      final response = await http.get<List<int>>(
+        url,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = response.data;
+      if (data == null || data.isEmpty || data.length > 2 * 1024 * 1024) {
+        return null;
+      }
+      return Uint8List.fromList(data);
+    } catch (_) {
+      return null;
     }
   }
 
