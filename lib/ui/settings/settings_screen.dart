@@ -41,6 +41,7 @@ import '../../audio/conductor.dart'
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
 import '../../data/backup.dart';
+import '../../data/repair/repair_bot.dart';
 import '../../data/db/repositories.dart';
 import '../../data/scrobble.dart';
 import '../../domain/track.dart' show Track;
@@ -412,6 +413,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   // Backup (wave 10).
   bool _backupBusy = false;
+
+  // Metadata repair bot (N8).
+  bool _repairBusy = false;
 
   Scrobbler? _ownScrobbler;
 
@@ -1219,8 +1223,132 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: const Icon(Icons.refresh),
           label: Text(_tr(arabic, 'Apply and rescan', 'تطبيق وإعادة المسح')),
         ),
+        SizedBox(height: tokens.spacingMd),
+        OutlinedButton.icon(
+          onPressed: _repairBusy ? null : () => _runRepairBot(arabic),
+          icon: _repairBusy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.healing_rounded),
+          label: Text(
+            _tr(
+              arabic,
+              'Repair metadata (MusicBrainz)',
+              'إصلاح البيانات الوصفية',
+            ),
+          ),
+        ),
+        Text(
+          _tr(
+            arabic,
+            'Uses stored MusicBrainz IDs to correct titles, artists and albums. Nothing changes without your confirmation.',
+            'يستخدم معرّفات MusicBrainz المحفوظة لتصحيح العناوين والفنانين والألبومات. لا شيء يتغيّر دون تأكيدك.',
+          ),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       ],
     );
+  }
+
+  /// Runs the MBID repair bot over the library, shows proposals for
+  /// confirmation, and applies accepted repairs to the database.
+  Future<void> _runRepairBot(bool arabic) async {
+    if (_repairBusy) return;
+    setState(() => _repairBusy = true);
+    try {
+      final tracks = ref.read(collectionProvider).value ?? const <Track>[];
+      final bot = RepairBot(http: ref.read(httpProvider));
+      final candidates = tracks.where(bot.isCandidate).length;
+      if (candidates == 0) {
+        if (!mounted) return;
+        _notice(
+          _tr(
+            arabic,
+            'No tracks with MusicBrainz IDs to repair',
+            'لا توجد مقاطع بمعرّفات MusicBrainz للإصلاح',
+          ),
+        );
+        return;
+      }
+      final proposals = await bot.scan(tracks);
+      if (!mounted) return;
+      if (proposals.isEmpty) {
+        _notice(
+          _tr(
+            arabic,
+            'All metadata already matches MusicBrainz',
+            'كل البيانات مطابقة لـ MusicBrainz',
+          ),
+        );
+        return;
+      }
+      final apply = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            _tr(arabic, 'Metadata repairs', 'إصلاحات البيانات الوصفية'),
+          ),
+          content: SizedBox(
+            width: 420,
+            height: 320,
+            child: ListView(
+              children: [
+                for (final proposal in proposals)
+                  ListTile(
+                    dense: true,
+                    title: Text(proposal.original.title),
+                    subtitle: Text(
+                      proposal.patches
+                          .map((p) => '${p.field}: "${p.from}" → "${p.to}"')
+                          .join('\n'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(
+                _tr(
+                  arabic,
+                  'Apply ${proposals.length} repairs',
+                  'تطبيق الإصلاحات',
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || apply != true) return;
+      await ref.read(trackRepositoryProvider).upsertAll([
+        for (final p in proposals) p.repaired,
+      ]);
+      ref.invalidate(collectionProvider);
+      if (!mounted) return;
+      _notice(
+        _tr(
+          arabic,
+          'Repaired ${proposals.length} tracks',
+          'تم إصلاح ${proposals.length} مقطع',
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        _notice(
+          _tr(arabic, 'Metadata repair failed', 'فشل إصلاح البيانات الوصفية'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _repairBusy = false);
+    }
   }
 
   // -- 5. Integrations -------------------------------------------------------
