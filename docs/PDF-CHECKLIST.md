@@ -88,7 +88,15 @@ below come from `screenrecord` frame-interval analysis instead
   guest CPU contention (audio decode + screenrecord encode on a
   2-vCPU emulator). Both stubs reverted; no app-side offender
   found, no code change shipped on this evidence.
-- **Cold start → Home:** ~2.7s (incl. probe overhead).
+- **Cold start → Home:** ~2.7s (incl. probe overhead);
+  `am start -W` TotalTime 2841ms (debug build, to first frame).
+- **Player-open transition:** Hero flight verified mid-animation
+  (artwork flies from the miniplayer into the full player over
+  the library; settled frame correct). Frame-interval stats in
+  the transition window are dominated by settled-state sparse
+  capture, not measurable jank.
+- **Seek responsiveness:** tap at ~75% of the seekbar lands
+  (position jumps to 51.6s of 64s) within one 0.45s poll.
 - **Tap → PLAYING (local track):** ~0.9s after the
   play-before-sound reorder (was 1.14s).
 - **Session restore:** phone cold start now restores the paused
