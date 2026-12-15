@@ -632,14 +632,25 @@ class DlnaCastSession {
   bool get isActive => currentTrack != null && currentUrl != null;
 
   /// Sets [trackUrl] (with DIDL-Lite metadata built from [track])
-  /// on the renderer and starts playback. The session only records
-  /// the track after both SOAP calls succeed.
-  Future<void> playTrack(String trackUrl, Track track) async {
+  /// on the renderer and starts playback. When [startAt] is given
+  /// (and positive), the renderer is seeked there between
+  /// SetAVTransportURI and Play — the cast-start handoff, so the
+  /// renderer picks up at the local playback position instead of
+  /// restarting the track. The session only records the track
+  /// after all SOAP calls succeed.
+  Future<void> playTrack(
+    String trackUrl,
+    Track track, {
+    Duration? startAt,
+  }) async {
     await client.setUri(
       device,
       trackUrl,
       didLMetadata(track, trackUrl: trackUrl),
     );
+    if (startAt != null && startAt > Duration.zero) {
+      await client.seek(device, startAt);
+    }
     await client.play(device);
     currentTrack = track;
     currentUrl = trackUrl;
@@ -648,9 +659,9 @@ class DlnaCastSession {
   /// Casts a device-local [track] by serving its file from this
   /// device over LAN HTTP (see [CastFileServer]) and handing the
   /// renderer that URL. Throws [StateError] for non-file tracks.
-  Future<void> playLocalTrack(Track track) async {
+  Future<void> playLocalTrack(Track track, {Duration? startAt}) async {
     final url = await fileServer.urlForTrack(track);
-    await playTrack(url.toString(), track);
+    await playTrack(url.toString(), track, startAt: startAt);
   }
 
   /// Releases the LAN file server (call when the picker/session is

@@ -86,10 +86,21 @@ void main() {
       );
       final session = DlnaCastSession(device, client: client);
       addTearDown(session.close);
-      await session.playLocalTrack(localTrack);
+      await session.playLocalTrack(
+        localTrack,
+        startAt: const Duration(seconds: 90),
+      );
 
       final castState = await fetchState();
       expect(castState['playing'], isTrue);
+      // Handoff: renderer seeked to 0:01:30 between SetURI and Play.
+      final actions = castState['actions'] as List;
+      expect(actions.sublist(actions.length - 3), [
+        'SetAVTransportURI',
+        'Seek',
+        'Play',
+      ]);
+      expect(castState['seekTarget'], '0:01:30');
       final servedUrl = castState['currentURI'] as String;
       expect(servedUrl, startsWith('http://'));
       expect(servedUrl, contains('/files/'));

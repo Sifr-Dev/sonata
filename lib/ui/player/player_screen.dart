@@ -1271,6 +1271,10 @@ class _CastButton extends StatefulWidget {
 class _CastButtonState extends State<_CastButton> {
   DlnaCastSession? _session;
 
+  /// Whether local playback was running when casting started —
+  /// stop-cast resumes locally at the renderer position only then.
+  bool _wasPlayingBeforeCast = false;
+
   @override
   void dispose() {
     unawaited(_session?.close());
@@ -1281,6 +1285,13 @@ class _CastButtonState extends State<_CastButton> {
     final session = _session;
     if (session != null) {
       final name = session.device.name;
+      Duration? resumeAt;
+      try {
+        final pos = await session.getPosition();
+        if (pos.duration > Duration.zero) resumeAt = pos.position;
+      } catch (_) {
+        // Renderer gone: stop-cast just clears state below.
+      }
       try {
         await session.stop();
         await session.close();
@@ -1294,8 +1305,20 @@ class _CastButtonState extends State<_CastButton> {
           _tr(widget.arabic, 'Stopped casting to $name', 'توقف البث إلى $name'),
         );
       }
+      // Hand back: seek local engine to where the renderer got to,
+      // and resume if casting interrupted playback.
+      if (resumeAt != null) {
+        try {
+          await widget.conductor.seek(resumeAt);
+          if (_wasPlayingBeforeCast) await widget.conductor.play();
+        } catch (_) {
+          // Local engine may have been restarted meanwhile.
+        }
+      }
+      _wasPlayingBeforeCast = false;
       return;
     }
+    _wasPlayingBeforeCast = widget.conductor.playing;
     final started = await showModalBottomSheet<DlnaCastSession>(
       context: context,
       builder: (_) =>
@@ -1356,9 +1379,13 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
     });
     try {
       final session = DlnaCastSession(device, client: _client);
+      // Cast-start handoff: renderer seeks to the local position
+      // before playing; local playback pauses once it succeeds.
+      final startAt = widget.conductor.engine.position;
+      final wasPlaying = widget.conductor.playing;
       if (CastFileServer.localFileFor(widget.track) != null) {
         // Local device file: serve it from this device over LAN HTTP.
-        await session.playLocalTrack(widget.track);
+        await session.playLocalTrack(widget.track, startAt: startAt);
       } else {
         final url = await resolveCastUrl(
           widget.track,
@@ -1376,7 +1403,14 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
           });
           return;
         }
-        await session.playTrack(url, widget.track);
+        await session.playTrack(url, widget.track, startAt: startAt);
+      }
+      if (wasPlaying) {
+        try {
+          await widget.conductor.pause();
+        } catch (_) {
+          // Renderer is already playing; local pause is best-effort.
+        }
       }
       if (!mounted) return;
       Navigator.pop(context, session);

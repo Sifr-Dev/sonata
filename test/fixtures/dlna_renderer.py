@@ -26,7 +26,7 @@ SERVICE_TYPE = "urn:schemas-upnp-org:service:AVTransport:1"
 UDN = "uuid:11111111-2222-3333-4444-555555555555"
 FRIENDLY_NAME = "Sonata Test Renderer"
 
-state = {"actions": [], "currentURI": None, "playing": False}
+state = {"actions": [], "currentURI": None, "playing": False, "seekTarget": None}
 lock = threading.Lock()
 
 DESC_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
@@ -115,6 +115,10 @@ class Handler(BaseHTTPRequestHandler):
                 uri_match = re.search(r"<CurrentURI>(.*?)</CurrentURI>", body, re.S)
                 if uri_match:
                     state["currentURI"] = uri_match.group(1)
+            elif action == "Seek":
+                target_match = re.search(r"<Target>(.*?)</Target>", body, re.S)
+                if target_match:
+                    state["seekTarget"] = target_match.group(1)
             elif action == "Play":
                 state["playing"] = True
             elif action in ("Stop", "Pause"):
