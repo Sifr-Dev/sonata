@@ -22,6 +22,7 @@ library;
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -37,7 +38,9 @@ import '../../data/cast/chromecast_client.dart';
 import '../../data/cast/dlna_client.dart';
 import '../../data/youtube/youtube_client.dart' show Chapter;
 import '../../domain/animated_art.dart';
+import '../../domain/miniplayer_style.dart';
 import '../../domain/track.dart';
+import '../../domain/wallpaper_prefs.dart';
 import '../profile/sonata_profile.dart';
 import '../widgets/cover.dart';
 import '../widgets/track_tile.dart' show currentIsArabic, isArabicLocaleValue;
@@ -210,10 +213,59 @@ class PlayerScreen extends ConsumerWidget {
 
     Widget withBackground(Widget child) {
       final background = _playerBackground(context, track, profile, layout);
-      if (background == null) return child;
+      // Phase 4 wallpaper layer: user-picked image (blur+dim)
+      // sits under the artwork/gradient backdrop.
+      Widget? wallpaper;
+      try {
+        final prefs = ref.read(prefsProvider);
+        final path = prefs.getString(WallpaperKeys.path);
+        if (path != null && path.isNotEmpty) {
+          final sigma = wallpaperBlurSigma(
+            clampWallpaperBlur(prefs.getDouble(WallpaperKeys.blur) ?? 0.5),
+          );
+          final dimAlpha = clampWallpaperDim(
+            prefs.getDouble(WallpaperKeys.dim) ?? 0.45,
+          );
+          wallpaper = Stack(
+            children: [
+              Positioned.fill(
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(
+                    sigmaX: sigma,
+                    sigmaY: sigma,
+                  ),
+                  child: Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: Container(
+                  color: Colors.black.withValues(alpha: dimAlpha),
+                ),
+              ),
+            ],
+          );
+        }
+      } catch (_) {
+        wallpaper = null;
+      }
+      if (background == null && wallpaper == null) return child;
+      // An explicit wallpaper replaces the artwork/gradient
+      // backdrop (otherwise it would be hidden beneath it).
+      if (wallpaper != null) {
+        return Stack(
+          children: [
+            Positioned.fill(child: wallpaper),
+            child,
+          ],
+        );
+      }
       return Stack(
         children: [
-          Positioned.fill(child: background),
+          Positioned.fill(child: background!),
           child,
         ],
       );
@@ -2374,6 +2426,17 @@ class MiniPlayer extends ConsumerWidget {
     final profile = _profileOf(ref);
     final track = conductor.current;
     if (track == null) return const SizedBox.shrink();
+    // Miniplayer variant (Settings → Appearance): minimal hides
+    // queue+next, standard hides queue, full shows everything.
+    final miniStyle = () {
+      try {
+        return MiniplayerStyle.fromStored(
+          ref.read(prefsProvider).getString(MiniplayerKeys.style),
+        );
+      } catch (_) {
+        return MiniplayerStyle.full;
+      }
+    }();
 
     final theme = Theme.of(context);
     final tokens = theme.extension<SonataTokens>() ?? SonataTokens.standard;
@@ -2453,22 +2516,24 @@ class MiniPlayer extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: _tr(arabic, 'Queue', 'قائمة الانتظار'),
-                      onPressed: () => _openRoute(
-                        context,
-                        '/queue',
-                        (_) => const QueueView(),
+                    if (miniStyle.showQueue)
+                      IconButton(
+                        tooltip: _tr(arabic, 'Queue', 'قائمة الانتظار'),
+                        onPressed: () => _openRoute(
+                          context,
+                          '/queue',
+                          (_) => const QueueView(),
+                        ),
+                        icon: const Icon(Icons.queue_music_rounded),
                       ),
-                      icon: const Icon(Icons.queue_music_rounded),
-                    ),
                     _PlayPauseButton(conductor, compact: true),
-                    IconButton(
-                      tooltip: _tr(arabic, 'Next', 'التالي'),
-                      onPressed: conductor.skipToNext,
-                      icon: const Icon(Icons.skip_next),
-                      iconSize: 28,
-                    ),
+                    if (miniStyle.showNext)
+                      IconButton(
+                        tooltip: _tr(arabic, 'Next', 'التالي'),
+                        onPressed: conductor.skipToNext,
+                        icon: const Icon(Icons.skip_next),
+                        iconSize: 28,
+                      ),
                     const SizedBox(width: 4),
                   ],
                 ),

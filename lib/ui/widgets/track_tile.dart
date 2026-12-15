@@ -66,14 +66,23 @@ SonataProfile currentProfile(WidgetRef ref) =>
 
 /// Subtitle for a track row: artist (or an "unknown artist" fallback),
 /// then `Live` for live streams or the formatted duration.
-String trackSubtitle(Track track, {bool arabic = false}) {
+/// [includeDuration]/[includeAlbum] are the tile-customization
+/// toggles from Settings → Library (defaults preserve the
+/// historical subtitle exactly).
+String trackSubtitle(
+  Track track, {
+  bool arabic = false,
+  bool includeDuration = true,
+  bool includeAlbum = false,
+}) {
   final parts = <String>[
     track.artist.trim().isNotEmpty
         ? track.artist
         : _tr(arabic, 'Unknown artist', 'فنان غير معروف'),
+    if (includeAlbum && track.album.trim().isNotEmpty) track.album.trim(),
     if (track.isLive)
       _tr(arabic, 'Live', 'مباشر')
-    else if (track.ms > 0)
+    else if (includeDuration && track.ms > 0)
       clockMs(track.ms),
   ];
   return parts.join(' · ');
@@ -252,6 +261,27 @@ bool tileFavouriteButtonVisible(WidgetRef ref) {
   }
 }
 
+/// Tile subtitle customization toggles (Settings → Library).
+bool tileShowDuration(WidgetRef ref) {
+  try {
+    return ref
+            .read(prefsProvider)
+            .getBool(TileCustomizationKeys.showDuration) ??
+        true;
+  } catch (_) {
+    return true;
+  }
+}
+
+bool tileShowAlbum(WidgetRef ref) {
+  try {
+    return ref.read(prefsProvider).getBool(TileCustomizationKeys.showAlbum) ??
+        false;
+  } catch (_) {
+    return false;
+  }
+}
+
 IconData swipeActionIcon(TileSwipeAction action) => switch (action) {
   TileSwipeAction.none => Icons.block_rounded,
   TileSwipeAction.playNext => Icons.queue_play_next_rounded,
@@ -397,7 +427,12 @@ class SongTile extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(
-        trackSubtitle(track, arabic: arabic),
+        trackSubtitle(
+          track,
+          arabic: arabic,
+          includeDuration: tileShowDuration(ref),
+          includeAlbum: tileShowAlbum(ref),
+        ),
         style: theme.textTheme.bodyMedium?.copyWith(
           color: isCurrent
               ? theme.colorScheme.primary

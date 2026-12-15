@@ -47,4 +47,6 @@ abstract final class TileCustomizationKeys {
   static const String swipeStart = 'tiles.swipeStart.v1';
   static const String swipeEnd = 'tiles.swipeEnd.v1';
   static const String showFavouriteButton = 'tiles.showFavourite.v1';
+  static const String showDuration = 'tiles.showDuration.v1';
+  static const String showAlbum = 'tiles.showAlbum.v1';
 }

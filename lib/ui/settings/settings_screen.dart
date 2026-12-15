@@ -45,8 +45,10 @@ import '../../data/backup.dart';
 import '../../data/repair/repair_bot.dart';
 import '../../data/db/repositories.dart';
 import '../../data/scrobble.dart';
+import '../../domain/miniplayer_style.dart';
 import '../../domain/swipe_actions.dart';
 import '../../domain/track.dart' show Track;
+import '../../domain/wallpaper_prefs.dart';
 import '../../domain/youtube_quality.dart';
 import '../../state.dart' show httpProvider;
 import '../jellyfin_settings.dart';
@@ -245,6 +247,15 @@ List<SettingsSectionMeta> filterSettingsSectionMetas(
   for (final s in sections)
     if (s.matchesQuery(query)) s,
 ];
+
+/// Display labels for the miniplayer-style dropdown.
+String miniplayerStyleLabel(MiniplayerStyle s, {required bool arabic}) =>
+    switch (s) {
+      MiniplayerStyle.minimal =>
+        arabic ? 'مصغّر (تشغيل فقط)' : 'Minimal (play only)',
+      MiniplayerStyle.standard => arabic ? 'قياسي' : 'Standard',
+      MiniplayerStyle.full => arabic ? 'كامل' : 'Full controls',
+    };
 
 /// Display labels for the streaming-quality dropdowns.
 String ytAudioQualityLabel(YtAudioQuality q, {required bool arabic}) =>
@@ -1120,6 +1131,107 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               _saveProfile(profile.copyWith(density: density)),
         ),
         gap,
+        _dropdown<MiniplayerStyle>(
+          label: _tr(arabic, 'Miniplayer style', 'أسلوب المشغّل المصغّر'),
+          subtitle: _tr(
+            arabic,
+            'How much transport furniture the miniplayer carries',
+            'مقدار أزرار التحكم في المشغّل المصغّر',
+          ),
+          value: MiniplayerStyle.fromStored(
+            ref.read(prefsProvider).getString(MiniplayerKeys.style),
+          ),
+          items: [
+            for (final s in MiniplayerStyle.values)
+              DropdownMenuItem<MiniplayerStyle>(
+                value: s,
+                child: Text(miniplayerStyleLabel(s, arabic: arabic)),
+              ),
+          ],
+          onChanged: (s) {
+            if (s == null) return;
+            unawaited(
+              ref.read(prefsProvider).setString(MiniplayerKeys.style, s.name),
+            );
+            setState(() {});
+          },
+        ),
+        gap,
+        Text(
+          _tr(arabic, 'Player wallpaper', 'خلفية المشغّل'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        miniGap,
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                ref.read(prefsProvider).getString(WallpaperKeys.path) == null
+                    ? _tr(arabic, 'No wallpaper chosen', 'لم يتم اختيار خلفية')
+                    : _tr(arabic, 'Wallpaper active', 'الخلفية مفعّلة'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            FilledButton.tonal(
+              onPressed: () async {
+                final picked = await FilePicker.pickFiles(
+                  type: FileType.image,
+                );
+                if (picked.isEmpty || !context.mounted) return;
+                final path = picked.first.path;
+                if (path == null || !context.mounted) return;
+                await ref
+                    .read(prefsProvider)
+                    .setString(WallpaperKeys.path, path);
+                if (mounted) setState(() {});
+              },
+              child: Text(_tr(arabic, 'Choose image', 'اختر صورة')),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: () async {
+                await ref.read(prefsProvider).remove(WallpaperKeys.path);
+                setState(() {});
+              },
+              child: Text(_tr(arabic, 'Clear', 'مسح')),
+            ),
+          ],
+        ),
+        miniGap,
+        _sliderRow(
+          label: _tr(arabic, 'Wallpaper blur', 'تمويه الخلفية'),
+          valueLabel:
+              '${((ref.read(prefsProvider).getDouble(WallpaperKeys.blur) ?? 0.5) * 100).round()}%',
+          value: clampWallpaperBlur(
+            ref.read(prefsProvider).getDouble(WallpaperKeys.blur) ?? 0.5,
+          ),
+          min: 0,
+          max: 1,
+          divisions: 10,
+          onChanged: (v) {
+            unawaited(ref.read(prefsProvider).setDouble(WallpaperKeys.blur, v));
+            setState(() {});
+          },
+          onChangeEnd: (_) {},
+        ),
+        _sliderRow(
+          label: _tr(arabic, 'Wallpaper dim', 'تعتيم الخلفية'),
+          valueLabel:
+              '${((ref.read(prefsProvider).getDouble(WallpaperKeys.dim) ?? 0.45) * 100).round()}%',
+          value: clampWallpaperDim(
+            ref.read(prefsProvider).getDouble(WallpaperKeys.dim) ?? 0.45,
+          ),
+          min: 0,
+          max: 0.9,
+          divisions: 9,
+          onChanged: (v) {
+            unawaited(ref.read(prefsProvider).setDouble(WallpaperKeys.dim, v));
+            setState(() {});
+          },
+          onChangeEnd: (_) {},
+        ),
+        gap,
         Text(
           _tr(arabic, 'Presets', 'الإعدادات الجاهزة'),
           style: Theme.of(context).textTheme.labelLarge,
@@ -1433,6 +1545,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ref
                   .read(prefsProvider)
                   .setBool(TileCustomizationKeys.showFavouriteButton, v),
+            );
+            setState(() {});
+          },
+        ),
+        SwitchListTile(
+          title: Text(
+            _tr(arabic, 'Duration in tile subtitle', 'المدة في وصف الصف'),
+          ),
+          value:
+              ref
+                  .read(prefsProvider)
+                  .getBool(TileCustomizationKeys.showDuration) ??
+              true,
+          onChanged: (v) {
+            unawaited(
+              ref
+                  .read(prefsProvider)
+                  .setBool(TileCustomizationKeys.showDuration, v),
+            );
+            setState(() {});
+          },
+        ),
+        SwitchListTile(
+          title: Text(
+            _tr(arabic, 'Album in tile subtitle', 'الألبوم في وصف الصف'),
+          ),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Adds the album name between artist and duration',
+              'يضيف اسم الألبوم بين الفنان والمدة',
+            ),
+          ),
+          value:
+              ref
+                  .read(prefsProvider)
+                  .getBool(TileCustomizationKeys.showAlbum) ??
+              false,
+          onChanged: (v) {
+            unawaited(
+              ref
+                  .read(prefsProvider)
+                  .setBool(TileCustomizationKeys.showAlbum, v),
             );
             setState(() {});
           },
