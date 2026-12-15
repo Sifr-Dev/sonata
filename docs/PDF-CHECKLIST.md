@@ -77,10 +77,17 @@ below come from `screenrecord` frame-interval analysis instead
   playing is smooth (p95 17.4ms, max 31ms, 0 intervals >50ms,
   identical on 2 and 4 cores). Bisects that changed nothing:
   MiniPlayer progress stubbed static, QueueView
-  `playbackProvider` watch removed. Library-while-playing
-  degrades mildly (p95 34ms vs 18.7ms paused) — emulator CPU
-  contention (audio decode + capture encode); no code change
-  justified without a real-device timeline.
+  `playbackProvider` watch removed.
+- **Library-while-playing attribution (bisected):** baseline
+  p95 34ms / 9.6% >33ms (vs 18.7ms paused). Stubbing MiniPlayer's
+  per-tick progress rebuild: p95 23.4ms / 2.7% >33ms (partial,
+  within run variance). Additionally stubbing Conductor
+  `_onPosition` per-tick work: p95 32.4ms / 3.3% — no further
+  gain, so neither MiniPlayer ticks nor conductor tick handling
+  is the dominant tax. Residual degradation is consistent with
+  guest CPU contention (audio decode + screenrecord encode on a
+  2-vCPU emulator). Both stubs reverted; no app-side offender
+  found, no code change shipped on this evidence.
 - **Cold start → Home:** ~2.7s (incl. probe overhead).
 - **Tap → PLAYING (local track):** ~0.9s after the
   play-before-sound reorder (was 1.14s).
