@@ -16,6 +16,8 @@ library;
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
 // ignore_for_file: deprecated_member_use
 
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -85,6 +87,11 @@ Future<void> main() async {
   } else {
     conductor = makeConductor();
   }
+
+  // Restore the persisted session queue (paused) without blocking
+  // first frame: restore resolves/loads in the background, and the
+  // generation guard in start() lets a user tap supersede it.
+  unawaited(conductor.restore().catchError((Object _) {}));
 
   runApp(
     ProviderScope(

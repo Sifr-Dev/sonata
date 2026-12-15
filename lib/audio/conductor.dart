@@ -488,9 +488,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     });
     if (!_queueGenerationCurrent(generation)) return;
     _engineQueueLoaded = true;
+    // Play first, sound right after (see start()).
+    if (!paused) await engine.play();
+    if (!_queueGenerationCurrent(generation)) return;
     await _applySoundForCurrent(force: true);
     if (!_queueGenerationCurrent(generation)) return;
-    if (!paused) await engine.play();
     _publish();
     _notify();
     _schedulePersistSession();
@@ -594,9 +596,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     }
     if (!_queueGenerationCurrent(generation)) return;
     _engineQueueLoaded = true;
-    await _applySoundForCurrent(force: true);
-    if (!_queueGenerationCurrent(generation)) return;
+    // Play before applying sound: audible start must not wait on the
+    // EQ/loudness platform round-trips (a few dozen ms of wrong EQ
+    // beats a second of silence). Sound follows immediately after.
     if (!paused) await engine.play();
+    if (!_queueGenerationCurrent(generation)) return;
+    await _applySoundForCurrent(force: true);
     if (!_queueGenerationCurrent(generation)) return;
     _publish();
     _notify();
