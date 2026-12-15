@@ -80,11 +80,7 @@ Future<void> main() async {
   if (defaultTargetPlatform == TargetPlatform.android) {
     conductor = await AudioService.init<Conductor>(
       builder: makeConductor,
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'app.sifrmusic.sonata.playback',
-        androidNotificationChannelName: 'Sonata',
-        androidNotificationOngoing: true,
-      ),
+      config: sonataNotificationConfig(prefs),
     );
   } else {
     conductor = makeConductor();

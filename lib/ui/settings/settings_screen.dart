@@ -31,7 +31,13 @@ import 'package:shared_preferences/shared_preferences.dart'
     show SharedPreferences;
 
 import '../../audio/conductor.dart'
-    show Conductor, kCrossfadeSecondsKey, kReplayGainEnabledKey;
+    show
+        Conductor,
+        kCrossfadeSecondsKey,
+        kNotifBadgeKey,
+        kNotifOngoingKey,
+        kNotifStopOnPauseKey,
+        kReplayGainEnabledKey;
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
 import '../../data/backup.dart';
@@ -388,6 +394,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _replayGain = true;
   bool _sponsorBlock = true;
 
+  // Notification customization (applied at AudioService.init).
+  bool _notifOngoing = true;
+  bool _notifBadge = false;
+  bool _notifStopOnPause = true;
+
   // Library scan filters (stored; see kSettingsExcludedFoldersKey doc).
   int _minMs = 0;
   int _minKb = 0;
@@ -427,6 +438,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _crossfadeSeconds = (prefs.getInt(kCrossfadeSecondsKey) ?? 0).clamp(0, 30);
     _replayGain = prefs.getBool(kReplayGainEnabledKey) ?? true;
     _sponsorBlock = prefs.getBool(kSponsorBlockPrefsKey) ?? true;
+    _notifOngoing = prefs.getBool(kNotifOngoingKey) ?? true;
+    _notifBadge = prefs.getBool(kNotifBadgeKey) ?? false;
+    _notifStopOnPause = prefs.getBool(kNotifStopOnPauseKey) ?? true;
     _excludedController.text = _readExcludedFolders(prefs);
     _minMs = prefs.getInt(kSettingsMinDurationMsKey) ?? 0;
     _minKb = prefs.getInt(kSettingsMinSizeKbKey) ?? 0;
@@ -1059,6 +1073,62 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           onChanged: (v) async {
             setState(() => _sponsorBlock = v);
             await ref.read(prefsProvider).setBool(kSponsorBlockPrefsKey, v);
+          },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _tr(arabic, 'Notification', 'الإشعارات'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        SwitchListTile(
+          title: Text(_tr(arabic, 'Ongoing notification', 'إشعار مستمر')),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Keep the media notification in the shade while paused (applies on next start)',
+              'إبقاء إشعار الوسائط في الظل أثناء الإيقاف (يُطبق عند التشغيل التالي)',
+            ),
+          ),
+          value: _notifOngoing,
+          onChanged: (v) async {
+            setState(() => _notifOngoing = v);
+            await ref.read(prefsProvider).setBool(kNotifOngoingKey, v);
+          },
+        ),
+        SwitchListTile(
+          title: Text(_tr(arabic, 'Notification badge', 'شارة الإشعارات')),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Show a badge on the app icon (applies on next start)',
+              'إظهار شارة على أيقونة التطبيق (يُطبق عند التشغيل التالي)',
+            ),
+          ),
+          value: _notifBadge,
+          onChanged: (v) async {
+            setState(() => _notifBadge = v);
+            await ref.read(prefsProvider).setBool(kNotifBadgeKey, v);
+          },
+        ),
+        SwitchListTile(
+          title: Text(
+            _tr(
+              arabic,
+              'Stop foreground on pause',
+              'إيقاف المقدمة عند الإيقاف المؤقت',
+            ),
+          ),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Let the service stop when paused (applies on next start)',
+              'السماح بتوقف الخدمة عند الإيقاف المؤقت (يُطبق عند التشغيل التالي)',
+            ),
+          ),
+          value: _notifStopOnPause,
+          onChanged: (v) async {
+            setState(() => _notifStopOnPause = v);
+            await ref.read(prefsProvider).setBool(kNotifStopOnPauseKey, v);
           },
         ),
       ],

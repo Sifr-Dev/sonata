@@ -70,6 +70,28 @@ export 'transitions.dart'
 /// refinement; v1 runs a single engine for the whole queue.
 typedef PlaybackEngineFactory = PlaybackEngine Function();
 
+/// Media-notification customization (Settings → Playback; applied
+/// at `AudioService.init`, so changes take effect on next launch).
+const String kNotifOngoingKey = 'notif.ongoing';
+const String kNotifBadgeKey = 'notif.badge';
+const String kNotifStopOnPauseKey = 'notif.stopOnPause';
+
+/// Builds the [AudioServiceConfig] from persisted notification
+/// prefs. Defaults preserve the historical behavior (ongoing
+/// foreground notification, no launcher badge, stop-on-pause).
+/// `ongoing` forces stop-on-pause on (fork assert).
+AudioServiceConfig sonataNotificationConfig(SharedPreferences prefs) {
+  final ongoing = prefs.getBool(kNotifOngoingKey) ?? true;
+  return AudioServiceConfig(
+    androidNotificationChannelId: 'app.sifrmusic.sonata.playback',
+    androidNotificationChannelName: 'Sonata',
+    androidNotificationOngoing: ongoing,
+    androidShowNotificationBadge: prefs.getBool(kNotifBadgeKey) ?? false,
+    androidStopForegroundOnPause:
+        ongoing || (prefs.getBool(kNotifStopOnPauseKey) ?? true),
+  );
+}
+
 const String kCrossfadeSecondsKey = 'crossfadeSeconds';
 const String kReplayGainEnabledKey = 'replayGainEnabled';
 const String kLoopModePrefsKey = 'loopMode';
