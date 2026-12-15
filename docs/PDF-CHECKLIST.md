@@ -87,6 +87,14 @@ below come from `screenrecord` frame-interval analysis instead
   guest CPU contention (audio decode + screenrecord encode on a
   2-vCPU emulator). Both stubs reverted; no app-side offender
   found, no code change shipped on this evidence.
+  **Profile-build re-measure:** Library-while-playing on a
+  `--profile` build is smooth during actual scrolling
+  (active window p95 18.0ms, 1.6% >33ms, max 84ms once) —
+  matching the paused debug numbers. Remaining >40ms intervals
+  cluster exclusively in the idle head and settled tail
+  (position-tick repaints at ~12Hz filling static screenrecord
+  time), i.e. debug-build overhead + capture artifact, not
+  app-side jank. No fix shipped; nothing to fix.
 - **Cold start → Home:** ~2.7s (incl. probe overhead);
   `am start -W` TotalTime 2841ms (debug build, to first frame).
   Profile build breakdown (temporary instrumentation, reverted):
