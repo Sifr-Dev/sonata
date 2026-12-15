@@ -90,6 +90,12 @@ below come from `screenrecord` frame-interval analysis instead
   found, no code change shipped on this evidence.
 - **Cold start → Home:** ~2.7s (incl. probe overhead);
   `am start -W` TotalTime 2841ms (debug build, to first frame).
+  Profile build breakdown (temporary instrumentation, reverted):
+  TotalTime 803–909ms, of which Dart bootstrap to first frame is
+  only ~172–205ms (prefs load 22–119ms, `AudioService.init`
+  72–131ms, runApp→first frame ~15–19ms); the remainder is
+  process/engine start. No app-side stall worth restructuring —
+  the debug number is JIT overhead, not app work.
 - **Player-open transition:** Hero flight verified mid-animation
   (artwork flies from the miniplayer into the full player over
   the library; settled frame correct). Frame-interval stats in
