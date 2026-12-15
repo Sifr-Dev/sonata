@@ -28,7 +28,7 @@ void main() {
       expect(p.shape.preset, SonataShapePreset.standard);
       expect(p.type.scale, SonataTypeScale.standard);
       expect(p.density, SonataDensity.comfortable);
-      expect(p.layout.nowPlaying, SonataNowPlayingLayout.classic);
+      expect(p.layout.nowPlaying, SonataNowPlayingLayout.oneHanded);
     });
 
     test('preset() lookup returns each named preset, unknown → brandPaper', () {
@@ -206,7 +206,7 @@ void main() {
       expect(p.color.mode, SonataColorMode.system);
       expect(p.shape.preset, SonataShapePreset.standard);
       expect(p.type.scale, SonataTypeScale.standard);
-      expect(p.layout.nowPlaying, SonataNowPlayingLayout.classic);
+      expect(p.layout.nowPlaying, SonataNowPlayingLayout.oneHanded);
       expect(p.density, SonataDensity.comfortable);
       expect(p.color.amoled, isFalse);
     });

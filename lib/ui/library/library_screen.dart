@@ -739,29 +739,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
     return Column(
       children: [
-        Padding(
-          padding: EdgeInsetsDirectional.fromSTEB(
-            tokens.spacingMd,
-            tokens.spacingSm,
-            tokens.spacingMd,
-            tokens.spacingXs,
-          ),
-          child: TextField(
-            controller: _searchController,
-            onChanged: _onSearchChanged,
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search_rounded),
-              hintText: _tr(arabic, 'Search your library', 'ابحث في مكتبتك'),
-              suffixIcon: activeQuery.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: _tr(arabic, 'Clear search', 'مسح البحث'),
-                      onPressed: _clearSearch,
-                      icon: const Icon(Icons.close_rounded),
-                    ),
+        if (filterLabel != null)
+          Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: tokens.spacingMd,
+              bottom: tokens.spacingSm,
+            ),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: InputChip(
+                label: Text(filterLabel),
+                onDeleted: _clearFilters,
+              ),
             ),
           ),
-        ),
+        if (loading && tracks.isEmpty && _searchResults == null)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else
+          Expanded(child: body),
         Padding(
           padding: EdgeInsetsDirectional.fromSTEB(
             tokens.spacingMd,
@@ -824,24 +819,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             ],
           ),
         ),
-        if (filterLabel != null)
-          Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: tokens.spacingMd,
-              bottom: tokens.spacingSm,
-            ),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: InputChip(
-                label: Text(filterLabel),
-                onDeleted: _clearFilters,
-              ),
+        Padding(
+          padding: EdgeInsetsDirectional.fromSTEB(
+            tokens.spacingMd,
+            tokens.spacingSm,
+            tokens.spacingMd,
+            tokens.spacingXs,
+          ),
+          child: TextField(
+            controller: _searchController,
+            onChanged: _onSearchChanged,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search_rounded),
+              hintText: _tr(arabic, 'Search your library', 'ابحث في مكتبتك'),
+              suffixIcon: activeQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: _tr(arabic, 'Clear search', 'مسح البحث'),
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
             ),
           ),
-        if (loading && tracks.isEmpty && _searchResults == null)
-          const Expanded(child: Center(child: CircularProgressIndicator()))
-        else
-          Expanded(child: body),
+        ),
       ],
     );
   }

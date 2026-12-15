@@ -307,6 +307,21 @@ String gestureActionLabel(String id, {required bool arabic}) => switch (id) {
   _ => id,
 };
 
+/// Display labels for the now-playing layout chips.
+String nowPlayingLayoutLabel(
+  SonataNowPlayingLayout v, {
+  required bool arabic,
+}) => switch (v) {
+  SonataNowPlayingLayout.classic => arabic ? 'كلاسيكي' : 'Classic',
+  SonataNowPlayingLayout.immersive => arabic ? 'غامر' : 'Immersive',
+  SonataNowPlayingLayout.lyricsFirst =>
+    arabic ? 'الكلمات أولاً' : 'Lyrics first',
+  SonataNowPlayingLayout.videoFirst => arabic ? 'الفيديو أولاً' : 'Video first',
+  SonataNowPlayingLayout.minimal => arabic ? 'مصغّر' : 'Minimal',
+  SonataNowPlayingLayout.driving => arabic ? 'قيادة' : 'Driving',
+  SonataNowPlayingLayout.oneHanded => arabic ? 'بيد واحدة' : 'One-handed',
+};
+
 /// Display labels for the app-icon dropdown.
 String appIconLabel(AppIconChoice c, {required bool arabic}) => switch (c) {
   AppIconChoice.standard => arabic ? 'قياسية' : 'Standard',
@@ -1223,6 +1238,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             profile.copyWith(
               layout: profile.layout.copyWith(playerBackground: v),
             ),
+          ),
+        ),
+        gap,
+        Text(
+          _tr(arabic, 'Player layout', 'تخطيط المشغّل'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        miniGap,
+        _chipRow<SonataNowPlayingLayout>(
+          options: SonataNowPlayingLayout.values,
+          selected: profile.layout.nowPlaying,
+          label: (v) => nowPlayingLayoutLabel(v, arabic: arabic),
+          onSelected: (v) => _saveProfile(
+            profile.copyWith(layout: profile.layout.copyWith(nowPlaying: v)),
           ),
         ),
         gap,

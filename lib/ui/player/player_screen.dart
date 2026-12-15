@@ -492,6 +492,43 @@ class PlayerScreen extends ConsumerWidget {
                     // fallback below applies.
                   }
 
+                  if (layout == SonataNowPlayingLayout.oneHanded) {
+                    // Super-Namida one-handed layout: artwork fitted
+                    // into the space above a bottom-anchored thumb
+                    // cluster (title/seek/transport/actions). Never
+                    // scrolls — every control stays in reach.
+                    return withBackground(
+                      Column(
+                        children: [
+                          Expanded(
+                            child: Center(
+                              child: LayoutBuilder(
+                                builder: (context, bc) {
+                                  final side = (bc.maxWidth - 56)
+                                      .clamp(96.0, 420.0)
+                                      .clamp(
+                                        96.0,
+                                        (bc.maxHeight - 16).clamp(96.0, 420.0),
+                                      )
+                                      .toDouble();
+                                  return artwork(side);
+                                },
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+                            child: _Controls(
+                              conductor,
+                              track,
+                              bigTransport: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
                   if (layout == SonataNowPlayingLayout.immersive) {
                     final size =
                         (wide ? box.maxWidth * 0.32 : box.maxWidth - 56)
@@ -938,10 +975,13 @@ void _showExpandedArtwork(BuildContext context, Track track) {
 /// Title/artist/info + seek + transport + action row shared by the
 /// classic, immersive and video layouts.
 class _Controls extends ConsumerWidget {
-  const _Controls(this.conductor, this.track);
+  const _Controls(this.conductor, this.track, {this.bigTransport = false});
 
   final Conductor conductor;
   final Track track;
+
+  /// Extra-large transport (one-handed layout).
+  final bool bigTransport;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -993,7 +1033,7 @@ class _Controls extends ConsumerWidget {
         if (conductor.failed) _FailedBanner(onRetry: conductor.play),
         if (!track.isLive) _Seek(conductor, track),
         const SizedBox(height: 14),
-        _TransportRow(conductor),
+        _TransportRow(conductor, big: bigTransport),
         const SizedBox(height: 14),
         _ActionRow(conductor, track),
       ],
@@ -1101,10 +1141,17 @@ class _LikeButton extends ConsumerWidget {
 /// Circular play/pause transport button; shows a spinner while the
 /// conductor resolves a stream and a retry affordance after failure.
 class _PlayPauseButton extends ConsumerWidget {
-  const _PlayPauseButton(this.conductor, {this.compact = false});
+  const _PlayPauseButton(
+    this.conductor, {
+    this.compact = false,
+    this.big = false,
+  });
 
   final Conductor conductor;
   final bool compact;
+
+  /// Extra-large thumb target (one-handed layout transport).
+  final bool big;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1117,10 +1164,21 @@ class _PlayPauseButton extends ConsumerWidget {
     final busy = conductor.resolving && !failed;
     final Widget icon;
     if (failed) {
-      icon = Icon(Icons.refresh, size: compact ? 22 : 34);
+      icon = Icon(
+        Icons.refresh,
+        size: big
+            ? 40
+            : compact
+            ? 22
+            : 34,
+      );
     } else if (busy) {
       icon = SizedBox.square(
-        dimension: compact ? 20 : 36,
+        dimension: big
+            ? 44
+            : compact
+            ? 20
+            : 36,
         child: CircularProgressIndicator(
           color: scheme.onPrimary,
           strokeWidth: 2,
@@ -1129,7 +1187,11 @@ class _PlayPauseButton extends ConsumerWidget {
     } else {
       icon = Icon(
         active ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        size: compact ? 23 : 42,
+        size: big
+            ? 48
+            : compact
+            ? 23
+            : 42,
       );
     }
     return IconButton.filled(
@@ -1138,8 +1200,11 @@ class _PlayPauseButton extends ConsumerWidget {
           : active
           ? _tr(arabic, 'Pause', 'إيقاف مؤقت')
           : _tr(arabic, 'Play', 'تشغيل'),
-      // One-handed floor for the compact (miniplayer) variant.
-      style: compact
+      // One-handed floors: compact (miniplayer) 56dp, big
+      // (one-handed layout transport) 68dp thumb targets.
+      style: big
+          ? IconButton.styleFrom(minimumSize: const Size(68, 68))
+          : compact
           ? IconButton.styleFrom(minimumSize: const Size(56, 56))
           : null,
       onPressed: failed || !active ? conductor.play : conductor.pause,
@@ -1150,9 +1215,12 @@ class _PlayPauseButton extends ConsumerWidget {
 
 /// Shuffle / previous / play-pause / next / repeat row.
 class _TransportRow extends ConsumerWidget {
-  const _TransportRow(this.conductor);
+  const _TransportRow(this.conductor, {this.big = false});
 
   final Conductor conductor;
+
+  /// Extra-large thumb targets (one-handed layout).
+  final bool big;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1179,13 +1247,13 @@ class _TransportRow extends ConsumerWidget {
             IconButton(
               tooltip: _tr(arabic, 'Previous', 'السابق'),
               onPressed: conductor.skipToPrevious,
-              icon: const Icon(Icons.skip_previous_rounded, size: 36),
+              icon: Icon(Icons.skip_previous_rounded, size: big ? 42 : 36),
             ),
-            _PlayPauseButton(conductor),
+            _PlayPauseButton(conductor, big: big),
             IconButton(
               tooltip: _tr(arabic, 'Next', 'التالي'),
               onPressed: conductor.skipToNext,
-              icon: const Icon(Icons.skip_next_rounded, size: 36),
+              icon: Icon(Icons.skip_next_rounded, size: big ? 42 : 36),
             ),
             IconButton(
               tooltip: loop == 2

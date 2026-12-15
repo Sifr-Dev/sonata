@@ -95,6 +95,12 @@ enum SonataNowPlayingLayout {
   videoFirst,
   minimal,
   driving,
+
+  /// Super-Namida one-handed layout: artwork fitted to the space
+  /// above a bottom-anchored thumb cluster (title, seek, transport,
+  /// actions) — never scrolls, everything within reach. Default
+  /// for new installs.
+  oneHanded,
 }
 
 /// Player background treatment behind the now-playing content.
@@ -485,7 +491,7 @@ class SonataTypeSettings {
 /// Layout section of [SonataProfile].
 class SonataLayoutSettings {
   const SonataLayoutSettings({
-    this.nowPlaying = SonataNowPlayingLayout.classic,
+    this.nowPlaying = SonataNowPlayingLayout.oneHanded,
     this.playerBackground = SonataPlayerBackground.none,
     this.gridExtent = 160,
   });
@@ -495,7 +501,7 @@ class SonataLayoutSettings {
       nowPlaying: _parseEnum(
         SonataNowPlayingLayout.values,
         json['nowPlaying'],
-        SonataNowPlayingLayout.classic,
+        SonataNowPlayingLayout.oneHanded,
       ),
       playerBackground: _parseEnum(
         SonataPlayerBackground.values,
