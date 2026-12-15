@@ -204,7 +204,7 @@ Future<void> runTvApp() async {
   final prefs = await SharedPreferences.getInstance();
 
   final http = Dio();
-  final youtube = YoutubeClient(http);
+  final youtube = YoutubeClient(http, prefs: prefs);
   final engine = JustAudioEngine();
 
   final tracks = DriftTrackRepository(database);

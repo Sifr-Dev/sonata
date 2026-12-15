@@ -17,6 +17,7 @@
 /// backend lands.
 library;
 
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -45,6 +46,7 @@ import '../../data/repair/repair_bot.dart';
 import '../../data/db/repositories.dart';
 import '../../data/scrobble.dart';
 import '../../domain/track.dart' show Track;
+import '../../domain/youtube_quality.dart';
 import '../../state.dart' show httpProvider;
 import '../jellyfin_settings.dart';
 import 'subsonic_settings.dart';
@@ -171,6 +173,11 @@ const List<SettingsSectionMeta> kSettingsSections = <SettingsSectionMeta>[
     titleEn: 'Backup',
     titleAr: 'النسخ الاحتياطي',
   ),
+  SettingsSectionMeta(
+    id: 'streaming',
+    titleEn: 'Streaming & quality',
+    titleAr: 'البث والجودة',
+  ),
   SettingsSectionMeta(id: 'about', titleEn: 'About', titleAr: 'حول التطبيق'),
 ];
 
@@ -183,6 +190,32 @@ List<SettingsSectionMeta> filterSettingsSectionMetas(
   for (final s in sections)
     if (s.matchesQuery(query)) s,
 ];
+
+/// Display labels for the streaming-quality dropdowns.
+String ytAudioQualityLabel(YtAudioQuality q, {required bool arabic}) =>
+    switch (q) {
+      YtAudioQuality.best => arabic ? 'الأفضل المتاح' : 'Best available',
+      YtAudioQuality.balanced =>
+        arabic ? 'متوازن (حتى 160 كيلوبت)' : 'Balanced (≤160 kbps)',
+      YtAudioQuality.dataSaver =>
+        arabic ? 'توفير البيانات (حتى 72 كيلوبت)' : 'Data saver (≤72 kbps)',
+      YtAudioQuality.lowest => arabic ? 'الأدنى المتاح' : 'Lowest available',
+    };
+
+String ytAudioCodecLabel(YtAudioCodec c, {required bool arabic}) => switch (c) {
+  YtAudioCodec.any => arabic ? 'أي ترميز' : 'Any codec',
+  YtAudioCodec.opus => arabic ? 'الأفضلية: Opus' : 'Prefer Opus',
+  YtAudioCodec.aac => arabic ? 'الأفضلية: AAC' : 'Prefer AAC',
+};
+
+String ytArtworkQualityLabel(YtArtworkQuality q, {required bool arabic}) =>
+    switch (q) {
+      YtArtworkQuality.original =>
+        arabic ? 'الأصلية (الأكبر)' : 'Original (largest)',
+      YtArtworkQuality.high => arabic ? 'عالية' : 'High',
+      YtArtworkQuality.medium => arabic ? 'متوسطة' : 'Medium',
+      YtArtworkQuality.low => arabic ? 'منخفضة' : 'Low',
+    };
 
 /// Parses the excluded-folders field: comma-separated, trimmed,
 /// empties dropped, duplicates removed (first occurrence wins).
@@ -556,6 +589,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       (
         meta: kSettingsSections[8],
+        body: _streamingSection(context, settings, arabic, tokens),
+      ),
+      (
+        meta: kSettingsSections[9],
         body: _aboutSection(context, settings, arabic, tokens),
       ),
     ];
@@ -2150,7 +2187,95 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  // -- 7. About --------------------------------------------------------------
+  // -- 8. Streaming & quality ---------------------------------------------
+
+  Widget _streamingSection(
+    BuildContext context,
+    SettingsState settings,
+    bool arabic,
+    SonataTokens tokens,
+  ) {
+    final prefs = ref.read(prefsProvider);
+    final gap = SizedBox(height: tokens.spacingSm);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _dropdown<YtAudioQuality>(
+          label: _tr(arabic, 'YouTube audio quality', 'جودة صوت يوتيوب'),
+          subtitle: _tr(
+            arabic,
+            'Applies to new plays and downloads; changing it refreshes cached streams',
+            'ينطبق على التشغيلات الجديدة والتنزيلات؛ تغييره يحدّث الروابط المخزّنة',
+          ),
+          value: YtAudioQuality.fromStored(
+            prefs.getString(YtQualityKeys.audioQuality),
+          ),
+          items: [
+            for (final q in YtAudioQuality.values)
+              DropdownMenuItem<YtAudioQuality>(
+                value: q,
+                child: Text(ytAudioQualityLabel(q, arabic: arabic)),
+              ),
+          ],
+          onChanged: (q) {
+            if (q == null) return;
+            unawaited(prefs.setString(YtQualityKeys.audioQuality, q.name));
+            setState(() {});
+          },
+        ),
+        gap,
+        _dropdown<YtAudioCodec>(
+          label: _tr(arabic, 'Preferred codec', 'الترميز المفضّل'),
+          subtitle: _tr(
+            arabic,
+            'Opus usually sounds best per bit; AAC for maximum device compatibility',
+            'Opus عادةً أفضل صوتاً لكل بت؛ وAAC لأعلى توافق مع الأجهزة',
+          ),
+          value: YtAudioCodec.fromStored(
+            prefs.getString(YtQualityKeys.audioCodec),
+          ),
+          items: [
+            for (final c in YtAudioCodec.values)
+              DropdownMenuItem<YtAudioCodec>(
+                value: c,
+                child: Text(ytAudioCodecLabel(c, arabic: arabic)),
+              ),
+          ],
+          onChanged: (c) {
+            if (c == null) return;
+            unawaited(prefs.setString(YtQualityKeys.audioCodec, c.name));
+            setState(() {});
+          },
+        ),
+        gap,
+        _dropdown<YtArtworkQuality>(
+          label: _tr(arabic, 'YouTube artwork quality', 'جودة غلاف يوتيوب'),
+          subtitle: _tr(
+            arabic,
+            'Resolution for thumbnails in search, Discover and the player',
+            'دقة الصور المصغّرة في البحث والاكتشاف والمشغّل',
+          ),
+          value: YtArtworkQuality.fromStored(
+            prefs.getString(YtQualityKeys.artworkQuality),
+          ),
+          items: [
+            for (final q in YtArtworkQuality.values)
+              DropdownMenuItem<YtArtworkQuality>(
+                value: q,
+                child: Text(ytArtworkQualityLabel(q, arabic: arabic)),
+              ),
+          ],
+          onChanged: (q) {
+            if (q == null) return;
+            unawaited(prefs.setString(YtQualityKeys.artworkQuality, q.name));
+            setState(() {});
+          },
+        ),
+      ],
+    );
+  }
+
+  // -- 9. About --------------------------------------------------------------
 
   Widget _aboutSection(
     BuildContext context,

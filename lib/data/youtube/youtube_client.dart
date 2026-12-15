@@ -33,8 +33,10 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kReleaseMode;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/track.dart';
+import '../../domain/youtube_quality.dart';
 import 'parsers.dart';
 
 /// Return types of [YoutubeClient.fetchSegments] /
@@ -48,11 +50,31 @@ Map<String, dynamic>? _jsonMap(dynamic value) =>
     value is Map ? value.map((k, v) => MapEntry('$k', v)) : null;
 
 class YoutubeClient {
-  YoutubeClient(this.http, {DateTime Function()? clock})
-    : _now = clock ?? DateTime.now;
+  YoutubeClient(
+    this.http, {
+    DateTime Function()? clock,
+    // Public param name differs from the private field by design.
+    // ignore: prefer_initializing_formals
+    SharedPreferences? prefs,
+  }) : _now = clock ?? DateTime.now,
+       // ignore: prefer_initializing_formals
+       _prefs = prefs;
 
   final Dio http;
   final DateTime Function() _now;
+  final SharedPreferences? _prefs;
+
+  /// User streaming preferences (see `domain/youtube_quality.dart`);
+  /// defaults apply when no prefs were injected (tests/desktop).
+  YtAudioQuality get audioQuality =>
+      YtAudioQuality.fromStored(_prefs?.getString(YtQualityKeys.audioQuality));
+
+  YtAudioCodec get audioCodec =>
+      YtAudioCodec.fromStored(_prefs?.getString(YtQualityKeys.audioCodec));
+
+  YtArtworkQuality get artworkQuality => YtArtworkQuality.fromStored(
+    _prefs?.getString(YtQualityKeys.artworkQuality),
+  );
 
   static const _apiKey = 'AIzaSyC9XL3jjL6WR8ghlx0YqKQVvGJUXhKgB4';
   static const _attemptTimeout = Duration(seconds: 8);
@@ -321,18 +343,31 @@ class YoutubeClient {
 
   // -- resolution chains ---------------------------------------------------------
 
-  /// Direct plain audio stream URL (itag 251/140 preferred), cached
-  /// for 2 h with concurrent calls deduped per videoId.
-  Future<String?> resolveAudio(String videoId) => _cachedResolve(
-    videoId,
-    _audioCache,
-    _audioInFlight,
-    () => _resolveAudioChain(videoId),
-  );
+  /// Direct plain audio stream URL honoring the user's quality +
+  /// codec preferences (itag 251/140 preferred at `best`), cached
+  /// for 2 h with concurrent calls deduped per videoId+quality —
+  /// the cache key includes the preferences so changing quality
+  /// never serves a stale downgraded URL.
+  Future<String?> resolveAudio(String videoId) {
+    final quality = audioQuality;
+    final codec = audioCodec;
+    return _cachedResolve(
+      '$videoId|${quality.name}|${codec.name}',
+      _audioCache,
+      _audioInFlight,
+      () => _resolveAudioChain(videoId, quality: quality, codec: codec),
+    );
+  }
 
-  Future<String?> _resolveAudioChain(String videoId) async {
+  Future<String?> _resolveAudioChain(
+    String videoId, {
+    required YtAudioQuality quality,
+    required YtAudioCodec codec,
+  }) async {
     final player = await _player(videoId);
-    final innerTubeUrl = player == null ? null : pickAudioUrl(player);
+    final innerTubeUrl = player == null
+        ? null
+        : pickAudioUrl(player, quality: quality, codec: codec);
     _log('resolveAudio innertube -> $innerTubeUrl');
     if (innerTubeUrl != null) return innerTubeUrl;
 
@@ -344,7 +379,9 @@ class YoutubeClient {
           options: _options(),
         );
         final data = _jsonMap(response.data);
-        final url = data == null ? null : pickAudioUrl(data);
+        final url = data == null
+            ? null
+            : pickAudioUrl(data, quality: quality, codec: codec);
         _log('resolveAudio invidious $base -> $url');
         if (url != null) return url;
       } catch (e) {
@@ -359,7 +396,9 @@ class YoutubeClient {
           options: _options(),
         );
         final data = _jsonMap(response.data);
-        final url = data == null ? null : pickPipedAudio(data);
+        final url = data == null
+            ? null
+            : pickPipedAudio(data, quality: quality, codec: codec);
         _log('resolveAudio piped $base -> $url');
         if (url != null) return url;
       } catch (e) {
@@ -406,9 +445,12 @@ class YoutubeClient {
   /// Maps a parser row onto `Track.youtubeRow`. Songs rows carry
   /// `artist`/`album`/`artUrl`; compact-video rows carry `author`
   /// instead of `artist` and no art (the factory synthesizes the
-  /// hqdefault thumbnail). Invalid videoIds are dropped here because
-  /// `Track.youtubeRow` itself accepts any string.
-  static Track? _trackFromRow(Map<String, dynamic> row) {
+  /// hqdefault thumbnail). Artwork is rewritten to the user's
+  /// quality preference (and the synthesized fallback honors it
+  /// instead of always using `hqdefault`). Invalid videoIds are
+  /// dropped here because `Track.youtubeRow` itself accepts any
+  /// string.
+  Track? _trackFromRow(Map<String, dynamic> row) {
     final videoId = row['videoId'] is String ? row['videoId'] as String : '';
     if (!isValidVideoId(videoId)) return null;
     String text(Object? value) => value is String ? value.trim() : '';
@@ -416,13 +458,24 @@ class YoutubeClient {
     var artist = text(row['artist']);
     if (artist.isEmpty) artist = text(row['author']);
     final length = (row['lengthSeconds'] as num?)?.toInt() ?? 0;
+    final quality = artworkQuality;
+    var artUrl = rewriteYtArtworkQuality(
+      text(row['artUrl'] ?? row['art']),
+      quality,
+    );
+    if (artUrl.isEmpty) {
+      artUrl = rewriteYtArtworkQuality(
+        'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+        quality,
+      );
+    }
     return Track.youtubeRow(
       videoId: videoId,
       title: title.isNotEmpty ? title : 'Unknown title',
       artist: artist.isNotEmpty ? artist : 'Unknown artist',
       album: text(row['album']),
       lengthSeconds: length > 0 ? length : 0,
-      artUrl: text(row['artUrl'] ?? row['art']),
+      artUrl: artUrl,
     );
   }
 

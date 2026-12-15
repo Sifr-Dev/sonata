@@ -36,7 +36,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/errors.dart';
-import '../../core/providers.dart' show settingsProvider;
+import '../../core/providers.dart' show prefsProvider, settingsProvider;
 import '../../core/theme/sonata_tokens.dart';
 import '../../data/catalog/catalog.dart' as catalog;
 import '../../data/youtube/youtube_client.dart';
@@ -188,7 +188,8 @@ String discoverFailureMessage(
 /// waves may override it. The conductor keeps its own instance from
 /// `main.dart` — this one is only used for [YoutubeClient.searchSongs].
 final discoverYoutubeClientProvider = Provider<YoutubeClient>(
-  (ref) => YoutubeClient(ref.watch(httpProvider)),
+  (ref) =>
+      YoutubeClient(ref.watch(httpProvider), prefs: ref.watch(prefsProvider)),
 );
 
 // ---------------------------------------------------------------------------

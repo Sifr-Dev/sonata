@@ -9,6 +9,8 @@ library;
 
 import 'dart:convert';
 
+import '../../domain/youtube_quality.dart';
+
 /// One SponsorBlock skip segment, offsets in milliseconds.
 typedef Segment = ({int start, int end, String uuid});
 
@@ -125,18 +127,83 @@ String? _highestBitrateUrl(Iterable<Map<String, dynamic>> candidates) {
   return bestUrl;
 }
 
+String? _lowestBitrateUrl(Iterable<Map<String, dynamic>> candidates) {
+  String? bestUrl;
+  var bestBitrate = 1 << 62;
+  for (final format in candidates) {
+    final url = _plainUrl(format);
+    if (url == null) continue;
+    final bitrate = _bitrateOf(format);
+    if (bitrate < bestBitrate) {
+      bestBitrate = bitrate;
+      bestUrl = url;
+    }
+  }
+  return bestUrl;
+}
+
+/// Preferred itags per codec preference, best first.
+List<int> _preferredAudioItags(YtAudioCodec codec) => switch (codec) {
+  YtAudioCodec.any => const [251, 141, 140],
+  YtAudioCodec.opus => const [251, 250, 249],
+  YtAudioCodec.aac => const [140, 141],
+};
+
+bool _matchesCodec(Map<String, dynamic> format, YtAudioCodec codec) {
+  final mime = (format['mimeType'] ?? format['mime'] ?? '')
+      .toString()
+      .toLowerCase();
+  return switch (codec) {
+    YtAudioCodec.any => true,
+    YtAudioCodec.opus => mime.contains('opus'),
+    YtAudioCodec.aac => mime.contains('aac') || mime.contains('mp4'),
+  };
+}
+
+/// Quality/codec-aware pick from an audio format pool. [quality]
+/// caps bitrate for balanced/dataSaver and inverts the search for
+/// lowest; [codec] narrows the pool first (falling back to all
+/// audio when nothing matches the requested codec).
+String? _pickAudioFromPool(
+  List<Map<String, dynamic>> audios,
+  YtAudioQuality quality,
+  YtAudioCodec codec,
+) {
+  if (audios.isEmpty) return null;
+  var pool = audios.where((f) => _matchesCodec(f, codec)).toList();
+  if (pool.isEmpty) pool = audios;
+  final preferred = _preferredAudioItags(codec);
+  switch (quality) {
+    case YtAudioQuality.best:
+      return _firstItagUrl(pool, preferred) ?? _highestBitrateUrl(pool);
+    case YtAudioQuality.lowest:
+      return _lowestBitrateUrl(pool);
+    case YtAudioQuality.balanced || YtAudioQuality.dataSaver:
+      final cap = quality.maxBitrate!;
+      final within = pool.where((f) => _bitrateOf(f) <= cap).toList();
+      final scoped = within.isEmpty ? pool : within;
+      return _firstItagUrl(scoped, preferred) ?? _highestBitrateUrl(scoped);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Format picking (Innertube player + Invidious shapes, Piped shapes).
 // ---------------------------------------------------------------------------
 
 /// Best plain audio URL from a player/Invidious payload: itag 251 (Opus)
 /// first, then 140 (AAC), then the highest-bitrate audio format.
-String? pickAudioUrl(Map<String, dynamic> playerJson) {
+/// [quality]/[codec] apply the user's streaming preferences (see
+/// `domain/youtube_quality.dart`); defaults preserve the historical
+/// best-pick behavior for existing callers/tests.
+String? pickAudioUrl(
+  Map<String, dynamic> playerJson, {
+  YtAudioQuality quality = YtAudioQuality.best,
+  YtAudioCodec codec = YtAudioCodec.any,
+}) {
   final audios = _formatPool(playerJson)
       .where((f) => _mimeStartsWith(f, 'audio/') && _plainUrl(f) != null)
       .toList();
-  if (audios.isEmpty) return null;
-  return _firstItagUrl(audios, const [251, 140]) ?? _highestBitrateUrl(audios);
+  return _pickAudioFromPool(audios, quality, codec);
 }
 
 /// Preferred video URL from a player payload: muxed 18, then 22, then
@@ -149,8 +216,13 @@ String? pickVideoUrl(Map<String, dynamic> playerJson) {
   return _firstItagUrl(videos, const [18, 22, 136, 135]);
 }
 
-/// Highest-bitrate plain audio URL from a Piped `/streams` payload.
-String? pickPipedAudio(Map<String, dynamic> streamsJson) {
+/// Plain audio URL from a Piped `/streams` payload, honoring the
+/// user's [quality]/[codec] preferences (defaults: best).
+String? pickPipedAudio(
+  Map<String, dynamic> streamsJson, {
+  YtAudioQuality quality = YtAudioQuality.best,
+  YtAudioCodec codec = YtAudioCodec.any,
+}) {
   final audios = <Map<String, dynamic>>[];
   final raw = streamsJson['audioStreams'];
   if (raw is List) {
@@ -162,7 +234,33 @@ String? pickPipedAudio(Map<String, dynamic> streamsJson) {
       audios.add(map);
     }
   }
-  return audios.isEmpty ? null : _highestBitrateUrl(audios);
+  return _pickAudioFromPool(audios, quality, codec);
+}
+
+/// Rewrites a YouTube artwork URL to [quality]'s size: i.ytimg
+/// size segments (`maxresdefault`/`sddefault`/`hqdefault`/
+/// `mqdefault`/`default`) and googleusercontent `=w…-h…` params.
+/// [YtArtworkQuality.original] and non-YouTube URLs pass through
+/// unchanged (parser output is already the largest available).
+String rewriteYtArtworkQuality(String url, YtArtworkQuality quality) {
+  if (url.isEmpty || quality == YtArtworkQuality.original) return url;
+  final ytimgSize = quality.ytimgSize;
+  if (ytimgSize != null && url.contains('i.ytimg.com/vi/')) {
+    return url.replaceFirstMapped(
+      RegExp(
+        r'/(?:maxresdefault|sddefault|hqdefault|mqdefault|default)(\.jpg)',
+      ),
+      (m) => '/$ytimgSize${m[1]}',
+    );
+  }
+  final width = quality.googleArtWidth;
+  if (width != null && url.contains('googleusercontent.com')) {
+    return url.replaceFirstMapped(
+      RegExp(r'=w\d+(?:-h\d+)?'),
+      (m) => '=w$width-h$width',
+    );
+  }
+  return url;
 }
 
 /// Muxed video URL from a Piped `/streams` payload: itag 18, then 22.

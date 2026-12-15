@@ -1,0 +1,114 @@
+# Super-Namida rebuild plan
+
+Directive (2026-12-15): scrap the current UI, rebuild Sonata as a
+one-handed, fluid Material 3 super MP3 player that matches Namida's
+feature/customization surface and exceeds it on audiophile control —
+full offline + online/self-provided control, a dedicated settings
+page per feature area, maximum customizability, and no silent
+quality downgrades (the old build hardcoded stream/artwork quality
+with no user control).
+
+Reference inventory: Namida source (`/home/sifr/namida-src`, cloned
+for study) exposes 223+ titled settings entries across 8 categories
+(Theme, Customization, Playback, Indexer, YouTube, Extras,
+Advanced, Backup) plus per-feature pages the old Sonata lacked:
+lyrics editor, party mode, queues page, smart playlists, artists
+map, moods/tags, signal-path sheet, and a 2,100-line draggable
+parametric EQ curve editor.
+
+## What survives the scrap
+
+Backend foundations that already meet or beat the bar stay:
+Drift library/FTS, `PlaybackEngine`+Conductor queue/shuffle/
+transitions, Innertube YouTube client (now quality-aware, see
+Phase 1), catalog servers, DLNA/Chromecast casting with multicast
+lock, downloads, repair bot, encrypted backup, taste learner,
+home-widget/QS tile, EN/AR localization.
+
+## Phase 1 — Quality control (this wave)
+
+- `lib/domain/youtube_quality.dart`: typed preferences —
+  audio quality (Best/Balanced ≤160k/Data saver ≤72k/Lowest),
+  preferred codec (Any/Opus/AAC), artwork quality
+  (Original/High/Medium/Low) with prefs keys + tolerant parsing.
+- `parsers.dart`: `pickAudioUrl`/`pickPipedAudio` take the
+  preferences (defaults preserve prior best-pick behavior);
+  `rewriteYtArtworkQuality` upgrades/downgrades i.ytimg size
+  segments and googleusercontent `w/h` params.
+- `YoutubeClient`: reads prefs, cache keys include quality+codec
+  (changing quality never serves a stale low-quality URL),
+  search/discover artwork rewritten to the chosen quality and the
+  synthesized fallback thumbnail honors it instead of always
+  `hqdefault`.
+- Settings hub gains a **Streaming & quality** section (audio
+  quality, codec, artwork quality dropdowns, EN/AR).
+
+## Phase 2 — Settings architecture (per-feature pages)
+
+Replace the 2,186-line monolithic settings screen with a hub +
+dedicated subpages, one per feature area, each owning its keys
+(search jumps to the owning page, modified/reset per page à la
+Namida's `SettingEntry` model):
+
+Appearance & Theme · Player & Miniplayer · Queue · Lyrics ·
+Sound & EQ · Streaming & Quality · Library & Indexer · Cast &
+Devices · Notifications & Widget · Gestures & Shortcuts ·
+Integrations · Backup & Data · Advanced.
+
+Shared primitives: switch tile, slider row, dropdown tile,
+chip row, color/artwork-scope pickers, per-page reset-to-default.
+
+## Phase 3 — One-handed fluid UI (scrap current surfaces)
+
+Design rules: everything reachable lives in the bottom two-thirds;
+60dp+ targets; transport anchored low; primary actions thumb-zone;
+swipe-first (track tile swipe actions are configurable), pull-down
+dismiss, overscroll glow. Surfaces rebuilt on these rules:
+
+- Shell: bottom nav (thumb) + big draggable miniplayer with
+  expanded/minimized variants and artwork-color glow.
+- Home: customizable section stack (enable/disable/reorder
+  shelves), staggered album grid option, squared/list thumbnails.
+- Library: track/album tiles with configurable rows (track
+  number, date badge, third-row fields, favourite icon,
+  separators), swipe actions left/right, sort/group/filter.
+- Player: background modes (artwork blur/glow, visualizer,
+  lyrics-fullscreen, plain), artwork gestures (tap/long-press/
+  double-tap actions), party mode, waveform seekbar.
+- Queue: named queues page, infinity queue, drag reorder.
+
+## Phase 4 — Customization engine (Namida parity+)
+
+Profile-driven (persisted `sonata.profile.v2`, schema-versioned):
+border-radius multiplier, font scale, tile row/height/thumbnail
+options, miniplayer style variants, seasonal/effect backgrounds,
+wallpaper + blur/dim, app-icon choices, artwork gestures mapping,
+home-screen widget variants, lyrics styling/effects, vibration
+patterns, search cleanup, romanization toggle.
+
+## Phase 5 — Audiophile super-charge
+
+- True parametric EQ surface (draggable nodes, per-band
+  freq/gain/Q, curve readout) fitted/applied honestly per
+  platform limits, plus AutoEQ import (done), per-output
+  profiles (done), signal-path sheet (codec/rate/bit-depth per
+  track + output device — extend hi-res output probe).
+- Playback behaviors à la carte: gapless, crossfade curves,
+  fade on play/pause, skip-silence, normalize (ReplayGain +
+  loudness), volume-zero/interruption/device-connect policies,
+  seek-step sizes, listen-count thresholds.
+
+## Phase 6 — Content super-charge
+
+Lyrics editor (offset/timeline editing, embedded-first priority,
+save locations), smart playlists, artists map, moods/tags,
+party/queue sharing, YouTube account-less personalization
+controls (mixes/shorts visibility, download metadata tagging),
+server browsing parity (Subsonic/Jellyfin/Navidrome-class).
+
+## Verification per phase
+
+Unit/widget tests per wave, audio/quality behavior proven with
+fake-format fixtures, emulator screenshots per surface (light EN +
+dark AR), full analyze+test gates, Beta asset refreshed in place
+only (no new releases until 1.0 per standing policy).

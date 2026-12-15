@@ -23,7 +23,9 @@ void main() {
       expect(ids.indexOf('subsonic'), ids.indexOf('jellyfin') + 1);
       expect(ids.indexOf('integrations'), ids.indexOf('subsonic') + 1);
       expect(ids.indexOf('backup'), ids.indexOf('integrations') + 1);
-      expect(ids.indexOf('about'), ids.indexOf('backup') + 1);
+      // Streaming & quality (super-namida wave) sits before About.
+      expect(ids.indexOf('streaming'), ids.indexOf('backup') + 1);
+      expect(ids.indexOf('about'), ids.indexOf('streaming') + 1);
     });
 
     test('filterSettingsSectionMetas finds them by EN/AR titles', () {
@@ -36,6 +38,8 @@ void main() {
       expect(ids('backup'), ['backup']);
       expect(ids('النسخ الاحتياطي'), ['backup']);
       expect(ids('نسخ'), ['backup']);
+      expect(ids('streaming'), ['streaming']);
+      expect(ids('الجودة'), ['streaming']);
     });
   });
 
