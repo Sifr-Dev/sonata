@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -73,6 +76,47 @@ open class MainActivity : AudioServiceActivity() {
     // channel ("takePendingAction" pull + "widgetAction" push).
     private var pendingWidgetAction: String? = null
     private var widgetChannel: MethodChannel? = null
+
+    // Audio-output routing for per-output sound profiles: pushes
+    // "routeChanged" (wired/bluetooth/usb/speaker/other) to Dart on
+    // the "sonata/audioRoute" channel whenever the output set changes.
+    private var audioRouteChannel: MethodChannel? = null
+    private var lastRouteType: String? = null
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            pushAudioRoute()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            pushAudioRoute()
+        }
+    }
+
+    private fun currentOutputType(): String {
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return "other"
+        val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        fun has(type: Int): Boolean = devices.any { it.type == type }
+        return when {
+            has(AudioDeviceInfo.TYPE_WIRED_HEADPHONES) ||
+                has(AudioDeviceInfo.TYPE_WIRED_HEADSET) -> "wired"
+            has(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) -> "bluetooth"
+            has(AudioDeviceInfo.TYPE_USB_HEADSET) ||
+                has(AudioDeviceInfo.TYPE_USB_DEVICE) -> "usb"
+            has(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) -> "speaker"
+            else -> "other"
+        }
+    }
+
+    private fun pushAudioRoute() {
+        val type = currentOutputType()
+        if (type == lastRouteType) return
+        lastRouteType = type
+        try {
+            audioRouteChannel?.invokeMethod("routeChanged", type)
+        } catch (_: Exception) {
+            // Dart side not ready yet; currentRoute pull covers startup.
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -167,6 +211,28 @@ open class MainActivity : AudioServiceActivity() {
                 }
         // A cold-start action captured before the engine existed is
         // delivered by Dart's takePendingAction pull — nothing to push.
+
+        // Audio-route channel: Dart pulls "currentRoute" at startup
+        // and receives "routeChanged" pushes on output changes.
+        audioRouteChannel =
+            MethodChannel(engine.dartExecutor.binaryMessenger, "sonata/audioRoute")
+                .also { channel ->
+                    channel.setMethodCallHandler { call, result ->
+                        when (call.method) {
+                            "currentRoute" -> result.success(currentOutputType())
+                            else -> result.notImplemented()
+                        }
+                    }
+                }
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                am.registerAudioDeviceCallback(audioDeviceCallback, null)
+                lastRouteType = currentOutputType()
+            } catch (t: Throwable) {
+                Log.w(TAG, "audio route callback registration failed", t)
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(

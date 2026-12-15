@@ -106,6 +106,7 @@ Future<void> main() async {
   // bridged over the "sonata/widget" channel (cold-start pull +
   // warm push). Route them to the conductor; never throw.
   _wireWidgetActions(conductor);
+  wireAudioRouteChannel(conductor);
 }
 
 /// Routes one home-widget action (`play_pause` / `next`) to

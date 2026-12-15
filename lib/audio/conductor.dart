@@ -26,6 +26,7 @@ import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -73,6 +74,10 @@ typedef PlaybackEngineFactory = PlaybackEngine Function();
 
 /// Media-notification customization (Settings → Playback; applied
 /// at `AudioService.init`, so changes take effect on next launch).
+/// Per-output sound profiles: JSON `{output: presetName}` applied
+/// automatically when the audio output route changes.
+const String kOutputProfilesKey = 'sound.outputProfiles.v1';
+
 const String kNotifOngoingKey = 'notif.ongoing';
 const String kNotifBadgeKey = 'notif.badge';
 const String kNotifStopOnPauseKey = 'notif.stopOnPause';
@@ -163,6 +168,26 @@ String youtubeVideoIdFor(Track track) {
   return '';
 }
 
+/// Wires the native `sonata/audioRoute` channel (registered in
+/// `MainActivity`) to [conductor]: applies the current route once
+/// at startup, then on every output change. Never throws.
+void wireAudioRouteChannel(Conductor conductor) {
+  const channel = MethodChannel('sonata/audioRoute');
+  channel.setMethodCallHandler((call) async {
+    if (call.method == 'routeChanged') {
+      await conductor.applyRouteProfile('${call.arguments}');
+    }
+  });
+  unawaited(() async {
+    try {
+      final route = await channel.invokeMethod<String>('currentRoute');
+      if (route != null) await conductor.applyRouteProfile(route);
+    } catch (_) {
+      // No native side (tests/desktop): route profiles unavailable.
+    }
+  }());
+}
+
 class Conductor extends BaseAudioHandler with QueueHandler {
   Conductor({
     required this.tracksRepo,
@@ -197,6 +222,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       playlists: playlists,
       listens: listens,
     );
+    _outputProfiles = _loadOutputProfiles(prefs);
     _crossfadeSeconds = (prefs.getInt(kCrossfadeSecondsKey) ?? 0).clamp(0, 30);
     _loopModeIndex = (prefs.getInt(kLoopModePrefsKey) ?? 0).clamp(0, 2);
     _shuffleOn = prefs.getBool(kShufflePrefsKey) ?? false;
@@ -240,6 +266,52 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   /// Whether a cast session is currently attached.
   bool get isCasting => castSession != null;
+
+  /// Per-output preset mapping (`wired`/`bluetooth`/`usb`/`speaker`
+  /// → preset name), persisted under [kOutputProfilesKey].
+  Map<String, String> _outputProfiles = const {};
+
+  /// Current output-profile mapping (unmodifiable copy).
+  Map<String, String> get outputProfiles => Map.unmodifiable(_outputProfiles);
+
+  static Map<String, String> _loadOutputProfiles(SharedPreferences prefs) {
+    try {
+      final raw = prefs.getString(kOutputProfilesKey);
+      if (raw == null || raw.isEmpty) return const {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return {
+        for (final e in decoded.entries)
+          if (e.value is String && (e.value as String).isNotEmpty)
+            '${e.key}': e.value as String,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Maps [output] (`wired`/`bluetooth`/`usb`/`speaker`) to the
+  /// preset applied when that output becomes active; null clears.
+  Future<void> setOutputProfile(String output, String? presetName) async {
+    final next = Map<String, String>.of(_outputProfiles);
+    if (presetName == null || presetName.isEmpty) {
+      next.remove(output);
+    } else {
+      next[output] = presetName;
+    }
+    _outputProfiles = next;
+    await prefs.setString(kOutputProfilesKey, jsonEncode(next));
+    _notify();
+  }
+
+  /// Applies the preset mapped to [output] (no-op when unmapped or
+  /// the preset no longer exists). Called by the native audio-route
+  /// bridge on output changes and once at startup.
+  Future<void> applyRouteProfile(String output) async {
+    final name = _outputProfiles[output];
+    if (name == null) return;
+    await applySoundPreset(name);
+  }
 
   /// Attaches [session] as the transport target (cast start).
   void attachCastSession(

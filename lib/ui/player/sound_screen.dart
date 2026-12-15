@@ -1153,6 +1153,77 @@ class _SoundScreenState extends ConsumerState<SoundScreen> {
                 ],
               ),
 
+              // --- Per-output profiles (applied on route change) ---
+              _sectionHeader(
+                context,
+                _tr(arabic, 'Output profiles', 'ملفات تعريف الإخراج'),
+              ),
+              Text(
+                _tr(
+                  arabic,
+                  'Applied automatically when the audio output changes.',
+                  'يُطبَّق تلقائياً عند تغيّر إخراج الصوت.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              for (final output in const [
+                'wired',
+                'bluetooth',
+                'usb',
+                'speaker',
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _tr(
+                            arabic,
+                            switch (output) {
+                              'wired' => 'Wired',
+                              'bluetooth' => 'Bluetooth',
+                              'usb' => 'USB',
+                              _ => 'Speaker',
+                            },
+                            switch (output) {
+                              'wired' => 'سلكي',
+                              'bluetooth' => 'بلوتوث',
+                              'usb' => 'USB',
+                              _ => 'مكبر الصوت',
+                            },
+                          ),
+                        ),
+                      ),
+                      DropdownButton<String?>(
+                        value: () {
+                          final mapped = conductor.outputProfiles[output];
+                          return conductor.presets.any((p) => p.name == mapped)
+                              ? mapped
+                              : null;
+                        }(),
+                        hint: const Text('—'),
+                        items: [
+                          DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text(_tr(arabic, 'None', 'لا شيء')),
+                          ),
+                          for (final preset in conductor.presets)
+                            DropdownMenuItem<String?>(
+                              value: preset.name,
+                              child: Text(preset.name),
+                            ),
+                        ],
+                        onChanged: (name) {
+                          conductor.setOutputProfile(output, name);
+                          setState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+
               // --- Playback behaviour ---
               _sectionHeader(context, _tr(arabic, 'Playback', 'التشغيل')),
               Text(

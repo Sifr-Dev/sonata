@@ -241,6 +241,7 @@ Future<void> runTvApp() async {
   // Restore the persisted session queue paused (main() does not do
   // this today — see the file header).
   await conductor.restore();
+  wireAudioRouteChannel(conductor);
 
   final overrides = [
     appDatabaseProvider.overrideWithValue(database),

@@ -869,6 +869,36 @@ void main() {
       expect(engine.playCalls, playsBefore + 1);
     });
 
+    test('output profiles persist and apply on route change', () async {
+      final a = _device(1);
+      await conductor.start([a], 0);
+      await _pump();
+
+      await conductor.savePreset(
+        'Bathroom',
+        const SoundSettings(eqEnabled: true, eqGains: [6, 3, 0, -3, -6]),
+      );
+      await conductor.setOutputProfile('speaker', 'Bathroom');
+      expect(conductor.outputProfiles['speaker'], 'Bathroom');
+      expect(prefs.getString(kOutputProfilesKey), contains('Bathroom'));
+
+      await conductor.applyRouteProfile('speaker');
+      await _pump();
+      expect(conductor.globalSound.eqEnabled, isTrue);
+      expect(conductor.globalSound.eqGains, [6.0, 3.0, 0.0, -3.0, -6.0]);
+
+      // Unmapped output: no-op.
+      await conductor.applyRouteProfile('bluetooth');
+      expect(conductor.globalSound.eqGains, [6.0, 3.0, 0.0, -3.0, -6.0]);
+
+      // Clearing the mapping persists and stops future applies.
+      await conductor.setOutputProfile('speaker', null);
+      expect(conductor.outputProfiles.containsKey('speaker'), isFalse);
+      await conductor.setGlobalSound(const SoundSettings());
+      await conductor.applyRouteProfile('speaker');
+      expect(conductor.globalSound.eqGains, isEmpty);
+    });
+
     test(
       'queue edits keep conductor + engine order in sync and persist',
       () async {
