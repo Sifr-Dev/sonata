@@ -1249,11 +1249,11 @@ class _ActionRow extends ConsumerWidget {
 
 /// DLNA cast toggle in the action row (always visible). First tap
 /// opens the device picker; while a session is active the button is
-/// tinted and a second tap stops the renderer. v1 casts only tracks
-/// with a LAN-reachable http(s) URL (see `resolveCastUrl` in
-/// `dlna_client.dart`); local device files need a future local-HTTP
-/// serving wave. Local playback is not paused when casting starts
-/// (position-sync handoff is a follow-up).
+/// tinted and a second tap stops the renderer. Streamed tracks cast
+/// via their http(s) URL (`resolveCastUrl`); local device files are
+/// served from this device over LAN HTTP (`CastFileServer`).
+/// Local playback is not paused when casting starts (position-sync
+/// handoff is a follow-up).
 class _CastButton extends StatefulWidget {
   const _CastButton(this.conductor, this.track, this.arabic);
 
@@ -1271,12 +1271,19 @@ class _CastButton extends StatefulWidget {
 class _CastButtonState extends State<_CastButton> {
   DlnaCastSession? _session;
 
+  @override
+  void dispose() {
+    unawaited(_session?.close());
+    super.dispose();
+  }
+
   Future<void> _onPressed() async {
     final session = _session;
     if (session != null) {
       final name = session.device.name;
       try {
         await session.stop();
+        await session.close();
       } catch (_) {
         // Renderer may already be gone; clearing local state anyway.
       }
@@ -1348,30 +1355,29 @@ class _CastPickerSheetState extends State<_CastPickerSheet> {
       _error = null;
     });
     try {
-      final url = await resolveCastUrl(
-        widget.track,
-        youtubeResolver: widget.conductor.youtube.resolveAudio,
-      );
-      if (!mounted) return;
-      if (url == null) {
-        setState(() {
-          _busy = null;
-          _error = widget.track.source == TrackSource.device
-              ? _tr(
-                  widget.arabic,
-                  'Only streamed tracks can be cast in v1',
-                  'في الإصدار 1 لا يمكن بث إلا المقطوعات المتدفقة',
-                )
-              : _tr(
-                  widget.arabic,
-                  'Could not resolve a stream URL for this track',
-                  'تعذر الحصول على رابط بث لهذا المقطع',
-                );
-        });
-        return;
-      }
       final session = DlnaCastSession(device, client: _client);
-      await session.playTrack(url, widget.track);
+      if (CastFileServer.localFileFor(widget.track) != null) {
+        // Local device file: serve it from this device over LAN HTTP.
+        await session.playLocalTrack(widget.track);
+      } else {
+        final url = await resolveCastUrl(
+          widget.track,
+          youtubeResolver: widget.conductor.youtube.resolveAudio,
+        );
+        if (!mounted) return;
+        if (url == null) {
+          setState(() {
+            _busy = null;
+            _error = _tr(
+              widget.arabic,
+              'Could not resolve a stream URL for this track',
+              'تعذر الحصول على رابط بث لهذا المقطع',
+            );
+          });
+          return;
+        }
+        await session.playTrack(url, widget.track);
+      }
       if (!mounted) return;
       Navigator.pop(context, session);
     } on DlnaException catch (e) {

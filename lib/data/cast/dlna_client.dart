@@ -15,12 +15,10 @@
 /// those renderers simply never appear in v1. A native multicast-lock
 /// channel is a follow-up wave.
 ///
-/// Casting of device (local file / `content://`) tracks is impossible
-/// in v1: a LAN renderer cannot reach the phone's storage, and this
-/// client serves no local HTTP. Only tracks that already carry an
-/// http(s) URL (server/Jellyfin/radio/archive, or a resolved YouTube
-/// stream) can be cast. Serving device files over a local HTTP server
-/// is a future wave.
+/// Casting of device (local file) tracks serves the file from a
+/// local LAN HTTP server ([CastFileServer], Range-capable) — see
+/// [DlnaCastSession.playLocalTrack]. `content://`-only tracks with
+/// no backing file path cannot be served and are rejected.
 library;
 
 import 'dart:async';
@@ -28,6 +26,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../domain/track.dart';
+import 'cast_file_server.dart';
+
+export 'cast_file_server.dart'
+    show CastFileServer, castContentTypeFor, parseHttpRange;
 
 /// The UPnP AVTransport service type used for every SOAP action.
 const String kAvTransportServiceType =
@@ -610,11 +612,19 @@ class DlnaClient {
 /// A casting session against one [device]: remembers the current
 /// track/URL and sequences SetAVTransportURI + Play.
 class DlnaCastSession {
-  DlnaCastSession(this.device, {DlnaClient? client})
-    : client = client ?? DlnaClient();
+  DlnaCastSession(this.device, {DlnaClient? client, CastFileServer? fileServer})
+    : client = client ?? DlnaClient(),
+      // Public param name differs from the private field by design.
+      // ignore: prefer_initializing_formals
+      _fileServer = fileServer;
 
   final DlnaDevice device;
   final DlnaClient client;
+
+  CastFileServer? _fileServer;
+
+  /// LAN file server backing [playLocalTrack] (created lazily).
+  CastFileServer get fileServer => _fileServer ??= CastFileServer();
 
   Track? currentTrack;
   String? currentUrl;
@@ -633,6 +643,21 @@ class DlnaCastSession {
     await client.play(device);
     currentTrack = track;
     currentUrl = trackUrl;
+  }
+
+  /// Casts a device-local [track] by serving its file from this
+  /// device over LAN HTTP (see [CastFileServer]) and handing the
+  /// renderer that URL. Throws [StateError] for non-file tracks.
+  Future<void> playLocalTrack(Track track) async {
+    final url = await fileServer.urlForTrack(track);
+    await playTrack(url.toString(), track);
+  }
+
+  /// Releases the LAN file server (call when the picker/session is
+  /// discarded; [stop] alone keeps it available for the next cast).
+  Future<void> close() async {
+    await _fileServer?.close();
+    _fileServer = null;
   }
 
   Future<void> pause() => client.pause(device);

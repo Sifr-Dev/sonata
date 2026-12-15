@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/data/cast/dlna_client.dart';
+import 'package:sonata/domain/track.dart';
 
 void main() {
   final live = Platform.environment['SONATA_DLNA_LIVE'] == '1';
@@ -68,6 +69,42 @@ void main() {
       final afterStop = await fetchState();
       expect((afterStop['actions'] as List).last, 'Stop');
       expect(afterStop['playing'], isFalse);
+
+      // Local-file casting: the session serves a device file over
+      // LAN HTTP; the renderer receives that URL, and fetching it
+      // returns the exact bytes (what a real renderer would play).
+      final dir = await Directory.systemTemp.createTemp('dlna_cast');
+      addTearDown(() => dir.delete(recursive: true));
+      final localFile = File('${dir.path}/local.mp3');
+      final payload = List<int>.generate(4096, (i) => i % 251);
+      await localFile.writeAsBytes(payload);
+      final localTrack = Track(
+        id: 'content://media/external/audio/media/4242',
+        title: 'Local Song',
+        artist: 'Someone',
+        path: localFile.path,
+      );
+      final session = DlnaCastSession(device, client: client);
+      addTearDown(session.close);
+      await session.playLocalTrack(localTrack);
+
+      final castState = await fetchState();
+      expect(castState['playing'], isTrue);
+      final servedUrl = castState['currentURI'] as String;
+      expect(servedUrl, startsWith('http://'));
+      expect(servedUrl, contains('/files/'));
+
+      final servedReq = await http.getUrl(Uri.parse(servedUrl));
+      servedReq.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
+      final servedRes = await servedReq.close();
+      expect(servedRes.statusCode, 206);
+      final servedBytes = await servedRes.fold<List<int>>(
+        [],
+        (acc, chunk) => acc..addAll(chunk),
+      );
+      expect(servedBytes, payload.sublist(100, 200));
+
+      await session.stop();
     },
     skip: live
         ? false
