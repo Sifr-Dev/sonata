@@ -50,6 +50,27 @@ package) remains possible follow-up work; it is **not** in Beta.
 | Animated covers | PASS (emulator) | Seeded `anim/<Album>.mp4` played as the immersive background texture (frame-diff measured), loop plumbed to the fork; needs All-files access for direct reads |
 | YouTube Music playback | PASS (emulator) | Tap→PLAYING ~1–3s; skip-next plays background-resolved tracks; strict Songs list verified clean on device |
 
+## Core-player performance measurements (emulator, debug build)
+
+Measured on the API 35 emulator with `-gpu host` (RTX 4060); the
+SwiftShader renderer segfaulted three times under scroll load, so
+gfxinfo/HWUI frame stats never accumulated Impeller frames — numbers
+below come from `screenrecord` frame-interval analysis instead
+(continuous Library flings, active window only):
+
+- **Library scroll:** 406 frames, median 16.7ms, p90 17.8ms,
+  p95 18.7ms, p99 21.3ms, max 33.4ms; 0.2% of intervals >33ms.
+  Effectively locked 60fps in a *debug* build.
+- **Cold start → Home:** ~2.7s (incl. probe overhead).
+- **Tap → PLAYING (local track):** ~0.9s after the
+  play-before-sound reorder (was 1.14s).
+- **Session restore:** phone cold start now restores the paused
+  queue (was missing; only TV restored) — verified across
+  force-stop/relaunch.
+
+Caveat: emulator + host GPU ≠ real mid-range phones; treat as a
+smoke signal, not a benchmark.
+
 ## Release policy
 
 One **Beta** release exists. **1.0 stable** ships only when the
