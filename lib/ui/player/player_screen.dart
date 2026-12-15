@@ -1766,8 +1766,13 @@ class _AnimatedCoverBackground extends StatelessWidget {
 
     Widget scrim = Container(color: overlay);
     if (blur) {
+      // Sigma 12 (not 18): this backdrop filter sits over a LIVE video
+      // texture, so it re-blurs the full-screen backdrop on every
+      // presented frame — the single most expensive layer in the
+      // immersive layout on weak GPUs. 12 keeps the frosted look at
+      // roughly half the blur cost with the tint overlay above it.
       scrim = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: scrim,
       );
     }
