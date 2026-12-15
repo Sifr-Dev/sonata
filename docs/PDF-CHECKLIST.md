@@ -130,6 +130,18 @@ smoke signal, not a benchmark.
 | Parametric EQ surface (N7) | PASS (fitted) | Sound screen "Parametric curve" editor: peaking filters (log-freq/gain/Q sliders, persisted to prefs) fitted onto device bands via the AutoEQ RBJ math; Apply writes global EQ gains. Verified on emulator (add filter → persisted; fit readout live; Apply changed global gains). True parametric DSP is impossible on the fixed-band platform EQ — this is the honest approximation. Per-output profiles / hi-res info remain FAIL (accepted) |
 | Repair bot (N8) | PASS | MBID extraction from the `mbids` room (bare/object/array shapes), MusicBrainz lookup (throttled, failure-tolerant), field-level diff proposals with confirm dialog, apply via repository upsert preserving enrichment. Unit-tested (8 tests incl. in-memory Drift apply); verified on emulator: seeded a wrong-metadata track with a real recording MBID → proposal dialog showed title/artist/album diffs → applied row reads `Never Gonna Give You Up / Rick Astley / Ten Years of Pop` |
 
+## Whole-UI polish pass (comparative capture)
+
+Captured Home/Library/Player/Queue/Sound/Settings/Discover in
+light+EN and dark+AR on the phone emulator. One visible defect
+found and fixed: Home mixes cards overflowed by 20px
+(`BOTTOM OVERFLOWED BY 20 PIXELS` banner) when a mix title wrapped
+to two lines — fixed by raising the shelf height 156→180.
+Re-capture confirms the overflow is gone in both themes.
+Dark+AR surfaces mirror correctly (RTL nav, right-aligned rows,
+Arabic strings); light surfaces were clean (player hero/seekbar,
+queue, sound sliders, settings, discover all render as designed).
+
 ## Release policy
 
 One **Beta** release exists. **1.0 stable** ships only when the
