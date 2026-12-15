@@ -61,6 +61,20 @@ below come from `screenrecord` frame-interval analysis instead
 - **Library scroll:** 406 frames, median 16.7ms, p90 17.8ms,
   p95 18.7ms, p99 21.3ms, max 33.4ms; 0.2% of intervals >33ms.
   Effectively locked 60fps in a *debug* build.
+- **Home scroll:** initially p95 83ms with 37 intervals >50ms —
+  caused by synchronous mixes+taste recomputation on every Home
+  build plus the σ14-blurred hero repainting during scroll. Fixed
+  by memoizing sections in `homeSectionsProvider` (recompute only
+  when collection/history/shelves change) and wrapping the hero in
+  a `RepaintBoundary`. After: p95 18.1ms, 0 intervals >50ms.
+- **Queue scroll:** smooth paused (p95 18.0ms, 0 >50ms) but
+  hitches while playing (p95 83ms, 36 intervals >50ms);
+  Library-while-playing degrades to p95 34ms (8 intervals >50ms).
+  Playback-correlated tax under the 2-core emulator (audio decode +
+  position-tick rebuilds + capture encode competing); MiniPlayer
+  progress is already scoped to its indicator subtree. No code
+  change made on this evidence alone — needs a real-device
+  timeline trace to attribute.
 - **Cold start → Home:** ~2.7s (incl. probe overhead).
 - **Tap → PLAYING (local track):** ~0.9s after the
   play-before-sound reorder (was 1.14s).

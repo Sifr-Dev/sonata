@@ -93,6 +93,88 @@ Duration homeStaggerDuration(int index, SonataMotion motion) =>
 // HomeScreen
 // ---------------------------------------------------------------------------
 
+/// Memoized Home sections (recent / on-device / mixes / taste):
+/// computed once per *input* change (collection, history, shelves)
+/// rather than per build. Home rebuilds on scroll-adjacent stream
+/// emissions, and the synchronous mixes+taste recompute over the
+/// whole collection made those rebuilds a visible scroll hitch
+/// (measured p95 frame interval 83ms before this memoization).
+class HomeSections {
+  const HomeSections({
+    required this.recent,
+    required this.onDevice,
+    required this.mixes,
+    required this.tasteTracks,
+    required this.tasteReasons,
+  });
+
+  final List<Track> recent;
+  final List<Track> onDevice;
+  final List<HomeMix> mixes;
+  final List<Track> tasteTracks;
+  final Map<String, String> tasteReasons;
+}
+
+/// The memoized sections provider. Watches the same sources the
+/// build used to read directly, so new listens/favourites still
+/// show up immediately — just not re-derived on every rebuild.
+/// `ListenRecord` carries no firstMs; mixes never read it, so
+/// lastMs stands in when adapting records to ListenAgg.
+final homeSectionsProvider = Provider<HomeSections>((ref) {
+  final tracks = ref.watch(collectionProvider).value ?? const <Track>[];
+  final records = ref.watch(historyProvider(0)).value ?? const <ListenRecord>[];
+  final shelves =
+      ref.watch(shelvesProvider).value ?? const <String, List<Track>>{};
+
+  final favouriteIds = <String>{
+    for (final entry in shelves.entries)
+      if (entry.key.toLowerCase() == kLikesList.toLowerCase())
+        for (final favourite in entry.value) favourite.id,
+  };
+  final listensById = <String, ListenAgg>{
+    for (final record in records)
+      record.track.id: ListenAgg(
+        trackId: record.track.id,
+        count: record.count,
+        seconds: record.seconds,
+        lastMs: record.lastMs,
+        firstMs: record.lastMs,
+      ),
+  };
+  final mixes = buildHomeMixes(
+    HomeMixInput(
+      tracks: tracks,
+      listens: listensById,
+      favouriteIds: favouriteIds,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ),
+  );
+  final tasteInput = TasteInput(
+    tracks: tracks,
+    listens: listensById,
+    favouriteIds: favouriteIds,
+    skips: ref.read(conductorProvider).tasteSkips(),
+    nowMs: DateTime.now().millisecondsSinceEpoch,
+  );
+  final tasteProfile = buildTasteProfile(tasteInput);
+  final tasteTracks = tasteShelf(tasteInput);
+  final tasteReasons = <String, String>{
+    for (final track in tasteTracks)
+      if (scoreTrackForTaste(track, tasteProfile, listensById).reasons case [
+        final topReason,
+        ...,
+      ])
+        track.id: topReason,
+  };
+  return HomeSections(
+    recent: recentTracksFromRecords(records, limit: 20),
+    onDevice: recentByModified(tracks, limit: 12),
+    mixes: mixes,
+    tasteTracks: tasteTracks,
+    tasteReasons: tasteReasons,
+  );
+});
+
 /// The Home tab. See the file header for the sections it renders.
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -108,65 +190,14 @@ class HomeScreen extends ConsumerWidget {
 
     final collection = ref.watch(collectionProvider);
     final tracks = collection.value ?? const <Track>[];
-    final records =
-        ref.watch(historyProvider(0)).value ?? const <ListenRecord>[];
-    final recent = recentTracksFromRecords(records, limit: 20);
-    final onDevice = recentByModified(tracks, limit: 12);
-
-    // Home mixes (lib/domain/home_mixes.dart): recomputed fresh on
-    // every build from the collection, all-time history (above) and
-    // the favourites shelf — deliberately not pinned or cached, so
-    // new listens/favourites show up here on the next build.
-    // `ListenRecord` carries no firstMs; the mixes never read it, so
-    // lastMs stands in when adapting records to ListenAgg.
-    final shelves =
-        ref.watch(shelvesProvider).value ?? const <String, List<Track>>{};
-    final favouriteIds = <String>{
-      for (final entry in shelves.entries)
-        if (entry.key.toLowerCase() == kLikesList.toLowerCase())
-          for (final favourite in entry.value) favourite.id,
-    };
-    final listensById = <String, ListenAgg>{
-      for (final record in records)
-        record.track.id: ListenAgg(
-          trackId: record.track.id,
-          count: record.count,
-          seconds: record.seconds,
-          lastMs: record.lastMs,
-          firstMs: record.lastMs,
-        ),
-    };
-    final mixes = buildHomeMixes(
-      HomeMixInput(
-        tracks: tracks,
-        listens: listensById,
-        favouriteIds: favouriteIds,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-
-    // For-you taste shelf (lib/domain/taste.dart): same inputs and
-    // providers as the mixes above, recomputed fresh per build. The
-    // profile is built once here for the per-card top-reason labels;
-    // tasteShelf rebuilds it internally for the ranking. Skip counts
-    // come from the Conductor's persisted early-skip signal.
-    final tasteInput = TasteInput(
-      tracks: tracks,
-      listens: listensById,
-      favouriteIds: favouriteIds,
-      skips: ref.read(conductorProvider).tasteSkips(),
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    final tasteProfile = buildTasteProfile(tasteInput);
-    final tasteTracks = tasteShelf(tasteInput);
-    final tasteReasons = <String, String>{
-      for (final track in tasteTracks)
-        if (scoreTrackForTaste(track, tasteProfile, listensById).reasons case [
-          final topReason,
-          ...,
-        ])
-          track.id: topReason,
-    };
+    // Sections are memoized in [homeSectionsProvider] (recomputed
+    // only when collection/history/shelves change), not per build.
+    final sections = ref.watch(homeSectionsProvider);
+    final recent = sections.recent;
+    final onDevice = sections.onDevice;
+    final mixes = sections.mixes;
+    final tasteTracks = sections.tasteTracks;
+    final tasteReasons = sections.tasteReasons;
 
     Future<void> rescan() => ref.read(collectionProvider.notifier).scan();
 
@@ -286,11 +317,16 @@ class HomeScreen extends ConsumerWidget {
                 tokens.spacingMd,
                 0,
               ),
-              child: _FeaturedCard(
-                track: featured,
-                albumTracks: featuredAlbum,
-                arabic: arabic,
-                onPlay: () => playTrackAt(ref, featuredAlbum, 0),
+              // RepaintBoundary: the σ14-blurred hero rasterizes once
+              // and scrolls as a cached layer instead of repainting
+              // blur on every scroll frame/build.
+              child: RepaintBoundary(
+                child: _FeaturedCard(
+                  track: featured,
+                  albumTracks: featuredAlbum,
+                  arabic: arabic,
+                  onPlay: () => playTrackAt(ref, featuredAlbum, 0),
+                ),
               ),
             ),
           ),
@@ -305,7 +341,7 @@ class HomeScreen extends ConsumerWidget {
                 onPlay: (i) => playTrackAt(ref, recent, i),
               ),
             ),
-          // Home mixes — computed per build above (no pinning); the
+          // Home mixes — memoized in homeSectionsProvider; the
           // domain layer omits mixes under its 3-track minimum, and
           // this section hides entirely when none qualify.
           if (mixes.isNotEmpty)
@@ -318,7 +354,7 @@ class HomeScreen extends ConsumerWidget {
                 onPlay: (mixTracks) => playTrackAt(ref, mixTracks, 0),
               ),
             ),
-          // For you — taste shelf computed per build above; hides
+          // For you — taste shelf from homeSectionsProvider; hides
           // entirely when the domain layer returns no tracks (e.g.
           // no listen history yet).
           if (tasteTracks.isNotEmpty)
