@@ -77,6 +77,14 @@ dismiss, overscroll glow. Surfaces rebuilt on these rules:
   double-tap actions), party mode, waveform seekbar.
 - Queue: named queues page, infinity queue, drag reorder.
 
+Status: shell thumb deck (`ThumbNavBar`, 68dp), Library tab strip +
+search/sort in a bottom cluster, Home quick-action deck, and the
+`oneHanded` player layout (fit-to-screen artwork + bottom thumb
+cluster + 68dp transport, now the default for new installs) are
+implemented and emulator-verified. Remaining Phase-3 depth:
+customizable Home section stack, waveform visualizer backgrounds,
+named-queues page.
+
 ## Phase 4 — Customization engine (Namida parity+)
 
 Profile-driven (persisted `sonata.profile.v2`, schema-versioned):

@@ -81,7 +81,91 @@ _kDestinations = [
   ),
 ];
 
-/// Adaptive shell: [NavigationRail] at ≥840dp width, [NavigationBar]
+/// One-handed thumb navigation deck: a row of large labeled
+/// destinations (68dp + safe area) with an M3-style active pill.
+/// Replaces the stock [NavigationBar] on phones so the
+/// miniplayer + destinations form one continuous bottom control
+/// surface inside the thumb arc.
+class ThumbNavBar extends StatelessWidget {
+  const ThumbNavBar({
+    super.key,
+    required this.destinations,
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+  });
+
+  final List<({IconData icon, IconData selectedIcon, String label})>
+  destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 68,
+          child: Row(
+            children: [
+              for (var i = 0; i < destinations.length; i++)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == selectedIndex,
+                    label: destinations[i].label,
+                    child: InkWell(
+                      onTap: () => onDestinationSelected(i),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: i == selectedIndex
+                                  ? scheme.secondaryContainer
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Icon(
+                              i == selectedIndex
+                                  ? destinations[i].selectedIcon
+                                  : destinations[i].icon,
+                              size: 24,
+                              color: i == selectedIndex
+                                  ? scheme.onSecondaryContainer
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            destinations[i].label,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: i == selectedIndex
+                                      ? scheme.onSurface
+                                      : scheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Adaptive shell: [NavigationRail] at ≥840dp width, [ThumbNavBar]
 /// below that, with the mini-player slot above the bar on phones.
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.navigationShell, this.slot});
@@ -147,17 +231,13 @@ class AppShell extends StatelessWidget {
           slotBuilder(context),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
+      // Super-Namida one-handed deck: 68dp thumb targets with M3
+      // pill indicators, directly under the miniplayer so the
+      // whole control surface lives in the bottom thumb arc.
+      bottomNavigationBar: ThumbNavBar(
+        destinations: _kDestinations,
         selectedIndex: currentIndex,
         onDestinationSelected: _goBranch,
-        destinations: [
-          for (final d in _kDestinations)
-            NavigationDestination(
-              icon: Icon(d.icon),
-              selectedIcon: Icon(d.selectedIcon),
-              label: d.label,
-            ),
-        ],
       ),
     );
   }

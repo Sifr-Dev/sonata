@@ -11,12 +11,15 @@
 /// the note in [HomeScreen.build].
 library;
 
+import 'dart:async' show unawaited;
+import 'dart:math' show Random;
 import 'dart:ui' show ImageFilter;
 
 // Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/sonata_tokens.dart';
@@ -269,116 +272,196 @@ class HomeScreen extends ConsumerWidget {
     final featuredAlbum = albumTracksOf(tracks, featured);
     final albumCount = {for (final t in tracks) albumKeyOf(t)}.length;
 
-    return RefreshIndicator(
-      onRefresh: rescan,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.only(bottom: tokens.spacingXl),
-        children: [
-          // Greeting header.
-          _Stagger(
-            index: 0,
-            motion: motion,
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                tokens.spacingMd,
-                tokens.spacingMd,
-                tokens.spacingMd,
-                tokens.spacingXs,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    greetingForHour(DateTime.now().hour, arabic: arabic),
-                    style: theme.textTheme.headlineMedium,
-                  ),
-                  SizedBox(height: tokens.spacingXs),
-                  Text(
-                    arabic
-                        ? '${tracks.length} مقطع · $albumCount ألبوم'
-                        : '${tracks.length} tracks · $albumCount albums',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+    return Column(
+      children: [
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: rescan,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.only(bottom: tokens.spacingXl),
+              children: [
+                // Greeting header.
+                _Stagger(
+                  index: 0,
+                  motion: motion,
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      tokens.spacingMd,
+                      tokens.spacingMd,
+                      tokens.spacingMd,
+                      tokens.spacingXs,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          greetingForHour(DateTime.now().hour, arabic: arabic),
+                          style: theme.textTheme.headlineMedium,
+                        ),
+                        SizedBox(height: tokens.spacingXs),
+                        Text(
+                          arabic
+                              ? '${tracks.length} مقطع · $albumCount ألبوم'
+                              : '${tracks.length} tracks · $albumCount albums',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-          // Featured album (first artwork-bearing track's album).
-          _Stagger(
-            index: 1,
-            motion: motion,
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                tokens.spacingMd,
-                tokens.spacingSm,
-                tokens.spacingMd,
-                0,
-              ),
-              // RepaintBoundary: the σ14-blurred hero rasterizes once
-              // and scrolls as a cached layer instead of repainting
-              // blur on every scroll frame/build.
-              child: RepaintBoundary(
-                child: _FeaturedCard(
-                  track: featured,
-                  albumTracks: featuredAlbum,
-                  arabic: arabic,
-                  onPlay: () => playTrackAt(ref, featuredAlbum, 0),
                 ),
-              ),
+                // Featured album (first artwork-bearing track's album).
+                _Stagger(
+                  index: 1,
+                  motion: motion,
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      tokens.spacingMd,
+                      tokens.spacingSm,
+                      tokens.spacingMd,
+                      0,
+                    ),
+                    // RepaintBoundary: the σ14-blurred hero rasterizes once
+                    // and scrolls as a cached layer instead of repainting
+                    // blur on every scroll frame/build.
+                    child: RepaintBoundary(
+                      child: _FeaturedCard(
+                        track: featured,
+                        albumTracks: featuredAlbum,
+                        arabic: arabic,
+                        onPlay: () => playTrackAt(ref, featuredAlbum, 0),
+                      ),
+                    ),
+                  ),
+                ),
+                // Made for you — recently played shelf (history, top 20).
+                if (recent.isNotEmpty)
+                  _Stagger(
+                    index: 2,
+                    motion: motion,
+                    child: _TrackRail(
+                      title: arabic ? 'صُنع لك' : 'Made for you',
+                      tracks: recent,
+                      onPlay: (i) => playTrackAt(ref, recent, i),
+                    ),
+                  ),
+                // Home mixes — memoized in homeSectionsProvider; the
+                // domain layer omits mixes under its 3-track minimum, and
+                // this section hides entirely when none qualify.
+                if (mixes.isNotEmpty)
+                  _Stagger(
+                    index: 3,
+                    motion: motion,
+                    child: _HomeMixes(
+                      mixes: mixes,
+                      arabic: arabic,
+                      onPlay: (mixTracks) => playTrackAt(ref, mixTracks, 0),
+                    ),
+                  ),
+                // For you — taste shelf from homeSectionsProvider; hides
+                // entirely when the domain layer returns no tracks (e.g.
+                // no listen history yet).
+                if (tasteTracks.isNotEmpty)
+                  _Stagger(
+                    index: 4,
+                    motion: motion,
+                    child: _TasteShelf(
+                      tracks: tasteTracks,
+                      reasonsById: tasteReasons,
+                      arabic: arabic,
+                      onPlay: (i) => playTrackAt(ref, tasteTracks, i),
+                    ),
+                  ),
+                // On this device — freshest collection tracks.
+                _Stagger(
+                  index: 5,
+                  motion: motion,
+                  child: _TrackRail(
+                    title: arabic ? 'على هذا الجهاز' : 'On this device',
+                    tracks: onDevice,
+                    onPlay: (i) => playTrackAt(ref, onDevice, i),
+                  ),
+                ),
+              ],
             ),
           ),
-          // Made for you — recently played shelf (history, top 20).
-          if (recent.isNotEmpty)
-            _Stagger(
-              index: 2,
-              motion: motion,
-              child: _TrackRail(
-                title: arabic ? 'صُنع لك' : 'Made for you',
-                tracks: recent,
-                onPlay: (i) => playTrackAt(ref, recent, i),
-              ),
-            ),
-          // Home mixes — memoized in homeSectionsProvider; the
-          // domain layer omits mixes under its 3-track minimum, and
-          // this section hides entirely when none qualify.
-          if (mixes.isNotEmpty)
-            _Stagger(
-              index: 3,
-              motion: motion,
-              child: _HomeMixes(
-                mixes: mixes,
-                arabic: arabic,
-                onPlay: (mixTracks) => playTrackAt(ref, mixTracks, 0),
-              ),
-            ),
-          // For you — taste shelf from homeSectionsProvider; hides
-          // entirely when the domain layer returns no tracks (e.g.
-          // no listen history yet).
-          if (tasteTracks.isNotEmpty)
-            _Stagger(
-              index: 4,
-              motion: motion,
-              child: _TasteShelf(
-                tracks: tasteTracks,
-                reasonsById: tasteReasons,
-                arabic: arabic,
-                onPlay: (i) => playTrackAt(ref, tasteTracks, i),
-              ),
-            ),
-          // On this device — freshest collection tracks.
-          _Stagger(
-            index: 5,
-            motion: motion,
-            child: _TrackRail(
-              title: arabic ? 'على هذا الجهاز' : 'On this device',
-              tracks: onDevice,
-              onPlay: (i) => playTrackAt(ref, onDevice, i),
-            ),
+        ),
+        _HomeQuickDeck(
+          arabic: arabic,
+          onSearch: () => context.go('/library'),
+          onShuffle: tracks.isEmpty
+              ? null
+              : () async {
+                  final i = Random().nextInt(tracks.length);
+                  await ref.read(conductorProvider).start(tracks, i);
+                  await ref.read(conductorProvider).shuffleQueue();
+                },
+          onQueue: () => context.push('/queue'),
+        ),
+      ],
+    );
+  }
+}
+
+/// One-handed quick-action deck pinned above the miniplayer on
+/// Home: big thumb targets for the three actions that used to
+/// require reaching the top app bar / tab bar.
+class _HomeQuickDeck extends StatelessWidget {
+  const _HomeQuickDeck({
+    required this.arabic,
+    required this.onSearch,
+    required this.onShuffle,
+    required this.onQueue,
+  });
+
+  final bool arabic;
+  final VoidCallback onSearch;
+  final VoidCallback? onShuffle;
+  final VoidCallback onQueue;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget button(IconData icon, String label, VoidCallback? onTap) {
+      return Expanded(
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 56),
+            foregroundColor: scheme.onSurface,
           ),
-        ],
+          onPressed: onTap,
+          icon: Icon(icon),
+          label: Text(label),
+        ),
+      );
+    }
+
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            children: [
+              button(Icons.search_rounded, arabic ? 'بحث' : 'Search', onSearch),
+              button(
+                Icons.shuffle_rounded,
+                arabic ? 'خلط الكل' : 'Shuffle all',
+                onShuffle == null
+                    ? null
+                    : () => unawaited(Future<void>.sync(onShuffle!)),
+              ),
+              button(
+                Icons.queue_music_rounded,
+                arabic ? 'القائمة' : 'Queue',
+                onQueue,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

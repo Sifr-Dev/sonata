@@ -659,21 +659,33 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             icon: const Icon(Icons.refresh_rounded),
           ),
         ],
-        bottom: TabBar(
-          controller: _tabs,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [for (final label in tabLabels) Tab(text: label)],
-        ),
       ),
-      body: TabBarView(
-        controller: _tabs,
+      // One-handed: the tab strip lives in the bottom thumb cluster
+      // (above each tab's own bottom search/sort cluster), not in
+      // the top app bar.
+      body: Column(
         children: [
-          _buildTracksTab(tracks, collection.isLoading, arabic, tokens),
-          _buildPlaylistsTab(shelves, arabic, tokens),
-          _buildAlbumsTab(tracks, arabic, tokens, gridExtent),
-          _buildArtistsTab(tracks, arabic, tokens),
-          _buildFoldersTab(tracks, arabic, tokens),
+          Expanded(
+            child: TabBarView(
+              controller: _tabs,
+              children: [
+                _buildTracksTab(tracks, collection.isLoading, arabic, tokens),
+                _buildPlaylistsTab(shelves, arabic, tokens),
+                _buildAlbumsTab(tracks, arabic, tokens, gridExtent),
+                _buildArtistsTab(tracks, arabic, tokens),
+                _buildFoldersTab(tracks, arabic, tokens),
+              ],
+            ),
+          ),
+          Material(
+            color: Theme.of(context).colorScheme.surfaceContainer,
+            child: TabBar(
+              controller: _tabs,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              tabs: [for (final label in tabLabels) Tab(text: label)],
+            ),
+          ),
         ],
       ),
     );
