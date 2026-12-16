@@ -16,6 +16,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../audio/conductor.dart';
+import '../audio/engine.dart' show VideoInfo;
+import '../data/youtube/youtube_client.dart' show Chapter, chapterIndexAt;
 import '../core/profile/sonata_profile.dart';
 import '../core/providers.dart';
 import '../data/cast/cast_session.dart';
@@ -37,6 +39,24 @@ bool trackHasVideo(Track track) =>
     (track.source == TrackSource.device &&
         (track.format.toLowerCase().startsWith('video/') ||
             track.id.contains('/video/')));
+
+/// YouTube video id for [track] (from `youtube:<id>` track ids or
+/// the watch URL); empty for non-YouTube tracks.
+String trackVideoId(Track track) {
+  if (track.source != TrackSource.youtube) return '';
+  const prefix = 'youtube:';
+  if (track.id.startsWith(prefix)) return track.id.substring(prefix.length);
+  final uri = Uri.tryParse(track.url);
+  return uri?.queryParameters['v'] ?? '';
+}
+
+/// Compact count formatting for metadata rows (1234 → 1.2K).
+String formatCompactCount(int value) {
+  final v = value < 0 ? 0 : value;
+  if (v < 1000) return '$v';
+  if (v < 1000000) return '${(v / 1000).toStringAsFixed(1)}K';
+  return '${(v / 1000000).toStringAsFixed(1)}M';
+}
 
 void _notice(BuildContext context, String message) {
   if (!context.mounted) return;
@@ -100,7 +120,11 @@ class PlayerView extends ConsumerWidget {
                           profile: profile,
                           conductor: conductor,
                           track: track,
-                          child: Cover(track: track, size: side, radius: 24),
+                          child: _ArtworkOrVideo(
+                            conductor: conductor,
+                            track: track,
+                            size: side,
+                          ),
                         );
                       },
                     ),
@@ -115,6 +139,48 @@ class PlayerView extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Artwork slot: the video [Texture] when video is enabled and
+/// initialized for the current track, else the cover.
+class _ArtworkOrVideo extends ConsumerWidget {
+  const _ArtworkOrVideo({
+    required this.conductor,
+    required this.track,
+    required this.size,
+  });
+
+  final Conductor conductor;
+  final Track track;
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cover = Cover(track: track, size: size, radius: 24);
+    if (!conductor.videoEnabled) return cover;
+    return StreamBuilder<VideoInfo?>(
+      stream: conductor.engine.videoInfoStream,
+      builder: (context, snapshot) {
+        final info = snapshot.data;
+        if (info == null || !info.initialized) return cover;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox(
+                width: info.width.toDouble(),
+                height: info.height.toDouble(),
+                child: Texture(textureId: info.textureId),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -495,6 +561,26 @@ class _Controls extends ConsumerWidget {
               label: Text(_tr(arabic, 'Bookmark', 'إشارة مرجعية')),
             ),
             _CastButton(conductor: conductor, track: track, arabic: arabic),
+            if (trackVideoId(track).isNotEmpty)
+              IconButton(
+                tooltip: _tr(arabic, 'Chapters', 'الفصول'),
+                style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () =>
+                    _showChaptersSheet(context, conductor, track, arabic),
+                icon: const Icon(Icons.list_rounded),
+              ),
+            if (trackHasVideo(track))
+              IconButton(
+                tooltip: _tr(arabic, 'Video', 'فيديو'),
+                style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () =>
+                    conductor.setVideoEnabled(!conductor.videoEnabled),
+                icon: Icon(
+                  conductor.videoEnabled
+                      ? Icons.videocam_off_rounded
+                      : Icons.videocam_rounded,
+                ),
+              ),
             TextButton.icon(
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               onPressed: () => _showSleepSheet(context, conductor, arabic),
@@ -550,6 +636,90 @@ class _SeekBar extends StatelessWidget {
       },
     );
   }
+}
+
+/// Chapters sheet (Wave 4): description chapters for the current
+/// YouTube track, tap to seek; dislike count footer when available.
+void _showChaptersSheet(
+  BuildContext context,
+  Conductor conductor,
+  Track track,
+  bool arabic,
+) {
+  final videoId = trackVideoId(track);
+  if (videoId.isEmpty) return;
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      child: FutureBuilder<(List<Chapter>, int?)>(
+        future: () async {
+          final chapters = await conductor.youtube.fetchChapters(videoId);
+          final dislikes = await conductor.youtube.fetchDislikes(videoId);
+          return (chapters, dislikes);
+        }(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          final (chapters, dislikes) =
+              snapshot.data ?? (const <Chapter>[], null);
+          final active = chapterIndexAt(
+            chapters,
+            conductor.engine.position.inMilliseconds,
+          );
+          return ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.list_rounded),
+                title: Text(_tr(arabic, 'Chapters', 'الفصول')),
+                subtitle: Text(
+                  dislikes == null
+                      ? track.title
+                      : '${_tr(arabic, 'Dislikes', 'غير معجب')} '
+                            '${formatCompactCount(dislikes)} · ${track.title}',
+                ),
+              ),
+              if (chapters.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    _tr(
+                      arabic,
+                      'No chapters for this video',
+                      'لا فصول لهذا الفيديو',
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              else
+                for (var i = 0; i < chapters.length; i++)
+                  ListTile(
+                    selected: i == active,
+                    leading: Icon(
+                      i == active
+                          ? Icons.play_circle_filled_rounded
+                          : Icons.music_note_rounded,
+                    ),
+                    title: Text(chapters[i].title),
+                    trailing: Text(clockMs(chapters[i].startMs)),
+                    onTap: () {
+                      conductor.seek(
+                        Duration(milliseconds: chapters[i].startMs),
+                      );
+                      Navigator.pop(sheetContext);
+                    },
+                  ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 }
 
 void _showSleepSheet(BuildContext context, Conductor conductor, bool arabic) {

@@ -146,6 +146,14 @@ convention, Android TV. Gaps by wave:
    wired native-route→conductor.)*
 4. **YouTube depth** — video Texture UI, wire-or-drop RYD/chapters,
    SponsorBlock categories, download queue+tagging, account.
+   *(wired 2026-12-16: chapters sheet (seek + active chapter) with
+   RYD dislike footer — both clients previously had no callers;
+   SponsorBlock categories user-selectable chips (prefs subset,
+   legacy=all); video Texture toggle in player thumb row via
+   conductor.setVideoEnabled (muxed resolveVideo for YouTube,
+   direct file for device video, reapplied on track change,
+   artwork fallback when uninitialized). Remaining: download
+   queue+tagging polish, account.)*
 5. **Sync & Party** — LAN sync, party host (anchor+gate pattern).
 6. **Exceed** — cast queue-sync, agent playlist/repair tools,
    SNBK auto-backup, TV browse expansion, stats page.

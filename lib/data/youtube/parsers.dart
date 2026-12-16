@@ -280,6 +280,51 @@ String? pickPipedVideo(Map<String, dynamic> streamsJson) {
 // SponsorBlock.
 // ---------------------------------------------------------------------------
 
+/// All SponsorBlock category ids Sonata knows (legacy default: all).
+const List<String> kSponsorBlockCategoryIds = [
+  'sponsor',
+  'selfpromo',
+  'interaction',
+  'intro',
+  'outro',
+  'preview',
+  'hook',
+  'filler',
+  'music_offtopic',
+];
+
+/// Prefs key for the user's SponsorBlock category subset (CSV).
+const String kSponsorBlockCategoriesPrefsKey = 'sponsorblock.categories.v1';
+
+/// Resolves stored [raw] CSV prefs to the active category list:
+/// unknown ids dropped, duplicates removed; null/empty/all-unknown
+/// falls back to [kSponsorBlockCategoryIds] (legacy behavior).
+List<String> resolveSponsorBlockCategories(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return kSponsorBlockCategoryIds;
+  final picked = <String>[];
+  for (final part in raw.split(',')) {
+    final id = part.trim().toLowerCase();
+    if (kSponsorBlockCategoryIds.contains(id) && !picked.contains(id)) {
+      picked.add(id);
+    }
+  }
+  return picked.isEmpty ? kSponsorBlockCategoryIds : picked;
+}
+
+/// Index of the chapter active at [positionMs] (-1 when before the
+/// first chapter or the list is empty).
+int chapterIndexAt(List<Chapter> chapters, int positionMs) {
+  var active = -1;
+  for (var i = 0; i < chapters.length; i++) {
+    if (chapters[i].startMs <= positionMs) {
+      active = i;
+    } else {
+      break;
+    }
+  }
+  return active;
+}
+
 /// Parses a SponsorBlock `skipSegments` response (seconds on the wire,
 /// milliseconds out), sorted by start; malformed rows are skipped.
 List<Segment> parseSegments(dynamic json) {

@@ -316,6 +316,63 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     _notify();
   }
 
+  // -- video surface -----------------------------------------------------------
+
+  bool _videoEnabled = false;
+
+  /// Whether the video Texture surface is requested for the current
+  /// track (player toggle). Reapplied on track changes.
+  bool get videoEnabled => _videoEnabled;
+
+  /// Turns the video surface on/off for the current track. On
+  /// resolves a muxed/video source (YouTube) or uses the direct
+  /// device file; failure leaves audio untouched with video off.
+  Future<void> setVideoEnabled(bool on) async {
+    _videoEnabled = on;
+    if (!on) {
+      try {
+        await engine.setVideoSource(null);
+      } catch (_) {}
+      _notify();
+      return;
+    }
+    await _applyVideoSource();
+    _notify();
+  }
+
+  Future<void> _applyVideoSource() async {
+    final track = current;
+    if (track == null || !_videoEnabled) return;
+    try {
+      EngineSource? source;
+      if (track.source == TrackSource.youtube) {
+        final videoId = youtubeVideoIdFor(track);
+        final url = videoId.isEmpty
+            ? null
+            : await youtube.resolveVideo(videoId);
+        if (url != null && url.isNotEmpty) {
+          source = EngineSource(
+            uri: Uri.parse(url),
+            headers: const {'Range': 'bytes=0-'},
+            tag: track.id,
+          );
+        }
+      } else {
+        source = _directSource(track);
+      }
+      if (source == null) {
+        _videoEnabled = false;
+        await engine.setVideoSource(null);
+        _notify();
+        return;
+      }
+      await engine.setVideoSource(source);
+    } catch (_) {
+      _videoEnabled = false;
+      _notify();
+    }
+  }
+
   /// Applies the preset mapped to [output] (no-op when unmapped or
   /// the preset no longer exists). Called by the native audio-route
   /// bridge on output changes and once at startup.
@@ -2077,6 +2134,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
         }
       }
       unawaited(_applySoundForCurrent());
+      if (_videoEnabled) unawaited(_applyVideoSource());
       _schedulePersistSession();
       unawaited(_writeCursor());
     }

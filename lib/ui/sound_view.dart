@@ -21,6 +21,8 @@ import '../audio/conductor.dart'
 import '../audio/engine.dart';
 import '../audio/sound_control.dart';
 import '../core/providers.dart';
+import '../data/youtube/youtube_client.dart'
+    show kSponsorBlockCategoriesPrefsKey, kSponsorBlockCategoryIds;
 import '../domain/autoeq.dart';
 import '../domain/output_info.dart';
 import 'app.dart' show isArabicLocale;
@@ -32,6 +34,23 @@ String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
 /// SponsorBlock skip toggle pref key.
 const String kSponsorBlockPrefsKey = 'sponsorblock';
+
+/// Display label for a SponsorBlock category id.
+String sbCategoryLabel(String id, bool arabic) {
+  if (!arabic) return id;
+  return switch (id) {
+    'sponsor' => 'رعاية',
+    'selfpromo' => 'ترويج ذاتي',
+    'interaction' => 'تفاعل',
+    'intro' => 'مقدمة',
+    'outro' => 'خاتمة',
+    'preview' => 'معاينة',
+    'hook' => 'جذب',
+    'filler' => 'حشو',
+    'music_offtopic' => 'خارج الموسيقى',
+    _ => id,
+  };
+}
 
 /// A named 10-band EQ preset (gains in dB at the canonical bands).
 typedef DeviceEqPreset = ({String name, List<double> gains});
@@ -218,6 +237,7 @@ class SoundView extends ConsumerStatefulWidget {
 class _SoundViewState extends ConsumerState<SoundView> {
   bool _replayGain = true;
   bool _sponsorBlock = true;
+  final Set<String> _sbCategories = {...kSponsorBlockCategoryIds};
   bool _importingAutoEq = false;
   AudioOutputInfo? _outputInfo;
   bool _outputLoading = false;
@@ -233,6 +253,20 @@ class _SoundViewState extends ConsumerState<SoundView> {
     final prefs = ref.read(prefsProvider);
     _replayGain = prefs.getBool(kReplayGainEnabledKey) ?? true;
     _sponsorBlock = prefs.getBool(kSponsorBlockPrefsKey) ?? true;
+    final storedSb = prefs.getString(kSponsorBlockCategoriesPrefsKey);
+    if (storedSb != null && storedSb.trim().isNotEmpty) {
+      _sbCategories
+        ..clear()
+        ..addAll(
+          storedSb
+              .split(',')
+              .map((e) => e.trim().toLowerCase())
+              .where(kSponsorBlockCategoryIds.contains),
+        );
+      if (_sbCategories.isEmpty) {
+        _sbCategories.addAll(kSponsorBlockCategoryIds);
+      }
+    }
     _loadParametric(prefs);
     unawaited(_loadOutputInfo());
   }
@@ -955,6 +989,33 @@ class _SoundViewState extends ConsumerState<SoundView> {
                           .setBool(kSponsorBlockPrefsKey, v);
                     },
                   ),
+                  if (_sponsorBlock)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final id in kSponsorBlockCategoryIds)
+                          FilterChip(
+                            label: Text(sbCategoryLabel(id, arabic)),
+                            selected: _sbCategories.contains(id),
+                            onSelected: (on) async {
+                              setState(() {
+                                if (on) {
+                                  _sbCategories.add(id);
+                                } else {
+                                  _sbCategories.remove(id);
+                                }
+                              });
+                              await ref
+                                  .read(prefsProvider)
+                                  .setString(
+                                    kSponsorBlockCategoriesPrefsKey,
+                                    _sbCategories.join(','),
+                                  );
+                            },
+                          ),
+                      ],
+                    ),
                   SwitchListTile(
                     title: Text(_tr(arabic, 'Loudness', 'محسّن الجهارة')),
                     subtitle: Text(

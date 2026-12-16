@@ -42,7 +42,14 @@ import 'parsers.dart';
 /// Return types of [YoutubeClient.fetchSegments] /
 /// [YoutubeClient.fetchChapters], re-exported so callers importing
 /// only this file can name them.
-export 'parsers.dart' show Chapter, Segment;
+export 'parsers.dart'
+    show
+        Chapter,
+        Segment,
+        chapterIndexAt,
+        kSponsorBlockCategoriesPrefsKey,
+        kSponsorBlockCategoryIds,
+        resolveSponsorBlockCategories;
 
 typedef _TimedUrl = ({String url, DateTime expiresAt});
 
@@ -543,17 +550,12 @@ class YoutubeClient {
         'https://sponsor.ajay.app/api/skipSegments',
         queryParameters: {
           'videoId': videoId,
-          'categories': jsonEncode(const [
-            'sponsor',
-            'selfpromo',
-            'interaction',
-            'intro',
-            'outro',
-            'preview',
-            'hook',
-            'filler',
-            'music_offtopic',
-          ]),
+          // User subset from Settings → Sound (legacy: all categories).
+          'categories': jsonEncode(
+            resolveSponsorBlockCategories(
+              _prefs?.getString(kSponsorBlockCategoriesPrefsKey),
+            ),
+          ),
         },
         options: _options(),
       );
