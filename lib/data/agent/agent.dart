@@ -248,6 +248,25 @@ class AgentResult {
   final List<AgentToolCall> toolCalls;
 }
 
+/// Parses an OpenAI-compatible `/models` payload into model ids
+/// (tolerant: non-map rows and non-string ids skipped, deduped).
+List<String> parseAgentModelIds(Object? payload) {
+  if (payload is! Map) return const [];
+  final data = payload['data'];
+  if (data is! List) return const [];
+  final seen = <String>{};
+  final out = <String>[];
+  for (final entry in data) {
+    if (entry is Map && entry['id'] is String) {
+      final id = (entry['id'] as String).trim();
+      if (id.isNotEmpty && seen.add(id)) out.add(id);
+    } else if (entry is String && entry.trim().isNotEmpty) {
+      if (seen.add(entry.trim())) out.add(entry.trim());
+    }
+  }
+  return out;
+}
+
 /// Outcome of one local tool execution.
 class AgentToolOutcome {
   const AgentToolOutcome({required this.summary, this.tracks = const []});
@@ -631,6 +650,42 @@ class SonataAgent {
       model: value,
     );
     await _secureWrite(kAgentModelKey, value);
+  }
+
+  /// Fetches model ids from `{endpoint}/models` (OpenAI-compatible
+  /// shape: `{data: [{id: ...}]}`). Throws on transport/shape
+  /// failures so the Studio UI can surface them honestly.
+  Future<List<String>> fetchModels() async {
+    await loadConfig();
+    if (!_config.hasEndpoint) {
+      throw StateError('No endpoint configured (offline mode).');
+    }
+    final headers = <String, Object?>{};
+    final key = _config.apiKey;
+    if (key != null && key.trim().isNotEmpty) {
+      headers['Authorization'] = 'Bearer ${key.trim()}';
+    }
+    final response = await _dio.get<dynamic>(
+      _modelsUrl(_config.endpoint!),
+      options: Options(headers: headers),
+    );
+    final models = parseAgentModelIds(response.data);
+    if (models.isEmpty) {
+      throw StateError('Endpoint returned no models.');
+    }
+    return models;
+  }
+
+  String _modelsUrl(String endpoint) {
+    var base = endpoint.trim();
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    if (base.endsWith('/models')) return base;
+    if (base.endsWith('/chat/completions')) {
+      base = base.substring(0, base.length - '/chat/completions'.length);
+    }
+    return '$base/models';
   }
 
   /// Tool schemas advertised to a remote model, scoped by the

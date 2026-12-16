@@ -63,6 +63,7 @@ class _StudioViewState extends ConsumerState<StudioView> {
   final List<_Entry> _entries = [];
   List<Track> _mix = const [];
   bool _busy = false;
+  bool _testingModels = false;
   bool? _usedLocal;
   CancelToken? _turnToken;
   SonataAgent? _agent;
@@ -226,6 +227,68 @@ class _StudioViewState extends ConsumerState<StudioView> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _testConnection(bool arabic) async {
+    if (_testingModels) return;
+    setState(() => _testingModels = true);
+    try {
+      // Persist fields first so the probe uses what the user typed.
+      await _sonataAgent.setEndpoint(_endpoint.text);
+      await _sonataAgent.setApiKey(_apiKey.text);
+      final models = await _sonataAgent.fetchModels();
+      if (!mounted) return;
+      _notice(
+        _tr(
+          arabic,
+          'Connected · ${models.length} models available',
+          'تم الاتصال · ${models.length} نموذج متاح',
+        ),
+      );
+      await _showModelPicker(models, arabic);
+    } catch (e) {
+      if (!mounted) return;
+      _notice('${_tr(arabic, 'Connection failed', 'فشل الاتصال')}: $e');
+    } finally {
+      if (mounted) setState(() => _testingModels = false);
+    }
+  }
+
+  Future<void> _showModelPicker(List<String> models, bool arabic) async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_tr(arabic, 'Choose model', 'اختر النموذج')),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: models.length,
+            itemBuilder: (context, i) => ListTile(
+              leading: Icon(
+                models[i] == _model.text.trim()
+                    ? Icons.check_circle_rounded
+                    : Icons.smart_toy_outlined,
+              ),
+              title: Text(models[i]),
+              onTap: () => Navigator.pop(ctx, models[i]),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_tr(arabic, 'Cancel', 'إلغاء')),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _model.text = picked);
+    await _sonataAgent.setModel(picked);
+    if (mounted) {
+      _notice(_tr(arabic, 'Model saved: $picked', 'تم حفظ النموذج: $picked'));
+    }
   }
 
   Future<void> _saveConfig() async {
@@ -445,6 +508,27 @@ class _StudioViewState extends ConsumerState<StudioView> {
                     controller: _model,
                     decoration: InputDecoration(
                       labelText: _tr(arabic, 'Model', 'النموذج'),
+                    ),
+                  ),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: _testingModels
+                          ? null
+                          : () => _testConnection(arabic),
+                      icon: _testingModels
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.wifi_find_rounded),
+                      label: Text(
+                        _tr(
+                          arabic,
+                          'Test connection & pick model',
+                          'اختبار الاتصال واختيار النموذج',
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
