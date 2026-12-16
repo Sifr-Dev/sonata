@@ -19,6 +19,7 @@ import '../audio/conductor.dart'
         kNotifBadgeKey,
         kNotifOngoingKey,
         kNotifStopOnPauseKey,
+        kPlayPauseFadeOptionsMs,
         kReplayGainEnabledKey;
 import '../core/profile/sonata_profile.dart';
 import '../core/providers.dart';
@@ -526,6 +527,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   bool _replayGain = true;
   bool _sponsorBlock = true;
   int _crossfadeSeconds = 0;
+  int _playPauseFadeMs = 0;
   bool _notifOngoing = true;
   bool _notifBadge = true;
   bool _notifStopOnPause = false;
@@ -559,6 +561,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _subsonicEnabled = prefs.getBool(kScrobbleSubsonicEnabledKey) ?? false;
     _pendingScrobbles = ScrobbleQueue(prefs).length;
     _crossfadeSeconds = ref.read(conductorProvider).crossfadeSeconds;
+    _playPauseFadeMs = ref.read(conductorProvider).playPauseFadeMs;
   }
 
   @override
@@ -1283,6 +1286,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           onSelected: (s) async {
             setState(() => _crossfadeSeconds = s);
             await conductor.setCrossfadeSeconds(s);
+          },
+        ),
+        Text(
+          _tr(arabic, 'Fade on play / pause', 'تلاشٍ عند التشغيل / الإيقاف'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        SizedBox(height: tokens.spacingSm),
+        _chipRow<int>(
+          options: kPlayPauseFadeOptionsMs,
+          selected: _playPauseFadeMs,
+          label: (ms) => ms == 0 ? _tr(arabic, 'Off', 'إيقاف') : '${ms}ms',
+          onSelected: (ms) async {
+            setState(() => _playPauseFadeMs = ms);
+            await conductor.setPlayPauseFadeMs(ms);
           },
         ),
         SwitchListTile(

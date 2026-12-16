@@ -101,6 +101,13 @@ AudioServiceConfig sonataNotificationConfig(SharedPreferences prefs) {
 }
 
 const String kCrossfadeSecondsKey = 'crossfadeSeconds';
+const String kPlayPauseFadeMsKey = 'playPauseFadeMs';
+
+/// Allowed play/pause fade choices (ms); 0 = off (legacy behavior).
+const List<int> kPlayPauseFadeOptionsMs = [0, 150, 300, 600];
+
+/// Clamps a stored/requested play-pause fade to 0..1000 ms.
+int clampPlayPauseFadeMs(int ms) => ms.clamp(0, 1000).toInt();
 const String kReplayGainEnabledKey = 'replayGainEnabled';
 const String kLoopModePrefsKey = 'loopMode';
 const String kShufflePrefsKey = 'shuffleOn';
@@ -226,6 +233,9 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     );
     _outputProfiles = _loadOutputProfiles(prefs);
     _crossfadeSeconds = (prefs.getInt(kCrossfadeSecondsKey) ?? 0).clamp(0, 30);
+    _playPauseFadeMs = clampPlayPauseFadeMs(
+      prefs.getInt(kPlayPauseFadeMsKey) ?? 0,
+    );
     _loopModeIndex = (prefs.getInt(kLoopModePrefsKey) ?? 0).clamp(0, 2);
     _shuffleOn = prefs.getBool(kShufflePrefsKey) ?? false;
     _subs = [
@@ -433,6 +443,11 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   List<String>? _preShuffleOrder;
 
   int _crossfadeSeconds = 0;
+  int _playPauseFadeMs = 0;
+
+  /// Generation token for play/pause volume ramps: a newer play or
+  /// pause invalidates a ramp still in flight.
+  int _playPauseRampToken = 0;
   bool _fading = false;
   bool _pendingSound = false;
   int? _crossfadeFiredForIndex;
@@ -781,6 +796,17 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       _notify();
       return;
     }
+    final fadeMs = _playPauseFadeMs;
+    final token = ++_playPauseRampToken;
+    if (fadeMs > 0 && !_fading) {
+      final target = _engineVolume;
+      await engine.setVolume(0);
+      await engine.play();
+      _publish();
+      _notify();
+      await _rampVolume(0, target, fadeMs, token: token);
+      return;
+    }
     await engine.play();
     _publish();
     _notify();
@@ -797,7 +823,20 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       return;
     }
     await _flushListen();
-    await engine.pause();
+    final fadeMs = _playPauseFadeMs;
+    if (fadeMs > 0 && !_fading) {
+      final token = ++_playPauseRampToken;
+      final target = _targetVolumeFor(current);
+      await _rampVolume(_engineVolume, 0, fadeMs, token: token);
+      await engine.pause();
+      // Restore the audible target while paused (inaudible) so the
+      // next play starts from the right level; kept out of the ramp
+      // token so a racing play() simply takes over.
+      _engineVolume = target;
+      await engine.setVolume(target);
+    } else {
+      await engine.pause();
+    }
     unawaited(_writeCursor());
     _publish();
     _notify();
@@ -805,6 +844,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> stop() async {
+    _playPauseRampToken++;
     _sleepTimer?.cancel();
     _sleepTimer = null;
     _sleepDuration = null;
@@ -1411,7 +1451,12 @@ class Conductor extends BaseAudioHandler with QueueHandler {
           : gain;
     }
     final effective = effectiveSoundFor(track);
-    return (gain * effective.volume * windDownGain).clamp(0.0, 1.0).toDouble();
+    // Parametric preamp is headroom (usually negative): applied as a
+    // plain volume factor on top of ReplayGain + user volume.
+    final preamp = preampGainFactor(effective.preampDb);
+    return (gain * effective.volume * preamp * windDownGain)
+        .clamp(0.0, 1.0)
+        .toDouble();
   }
 
   Future<void> _applySoundForCurrent({bool force = false}) async {
@@ -1500,6 +1545,15 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   Future<void> setCrossfadeSeconds(int seconds) async {
     _crossfadeSeconds = seconds.clamp(0, 30);
     await prefs.setInt(kCrossfadeSecondsKey, _crossfadeSeconds);
+    _notify();
+  }
+
+  /// Play/pause fade length in ms (0 = instant, legacy behavior).
+  int get playPauseFadeMs => _playPauseFadeMs;
+
+  Future<void> setPlayPauseFadeMs(int ms) async {
+    _playPauseFadeMs = clampPlayPauseFadeMs(ms);
+    await prefs.setInt(kPlayPauseFadeMsKey, _playPauseFadeMs);
     _notify();
   }
 
@@ -1592,6 +1646,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     double to,
     int ms, {
     TransitionCurve curve = TransitionCurve.linear,
+    int? token,
   }) async {
     if (ms <= 0) {
       _engineVolume = to;
@@ -1601,6 +1656,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     const stepMs = 50;
     final steps = ((ms + stepMs - 1) ~/ stepMs).clamp(1, 200);
     for (var i = 1; i <= steps; i++) {
+      // A newer play/pause supersedes this ramp (play-pause fades).
+      if (token != null && token != _playPauseRampToken) return;
       final value = from + (to - from) * curveValue(curve, i / steps);
       _engineVolume = value;
       await engine.setVolume(value);

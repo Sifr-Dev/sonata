@@ -23,6 +23,8 @@ List<({String label, String value})> signalPathRows({
   required bool replayGainEnabled,
   required String crossfadeLabel,
   required bool arabic,
+  double preampDb = 0,
+  int playPauseFadeMs = 0,
 }) {
   String dash(String v) => v.isEmpty ? '—' : v;
   final source = switch (track?.source) {
@@ -97,6 +99,16 @@ List<({String label, String value})> signalPathRows({
       label: _tr(arabic, 'Crossfade', 'الانتقال التدريجي'),
       value: crossfadeLabel,
     ),
+    (
+      label: _tr(arabic, 'Preamp', 'المعزز المسبق'),
+      value: '${preampDb >= 0 ? '+' : ''}${preampDb.toStringAsFixed(1)} dB',
+    ),
+    (
+      label: _tr(arabic, 'Play/pause fade', 'تلاشي التشغيل/الإيقاف'),
+      value: playPauseFadeMs > 0
+          ? '$playPauseFadeMs ms'
+          : _tr(arabic, 'Off', 'متوقف'),
+    ),
   ];
 }
 
@@ -126,6 +138,8 @@ Future<void> showSignalPathSheet(
         ? '${crossfadeSeconds}s'
         : _tr(arabic, 'Smart fade', 'تلاشٍ ذكي'),
     arabic: arabic,
+    preampDb: sound.preampDb,
+    playPauseFadeMs: conductor.playPauseFadeMs,
   );
   await showModalBottomSheet<void>(
     context: context,
@@ -146,16 +160,26 @@ Future<void> showSignalPathSheet(
             ],
           ),
           const SizedBox(height: 8),
-          for (final row in rows)
+          // Stepped path: 1..n in signal order (source → decode →
+          // processing → output), so the chain reads top-to-bottom.
+          for (var i = 0; i < rows.length; i++)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  CircleAvatar(
+                    radius: 11,
+                    child: Text(
+                      '${i + 1}',
+                      style: Theme.of(sheetContext).textTheme.labelSmall,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   SizedBox(
                     width: 130,
                     child: Text(
-                      row.label,
+                      rows[i].label,
                       style: Theme.of(sheetContext).textTheme.bodyMedium
                           ?.copyWith(
                             color: Theme.of(sheetContext)
@@ -166,7 +190,7 @@ Future<void> showSignalPathSheet(
                   ),
                   Expanded(
                     child: Text(
-                      row.value,
+                      rows[i].value,
                       style: Theme.of(sheetContext).textTheme.bodyMedium,
                     ),
                   ),

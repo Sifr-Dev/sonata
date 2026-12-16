@@ -135,7 +135,15 @@ convention, Android TV. Gaps by wave:
    playlists; artwork-seed theming (stub in providers).
 3. **Sound depth** — play/pause fades, dual-engine overlap,
    per-device presets, parametric preamp, effects suite,
-   stepped signal-path.
+   stepped signal-path. *(done 2026-12-16 except dual-engine
+   overlap (single-engine fadeInOut documented) and native
+   effects beyond EQ/loudness (fork exposes only those):
+   preamp end-to-end (settings/overrides/AutoEQ import now
+   preserves headroom, applied as volume factor), play/pause
+   fade chips (0/150/300/600ms, token-cancelled ramps) in
+   Sound + Settings→Playback, stepped numbered signal path
+   with preamp/fade rows; per-device presets were already
+   wired native-route→conductor.)*
 4. **YouTube depth** — video Texture UI, wire-or-drop RYD/chapters,
    SponsorBlock categories, download queue+tagging, account.
 5. **Sync & Party** — LAN sync, party host (anchor+gate pattern).

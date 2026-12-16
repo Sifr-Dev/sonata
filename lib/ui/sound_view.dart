@@ -16,7 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../audio/conductor.dart' show Conductor, kReplayGainEnabledKey;
+import '../audio/conductor.dart'
+    show Conductor, kPlayPauseFadeOptionsMs, kReplayGainEnabledKey;
 import '../audio/engine.dart';
 import '../audio/sound_control.dart';
 import '../core/providers.dart';
@@ -183,6 +184,9 @@ SoundOverrides soundOverrideWithLoudnessGainDb(
   double v,
 ) => _patch(current, SoundOverrides(loudnessGainDb: v));
 
+SoundOverrides soundOverrideWithPreampDb(SoundOverrides? current, double v) =>
+    _patch(current, SoundOverrides(preampDb: v));
+
 /// Maps stored per-band gains onto device bands for display.
 List<double> mapStoredGainsToDeviceBands(
   List<double> storedGains,
@@ -219,6 +223,7 @@ class _SoundViewState extends ConsumerState<SoundView> {
   bool _outputLoading = false;
   final List<({double freq, double gain, double q})> _paraFilters = [];
   int _paraSelected = 0;
+  double _paraPreampDb = 0;
 
   Conductor get _conductor => ref.read(conductorProvider);
 
@@ -252,8 +257,21 @@ class _SoundViewState extends ConsumerState<SoundView> {
       final raw = prefs.getString(_kParametricPrefsKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
-      for (final entry in decoded) {
+      // Current shape: {'filters': [...], 'preamp': dB}; legacy: a
+      // bare filter list (preamp defaults to 0).
+      List<Object?> filterEntries;
+      if (decoded is Map) {
+        final preamp = (decoded['preamp'] as num?)?.toDouble();
+        if (preamp != null) _paraPreampDb = clampPreampDb(preamp);
+        final filters = decoded['filters'];
+        if (filters is! List) return;
+        filterEntries = filters.cast<Object?>();
+      } else if (decoded is List) {
+        filterEntries = decoded.cast<Object?>();
+      } else {
+        return;
+      }
+      for (final entry in filterEntries) {
         if (entry is! Map) continue;
         final f = (entry['f'] as num?)?.toDouble();
         final g = (entry['g'] as num?)?.toDouble();
@@ -272,16 +290,19 @@ class _SoundViewState extends ConsumerState<SoundView> {
           .read(prefsProvider)
           .setString(
             _kParametricPrefsKey,
-            jsonEncode([
-              for (final f in _paraFilters)
-                {'f': f.freq, 'g': f.gain, 'q': f.q},
-            ]),
+            jsonEncode({
+              'preamp': _paraPreampDb,
+              'filters': [
+                for (final f in _paraFilters)
+                  {'f': f.freq, 'g': f.gain, 'q': f.q},
+              ],
+            }),
           ),
     );
   }
 
   AutoEqProfile _paraProfile() => AutoEqProfile(
-    preampDb: 0,
+    preampDb: clampPreampDb(_paraPreampDb),
     filters: [
       for (final f in _paraFilters)
         AutoEqFilter(type: 'PK', freqHz: f.freq, q: f.q, gainDb: f.gain),
@@ -344,7 +365,13 @@ class _SoundViewState extends ConsumerState<SoundView> {
       );
       final current = _conductor.globalSound;
       await _conductor.setGlobalSound(
-        current.copyWith(eqEnabled: true, eqGains: fitted),
+        current.copyWith(
+          eqEnabled: true,
+          eqGains: fitted,
+          // AutoEQ preamp is headroom for the boosts: keep it instead
+          // of silently dropping it (clamped to the preamp range).
+          preampDb: clampPreampDb(profile.preampDb),
+        ),
       );
       if (!mounted) return;
       _notice(_tr(arabic, 'AutoEQ profile applied', 'تم تطبيق ملف AutoEQ'));
@@ -458,6 +485,27 @@ class _SoundViewState extends ConsumerState<SoundView> {
                         ),
                     ],
                   ),
+                  _slider(
+                    label:
+                        '${_tr(arabic, 'Preamp', 'المعزز المسبق')} '
+                        '${global.preampDb >= 0 ? '+' : ''}'
+                        '${global.preampDb.toStringAsFixed(1)} dB',
+                    value: global.preampDb,
+                    min: -12,
+                    max: 12,
+                    divisions: 48,
+                    onChanged: (_) {},
+                    onChangeEnd: (v) =>
+                        conductor.setGlobalSound(global.copyWith(preampDb: v)),
+                  ),
+                  Text(
+                    _tr(
+                      arabic,
+                      'Headroom before the EQ boosts — lower it if loud passages clip.',
+                      'مساحة أمان قبل تعزيزات المعادل — اخفضه إذا كان الصوت العالي مشوّهاً.',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -559,6 +607,18 @@ class _SoundViewState extends ConsumerState<SoundView> {
                                 setState(() => _paraSelected = i),
                           ),
                       ],
+                    ),
+                    _slider(
+                      label:
+                          '${_tr(arabic, 'Curve preamp', 'معزز المنحنى')} '
+                          '${_paraPreampDb >= 0 ? '+' : ''}'
+                          '${_paraPreampDb.toStringAsFixed(1)} dB',
+                      value: _paraPreampDb,
+                      min: -12,
+                      max: 12,
+                      divisions: 48,
+                      onChanged: (v) => setState(() => _paraPreampDb = v),
+                      onChangeEnd: (_) => _persistParametric(),
                     ),
                     _slider(
                       label: _tr(
@@ -672,6 +732,7 @@ class _SoundViewState extends ConsumerState<SoundView> {
                                   global.copyWith(
                                     eqEnabled: true,
                                     eqGains: fitted,
+                                    preampDb: clampPreampDb(_paraPreampDb),
                                   ),
                                 );
                                 _notice(
@@ -828,6 +889,26 @@ class _SoundViewState extends ConsumerState<SoundView> {
                           ),
                           selected: conductor.crossfadeSeconds == s,
                           onSelected: (_) => conductor.setCrossfadeSeconds(s),
+                        ),
+                    ],
+                  ),
+                  Text(
+                    _tr(
+                      arabic,
+                      'Fade on play / pause',
+                      'تلاشٍ عند التشغيل / الإيقاف',
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final ms in kPlayPauseFadeOptionsMs)
+                        ChoiceChip(
+                          label: Text(
+                            ms == 0 ? _tr(arabic, 'Off', 'إيقاف') : '${ms}ms',
+                          ),
+                          selected: conductor.playPauseFadeMs == ms,
+                          onSelected: (_) => conductor.setPlayPauseFadeMs(ms),
                         ),
                     ],
                   ),

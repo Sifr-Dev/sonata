@@ -12,6 +12,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' show exp;
 
 // -- prefs keys ---------------------------------------------------------------
 
@@ -38,6 +39,14 @@ double clampEqGainDb(double v) => _clamp(v, 0.0, -15.0, 15.0);
 
 /// Loudness-enhancer target gain range in decibels: `-20..20`.
 double clampLoudnessGainDb(double v) => _clamp(v, 0.0, -20.0, 20.0);
+
+/// Parametric/AutoEQ preamp headroom range in decibels: `-12..12`
+/// (typically negative: prevents EQ-boost clipping).
+double clampPreampDb(double v) => _clamp(v, 0.0, -12.0, 12.0);
+
+/// Linear amplitude factor for a preamp gain in decibels: 10^(dB/20).
+double preampGainFactor(double db) =>
+    exp(clampPreampDb(db) / 20 * 2.302585092994046);
 
 List<double> clampEqGains(Iterable<double> gains) => [
   for (final g in gains) clampEqGainDb(g),
@@ -94,6 +103,7 @@ class SoundSettings {
     this.eqGains = const [],
     this.loudnessEnabled = false,
     this.loudnessGainDb = 0.0,
+    this.preampDb = 0.0,
   });
 
   /// User volume, `0.0..1.0` after clamping.
@@ -106,6 +116,9 @@ class SoundSettings {
   final bool loudnessEnabled;
   final double loudnessGainDb;
 
+  /// Parametric preamp (applied as volume factor 10^(dB/20)).
+  final double preampDb;
+
   /// A copy with every numeric field inside its documented range.
   SoundSettings clamped() => SoundSettings(
     volume: clampSoundVolume(volume),
@@ -116,6 +129,7 @@ class SoundSettings {
     eqGains: clampEqGains(eqGains),
     loudnessEnabled: loudnessEnabled,
     loudnessGainDb: clampLoudnessGainDb(loudnessGainDb),
+    preampDb: clampPreampDb(preampDb),
   );
 
   /// [resolveSound] with this as the base.
@@ -131,6 +145,7 @@ class SoundSettings {
     List<double>? eqGains,
     bool? loudnessEnabled,
     double? loudnessGainDb,
+    double? preampDb,
   }) => SoundSettings(
     volume: volume ?? this.volume,
     speed: speed ?? this.speed,
@@ -140,6 +155,7 @@ class SoundSettings {
     eqGains: eqGains ?? this.eqGains,
     loudnessEnabled: loudnessEnabled ?? this.loudnessEnabled,
     loudnessGainDb: loudnessGainDb ?? this.loudnessGainDb,
+    preampDb: preampDb ?? this.preampDb,
   );
 
   /// True when every field equals the defaults (EQ gains empty or all 0).
@@ -151,7 +167,8 @@ class SoundSettings {
       !eqEnabled &&
       eqGains.every((g) => g == 0) &&
       !loudnessEnabled &&
-      loudnessGainDb == 0;
+      loudnessGainDb == 0 &&
+      preampDb == 0;
 
   Map<String, Object?> toJson() => {
     'volume': volume,
@@ -162,6 +179,7 @@ class SoundSettings {
     'eqGains': eqGains,
     'loudnessEnabled': loudnessEnabled,
     'loudnessGainDb': loudnessGainDb,
+    'preampDb': preampDb,
   };
 
   /// Tolerant decode: missing keys default, numbers may be strings,
@@ -175,6 +193,7 @@ class SoundSettings {
     eqGains: _asDoubleList(json['eqGains']),
     loudnessEnabled: _asBool(json['loudnessEnabled'], false),
     loudnessGainDb: _asDouble(json['loudnessGainDb'], 0.0),
+    preampDb: _asDouble(json['preampDb'], 0.0),
   ).clamped();
 
   @override
@@ -187,7 +206,8 @@ class SoundSettings {
       other.eqEnabled == eqEnabled &&
       _doubleListsEqual(other.eqGains, eqGains) &&
       other.loudnessEnabled == loudnessEnabled &&
-      other.loudnessGainDb == loudnessGainDb;
+      other.loudnessGainDb == loudnessGainDb &&
+      other.preampDb == preampDb;
 
   @override
   int get hashCode => Object.hash(
@@ -199,13 +219,15 @@ class SoundSettings {
     Object.hashAll(eqGains),
     loudnessEnabled,
     loudnessGainDb,
+    preampDb,
   );
 
   @override
   String toString() =>
       'SoundSettings(volume: $volume, speed: $speed, pitch: $pitch, '
       'skipSilence: $skipSilence, eqEnabled: $eqEnabled, eqGains: $eqGains, '
-      'loudnessEnabled: $loudnessEnabled, loudnessGainDb: $loudnessGainDb)';
+      'loudnessEnabled: $loudnessEnabled, loudnessGainDb: $loudnessGainDb, '
+      'preampDb: $preampDb)';
 }
 
 // -- SoundOverrides -------------------------------------------------------------
@@ -222,6 +244,7 @@ class SoundOverrides {
     this.eqGains,
     this.loudnessEnabled,
     this.loudnessGainDb,
+    this.preampDb,
   });
 
   final double? volume;
@@ -232,6 +255,7 @@ class SoundOverrides {
   final List<double>? eqGains;
   final bool? loudnessEnabled;
   final double? loudnessGainDb;
+  final double? preampDb;
 
   /// Captures every field of [s] (used when applying a preset per-item).
   factory SoundOverrides.fromSettings(SoundSettings s) => SoundOverrides(
@@ -243,6 +267,7 @@ class SoundOverrides {
     eqGains: List<double>.of(s.eqGains),
     loudnessEnabled: s.loudnessEnabled,
     loudnessGainDb: s.loudnessGainDb,
+    preampDb: s.preampDb,
   );
 
   bool get isEmpty =>
@@ -253,7 +278,8 @@ class SoundOverrides {
       eqEnabled == null &&
       eqGains == null &&
       loudnessEnabled == null &&
-      loudnessGainDb == null;
+      loudnessGainDb == null &&
+      preampDb == null;
 
   /// A copy with present numeric fields clamped.
   SoundOverrides clamped() => SoundOverrides(
@@ -267,6 +293,7 @@ class SoundOverrides {
     loudnessGainDb: loudnessGainDb == null
         ? null
         : clampLoudnessGainDb(loudnessGainDb!),
+    preampDb: preampDb == null ? null : clampPreampDb(preampDb!),
   );
 
   /// [other] wins per non-null field.
@@ -279,6 +306,7 @@ class SoundOverrides {
     eqGains: other.eqGains ?? eqGains,
     loudnessEnabled: other.loudnessEnabled ?? loudnessEnabled,
     loudnessGainDb: other.loudnessGainDb ?? loudnessGainDb,
+    preampDb: other.preampDb ?? preampDb,
   );
 
   Map<String, Object?> toJson() {
@@ -291,6 +319,7 @@ class SoundOverrides {
     if (eqGains != null) json['eqGains'] = eqGains;
     if (loudnessEnabled != null) json['loudnessEnabled'] = loudnessEnabled;
     if (loudnessGainDb != null) json['loudnessGainDb'] = loudnessGainDb;
+    if (preampDb != null) json['preampDb'] = preampDb;
     return json;
   }
 
@@ -312,6 +341,7 @@ class SoundOverrides {
           : null,
       loudnessEnabled: boolField('loudnessEnabled'),
       loudnessGainDb: numField('loudnessGainDb'),
+      preampDb: numField('preampDb'),
     ).clamped();
   }
 
@@ -325,7 +355,8 @@ class SoundOverrides {
       other.eqEnabled == eqEnabled &&
       _nullableDoubleListsEqual(other.eqGains, eqGains) &&
       other.loudnessEnabled == loudnessEnabled &&
-      other.loudnessGainDb == loudnessGainDb;
+      other.loudnessGainDb == loudnessGainDb &&
+      other.preampDb == preampDb;
 
   @override
   int get hashCode => Object.hash(
@@ -337,6 +368,7 @@ class SoundOverrides {
     eqGains == null ? null : Object.hashAll(eqGains!),
     loudnessEnabled,
     loudnessGainDb,
+    preampDb,
   );
 }
 
@@ -360,6 +392,7 @@ SoundSettings resolveSound(SoundSettings base, [SoundOverrides? overrides]) {
     eqGains: overrides.eqGains ?? base.eqGains,
     loudnessEnabled: overrides.loudnessEnabled ?? base.loudnessEnabled,
     loudnessGainDb: overrides.loudnessGainDb ?? base.loudnessGainDb,
+    preampDb: overrides.preampDb ?? base.preampDb,
   ).clamped();
 }
 
