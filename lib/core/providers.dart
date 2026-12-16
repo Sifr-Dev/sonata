@@ -38,6 +38,7 @@ library;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -682,12 +683,43 @@ class CollectionNotifier extends AsyncNotifier<List<Track>> {
         .toSet();
     final minMs = _prefs.getInt('minMs') ?? 0;
     final minBytes = (_prefs.getInt('minKb') ?? 0) * 1024;
+    final includedFolders = (_prefs.getString('included') ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final respectNoMedia = _prefs.getBool('library.respectNoMedia.v1') ?? true;
+    final noMediaFolders = <String>{};
+    bool folderBlocked(String folder) {
+      if (folder.isEmpty || !respectNoMedia) return false;
+      if (noMediaFolders.contains(folder)) return true;
+      try {
+        if (File('$folder/.nomedia').existsSync()) {
+          noMediaFolders.add(folder);
+          return true;
+        }
+      } catch (_) {
+        // Unreadable folder: treat as not blocked.
+      }
+      return false;
+    }
+
     final scanned = _tracksFromScanPayload(raw).where((t) {
+      if (includedFolders.isNotEmpty &&
+          !includedFolders.any(
+            (f) =>
+                t.folder == f ||
+                t.folder.startsWith('$f/') ||
+                t.path.startsWith('$f/'),
+          )) {
+        return false;
+      }
       if (excludedFolders.any(
         (f) => t.folder == f || t.folder.startsWith('$f/'),
       )) {
         return false;
       }
+      if (folderBlocked(t.folder)) return false;
       if (minMs > 0 && t.ms < minMs) return false;
       if (minBytes > 0 && t.sizeBytes < minBytes) return false;
       return true;

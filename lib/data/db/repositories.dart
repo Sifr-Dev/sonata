@@ -9,6 +9,9 @@ import 'app_db.dart';
 abstract class TrackRepository {
   Stream<List<Track>> watchAvailable();
   Future<List<Track>> available();
+
+  /// Tracks marked unavailable (files vanished from MediaStore).
+  Future<List<Track>> unavailable();
   Future<Track?> byId(String id);
 
   /// FTS prefix search with LIKE fallback — see [AppDatabase.searchFts].
@@ -432,6 +435,20 @@ class DriftTrackRepository implements TrackRepository {
   @override
   Future<List<Track>> available() async =>
       (await _availableQuery().get()).map(_trackFromRow).toList();
+
+  @override
+  Future<List<Track>> unavailable() async {
+    final rows =
+        await (_db.select(_db.tracks)
+              ..where((t) => t.available.equals(false))
+              ..orderBy([
+                (t) => OrderingTerm.asc(t.artistNorm),
+                (t) => OrderingTerm.asc(t.titleNorm),
+                (t) => OrderingTerm.asc(t.id),
+              ]))
+            .get();
+    return rows.map(_trackFromRow).toList();
+  }
 
   @override
   Future<Track?> byId(String id) async {

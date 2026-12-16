@@ -330,7 +330,9 @@ class ThumbRail extends ConsumerWidget {
     return Positioned(
       left: side == ThumbSide.left ? 8 : null,
       right: side == ThumbSide.right ? 8 : null,
-      bottom: 168,
+      // Above miniplayer + thumb nav + tab strip (~188dp of shell
+      // chrome) so the rail never covers the bottom tab strip.
+      bottom: 216,
       child: Material(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(28),

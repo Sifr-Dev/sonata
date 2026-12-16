@@ -511,6 +511,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _excludedController = TextEditingController();
+  final TextEditingController _includedController = TextEditingController();
+  bool _respectNoMedia = true;
   final TextEditingController _lbTokenController = TextEditingController();
   final TextEditingController _subUrl = TextEditingController();
   final TextEditingController _subUser = TextEditingController();
@@ -544,6 +546,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final prefs = ref.read(prefsProvider);
     _excludedController.text =
         prefs.getString(kSettingsExcludedFoldersKey) ?? '';
+    _includedController.text = prefs.getString('included') ?? '';
+    _respectNoMedia = prefs.getBool('library.respectNoMedia.v1') ?? true;
     _minMs = prefs.getInt(kSettingsMinDurationMsKey) ?? 0;
     _minKb = prefs.getInt(kSettingsMinSizeKbKey) ?? 0;
     _replayGain = prefs.getBool(kReplayGainEnabledKey) ?? true;
@@ -562,6 +566,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _searchController.dispose();
     _nameController.dispose();
     _excludedController.dispose();
+    _includedController.dispose();
     _lbTokenController.dispose();
     _subUrl.dispose();
     _subUser.dispose();
@@ -1126,7 +1131,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               'شريط جانبي للإجراءات السريعة عند حافة إبهامك',
             ),
           ),
-          value: ref.read(prefsProvider).getBool('ui.thumbRail.enabled.v1') ?? true,
+          value:
+              ref.read(prefsProvider).getBool('ui.thumbRail.enabled.v1') ??
+              true,
           onChanged: (v) async {
             await ref.read(prefsProvider).setBool('ui.thumbRail.enabled.v1', v);
             if (mounted) setState(() {});
@@ -1403,6 +1410,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
     await prefs.setInt(kSettingsMinDurationMsKey, _minMs);
     await prefs.setInt(kSettingsMinSizeKbKey, _minKb);
+    await prefs.setString(
+      'included',
+      formatExcludedFolders(parseExcludedFolders(_includedController.text)),
+    );
+    await prefs.setBool('library.respectNoMedia.v1', _respectNoMedia);
     ref.invalidate(collectionProvider);
     await ref.read(collectionProvider.notifier).scan();
     _notice(
@@ -1445,6 +1457,35 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               'أسماء مجلدات أو مسارات مفصولة بفواصل',
             ),
           ),
+        ),
+        SizedBox(height: tokens.spacingMd),
+        TextField(
+          controller: _includedController,
+          decoration: InputDecoration(
+            labelText: _tr(
+              arabic,
+              'Included folders only',
+              'المجلدات المضمنة فقط',
+            ),
+            hintText: 'Music, Downloads/Sonata',
+            helperText: _tr(
+              arabic,
+              'When set, only these folders are scanned',
+              'عند التعيين، تُمسح هذه المجلدات فقط',
+            ),
+          ),
+        ),
+        SwitchListTile(
+          title: Text(_tr(arabic, 'Respect .nomedia', 'احترام .nomedia')),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Skip folders containing a .nomedia file',
+              'تخطي المجلدات التي تحتوي ملف .nomedia',
+            ),
+          ),
+          value: _respectNoMedia,
+          onChanged: (v) => setState(() => _respectNoMedia = v),
         ),
         SizedBox(height: tokens.spacingMd),
         _dropdown<int>(
