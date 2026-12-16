@@ -35,10 +35,16 @@ String studioMixPlaylistName(String prompt, DateTime now) {
 }
 
 class _Entry {
-  const _Entry(this.text, {this.isUser = false, this.isTool = false});
+  const _Entry(
+    this.text, {
+    this.isUser = false,
+    this.isTool = false,
+    this.isError = false,
+  });
   final String text;
   final bool isUser;
   final bool isTool;
+  final bool isError;
 }
 
 class StudioView extends ConsumerStatefulWidget {
@@ -58,6 +64,7 @@ class _StudioViewState extends ConsumerState<StudioView> {
   List<Track> _mix = const [];
   bool _busy = false;
   bool? _usedLocal;
+  CancelToken? _turnToken;
   SonataAgent? _agent;
   bool _showConfig = false;
 
@@ -151,8 +158,10 @@ class _StudioViewState extends ConsumerState<StudioView> {
       _entries.add(_Entry(message, isUser: true));
     });
     final agent = _sonataAgent;
+    final token = CancelToken();
+    _turnToken = token;
     try {
-      await for (final event in agent.chat(message)) {
+      await for (final event in agent.chat(message, cancelToken: token)) {
         if (!mounted) return;
         setState(() {
           switch (event) {
@@ -164,6 +173,13 @@ class _StudioViewState extends ConsumerState<StudioView> {
               );
             case AgentToolResultEvent(:final summary):
               _entries.add(_Entry('↳ $summary', isTool: true));
+            case AgentErrorEvent(:final message, :final kind):
+              _entries.add(
+                _Entry(
+                  kind == 'cancelled' ? message : '⚠ $message',
+                  isError: true,
+                ),
+              );
             case AgentDoneEvent(:final result):
               _usedLocal = result.usedLocal;
               _mix = result.tracks;
@@ -172,9 +188,10 @@ class _StudioViewState extends ConsumerState<StudioView> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _entries.add(_Entry('$e', isTool: true)));
+        setState(() => _entries.add(_Entry('$e', isError: true)));
       }
     } finally {
+      if (identical(_turnToken, token)) _turnToken = null;
       if (mounted) setState(() => _busy = false);
     }
     await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -189,6 +206,7 @@ class _StudioViewState extends ConsumerState<StudioView> {
 
   @override
   void dispose() {
+    _turnToken?.cancel('Leaving Studio');
     _prompt.dispose();
     _endpoint.dispose();
     _apiKey.dispose();
@@ -257,6 +275,8 @@ class _StudioViewState extends ConsumerState<StudioView> {
                           decoration: BoxDecoration(
                             color: e.isUser
                                 ? Theme.of(context).colorScheme.primaryContainer
+                                : e.isError
+                                ? Theme.of(context).colorScheme.errorContainer
                                 : e.isTool
                                 ? Theme.of(context)
                                       .colorScheme
@@ -366,12 +386,14 @@ class _StudioViewState extends ConsumerState<StudioView> {
                     icon: const Icon(Icons.tune_rounded),
                   ),
                   IconButton.filled(
-                    onPressed: _busy ? null : _send,
+                    tooltip: _busy
+                        ? _tr(arabic, 'Stop', 'إيقاف')
+                        : _tr(arabic, 'Send', 'إرسال'),
+                    onPressed: _busy
+                        ? () => _turnToken?.cancel('Cancelled by user')
+                        : _send,
                     icon: _busy
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
+                        ? const Icon(Icons.stop_rounded)
                         : const Icon(Icons.send_rounded),
                   ),
                 ],

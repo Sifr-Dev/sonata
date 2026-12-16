@@ -296,7 +296,81 @@ bool isArabicLocale(Object? locale) => switch (locale) {
   _ => false,
 };
 
-class _AppShell extends StatelessWidget {
+/// Solipsism-style thumb rail: a movable side rail of the most
+/// used actions parked at the thumb edge (mirrored by the
+/// thumb-side preference), for screens inside the shell. Player
+/// and pushed routes have their own wheel/back controls.
+class ThumbRail extends ConsumerWidget {
+  const ThumbRail({super.key});
+
+  /// Prefs key for rail visibility (default on).
+  static const String enabledKey = 'ui.thumbRail.enabled.v1';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(settingsProvider); // rebuild on settings changes
+    final side = ref.watch(thumbSideProvider);
+    bool enabled = true;
+    try {
+      enabled = ref.read(prefsProvider).getBool(enabledKey) ?? true;
+    } catch (_) {}
+    if (!enabled) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final conductor = ref.read(conductorProvider);
+    Widget railButton(IconData icon, String tooltip, VoidCallback onTap) {
+      return IconButton(
+        tooltip: tooltip,
+        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+        onPressed: onTap,
+        icon: Icon(icon),
+      );
+    }
+
+    return Positioned(
+      left: side == ThumbSide.left ? 8 : null,
+      right: side == ThumbSide.right ? 8 : null,
+      bottom: 168,
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(28),
+        elevation: 3,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              railButton(
+                Icons.search_rounded,
+                'Search',
+                () => context.go('/library'),
+              ),
+              railButton(
+                Icons.queue_music_rounded,
+                'Queue',
+                () => context.push('/queue'),
+              ),
+              railButton(
+                Icons.shuffle_rounded,
+                'Shuffle',
+                () => unawaited(conductor.shuffle()),
+              ),
+              railButton(Icons.play_circle_outline, 'Player', () {
+                if (conductor.current != null) context.push('/player');
+              }),
+              railButton(
+                Icons.settings_outlined,
+                'Settings',
+                () => context.go('/settings'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppShell extends ConsumerWidget {
   const _AppShell({required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
@@ -309,7 +383,7 @@ class _AppShell extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final width = MediaQuery.sizeOf(context).width;
     if (width >= 840) {
       return Scaffold(
@@ -345,10 +419,15 @@ class _AppShell extends StatelessWidget {
       );
     }
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(child: navigationShell),
-          const MiniPlayerView(),
+          Column(
+            children: [
+              Expanded(child: navigationShell),
+              const MiniPlayerView(),
+            ],
+          ),
+          const ThumbRail(),
         ],
       ),
       bottomNavigationBar: ThumbNavBar(

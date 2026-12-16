@@ -75,12 +75,20 @@ class AgentConfig {
 
   bool get hasEndpoint => endpoint != null && endpoint!.trim().isNotEmpty;
 
-  AgentConfig copyWith({String? endpoint, String? apiKey, String? model}) =>
-      AgentConfig(
-        endpoint: endpoint ?? this.endpoint,
-        apiKey: apiKey ?? this.apiKey,
-        model: model ?? this.model,
-      );
+  static const Object _unset = Object();
+
+  /// Sentinel-based copyWith: passing null explicitly CLEARS
+  /// endpoint/apiKey (the old `??` merge made clearing impossible
+  /// in-session — a P0 privacy bug); omitting keeps the value.
+  AgentConfig copyWith({
+    Object? endpoint = _unset,
+    Object? apiKey = _unset,
+    String? model,
+  }) => AgentConfig(
+    endpoint: identical(endpoint, _unset) ? this.endpoint : endpoint as String?,
+    apiKey: identical(apiKey, _unset) ? this.apiKey : apiKey as String?,
+    model: model ?? this.model,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -131,6 +139,20 @@ final class AgentToolResultEvent extends AgentEvent {
   final AgentToolCall call;
   final String summary;
   final List<Track> tracks;
+}
+
+/// A surfaced failure (endpoint unreachable, HTTP error, malformed
+/// response, cancellation). Emitted before the local fallback (or
+/// instead of it when cancelled) so the UI can show what happened
+/// instead of silently degrading.
+final class AgentErrorEvent extends AgentEvent {
+  const AgentErrorEvent(this.message, {this.kind});
+
+  final String message;
+
+  /// Machine-readable category: `cancelled`, `http`, `network`,
+  /// `shape`, or null for unclassified failures.
+  final String? kind;
 }
 
 /// Terminal event of a turn.
@@ -320,9 +342,16 @@ class SonataAgent {
     this.playPause,
     SecureReader? secureRead,
     SecureWriter? secureWrite,
-  }) : _dio = dio ?? Dio(),
+  }) : _dio =
+           dio ??
+           Dio(
+             BaseOptions(
+               connectTimeout: const Duration(seconds: 15),
+               sendTimeout: const Duration(seconds: 15),
+               receiveTimeout: const Duration(seconds: 45),
+             ),
+           ),
        _config = config ?? const AgentConfig(),
-       _configLoaded = config != null,
        _secureRead = secureRead ?? _defaultSecureRead,
        _secureWrite = secureWrite ?? _defaultSecureWrite {
     _planner =
@@ -337,7 +366,7 @@ class SonataAgent {
   final Dio _dio;
   late final LocalPlanner _planner;
   AgentConfig _config;
-  bool _configLoaded;
+  bool _configLoaded = false;
   final SecureReader _secureRead;
   final SecureWriter _secureWrite;
 
@@ -368,7 +397,10 @@ class SonataAgent {
 
   static Future<void> _defaultSecureWrite(String key, String? value) async {
     try {
-      if (value == null || value.isEmpty) {
+      // Null deletes; empty string is stored explicitly so a
+      // cleared value stays cleared across restarts (absent ≠ blank
+      // in loadConfig semantics).
+      if (value == null) {
         await _storage.delete(key: key);
       } else {
         await _storage.write(key: key, value: value);
@@ -379,49 +411,64 @@ class SonataAgent {
     }
   }
 
-  /// Loads persisted endpoint/key/model from secure storage (once per
-  /// agent unless [force]). Stored values win over constructor ones;
-  /// blanks normalize to null endpoint/key and the default model.
-  Future<AgentConfig> loadConfig({bool force = false}) async {
-    if (_configLoaded && !force) return _config;
-    _configLoaded = true;
+  Future<AgentConfig>? _loadFuture;
+
+  /// Loads persisted endpoint/key/model from secure storage (once
+  /// per agent unless [force]; concurrent callers share one
+  /// in-flight load). Absent keys keep constructor values; stored
+  /// blanks mean CLEARED (null endpoint/key, default model).
+  Future<AgentConfig> loadConfig({bool force = false}) {
+    if (_configLoaded && !force) return Future.value(_config);
+    final running = _loadFuture;
+    if (running != null && !force) return running;
+    final future = _doLoadConfig();
+    _loadFuture = future;
+    return future.whenComplete(() {
+      if (identical(_loadFuture, future)) _loadFuture = null;
+    });
+  }
+
+  Future<AgentConfig> _doLoadConfig() async {
     try {
       final endpoint = await _secureRead(kAgentEndpointKey);
       final apiKey = await _secureRead(kAgentApiKeyKey);
       final model = await _secureRead(kAgentModelKey);
+      String? storedOrNull(String? stored, String? fallback) {
+        if (stored == null) return fallback; // absent → constructor
+        final trimmed = stored.trim();
+        return trimmed.isEmpty ? null : trimmed; // blank → cleared
+      }
+
       _config = AgentConfig(
-        endpoint: (endpoint != null && endpoint.trim().isNotEmpty)
-            ? endpoint.trim()
-            : _config.endpoint,
-        apiKey: (apiKey != null && apiKey.trim().isNotEmpty)
-            ? apiKey.trim()
-            : _config.apiKey,
-        model: (model != null && model.trim().isNotEmpty)
-            ? model.trim()
-            : _config.model,
+        endpoint: storedOrNull(endpoint, _config.endpoint),
+        apiKey: storedOrNull(apiKey, _config.apiKey),
+        model: storedOrNull(model, _config.model) ?? kAgentDefaultModel,
       );
     } catch (_) {
       // Keep the constructor config.
     }
+    _configLoaded = true;
     return _config;
   }
 
-  /// Persists and applies a new endpoint (null/blank = local mode).
+  /// Persists and applies a new endpoint (null/blank = local mode,
+  /// effective immediately in-session and across restarts).
   Future<void> setEndpoint(String? endpoint) async {
     final value = (endpoint != null && endpoint.trim().isNotEmpty)
         ? endpoint.trim()
         : null;
     _config = _config.copyWith(endpoint: value);
-    await _secureWrite(kAgentEndpointKey, value);
+    await _secureWrite(kAgentEndpointKey, value ?? '');
   }
 
-  /// Persists and applies a new API key (null/blank clears it).
+  /// Persists and applies a new API key (null/blank clears it,
+  /// effective immediately in-session and across restarts).
   Future<void> setApiKey(String? apiKey) async {
     final value = (apiKey != null && apiKey.trim().isNotEmpty)
         ? apiKey.trim()
         : null;
     _config = _config.copyWith(apiKey: value);
-    await _secureWrite(kAgentApiKeyKey, value);
+    await _secureWrite(kAgentApiKeyKey, value ?? '');
   }
 
   /// Persists and applies a new model (blank = default model; the
@@ -467,7 +514,17 @@ class SonataAgent {
 
   /// Executes one tool call locally and reports the outcome. Public
   /// so the Studio UI/driving tests can run tools without a model.
+  /// Never throws: failures become structured error outcomes the
+  /// model (or UI) can act on instead of aborting the whole turn.
   Future<AgentToolOutcome> executeTool(AgentToolCall call) async {
+    try {
+      return await _executeToolInner(call);
+    } catch (e) {
+      return AgentToolOutcome(summary: 'Tool "${call.name}" failed: $e');
+    }
+  }
+
+  Future<AgentToolOutcome> _executeToolInner(AgentToolCall call) async {
     switch (call.name) {
       case 'search_library':
         final query = '${call.arguments['query'] ?? ''}';
@@ -482,8 +539,7 @@ class SonataAgent {
         );
       case 'build_mix':
         final prompt = '${call.arguments['prompt'] ?? ''}';
-        final rawMinutes = call.arguments['target_minutes'];
-        final minutes = rawMinutes is num ? rawMinutes.toInt() : null;
+        final minutes = _numArg(call.arguments, 'target_minutes')?.toInt();
         final tracks = await buildMix(prompt, targetMinutes: minutes);
         return AgentToolOutcome(
           summary: _planner.describeMix(prompt, tracks),
@@ -505,15 +561,24 @@ class SonataAgent {
           return AgentToolOutcome(summary: 'No matching tracks to queue.');
         }
         final enqueue = enqueueTracks;
-        if (enqueue != null) await enqueue(tracks);
+        if (enqueue == null) {
+          return const AgentToolOutcome(
+            summary: 'Queuing is not available in this session.',
+          );
+        }
+        await enqueue(tracks);
         _lastQueued = tracks;
+        final dropped = ids.toSet().difference({
+          for (final t in tracks) t.id,
+        }).length;
         return AgentToolOutcome(
           summary:
-              'Queued ${tracks.length} track${tracks.length == 1 ? '' : 's'}.',
+              'Queued ${tracks.length} track${tracks.length == 1 ? '' : 's'}'
+              '${dropped > 0 ? ' ($dropped unknown id${dropped == 1 ? '' : 's'} skipped)' : ''}.',
           tracks: tracks,
         );
       case 'play_track':
-        final index = (call.arguments['index'] as num?)?.toInt() ?? 0;
+        final index = (_numArg(call.arguments, 'index') ?? 0).toInt();
         final ids = _stringList(call.arguments['track_ids']);
         var tracks = ids.isEmpty ? _lastTracks : await _resolveIds(ids);
         if (tracks.isEmpty) tracks = _lastQueued;
@@ -522,7 +587,12 @@ class SonataAgent {
         }
         final clamped = index.clamp(0, tracks.length - 1);
         final play = playTracks;
-        if (play != null) await play(tracks, clamped);
+        if (play == null) {
+          return const AgentToolOutcome(
+            summary: 'Playback is not available in this session.',
+          );
+        }
+        await play(tracks, clamped);
         final current = tracks[clamped];
         return AgentToolOutcome(
           summary: 'Playing "${current.title}" by ${current.artist}.',
@@ -530,7 +600,12 @@ class SonataAgent {
         );
       case 'play_pause':
         final toggle = playPause;
-        if (toggle != null) await toggle();
+        if (toggle == null) {
+          return const AgentToolOutcome(
+            summary: 'Playback control is not available in this session.',
+          );
+        }
+        await toggle();
         return const AgentToolOutcome(summary: 'Toggled playback.');
       default:
         return AgentToolOutcome(summary: 'Unknown tool "${call.name}".');
@@ -563,30 +638,85 @@ class SonataAgent {
     ];
   }
 
+  /// Numeric argument coercion: accepts numbers and numeric
+  /// strings (models commonly send `"30"` for target_minutes).
+  static double? _numArg(Map<String, Object?> args, String key) {
+    final v = args[key];
+    if (v is num) return v.toDouble();
+    if (v is String) return double.tryParse(v.trim());
+    return null;
+  }
+
+  /// String-list argument, de-duplicated (order preserved) and
+  /// capped so unbounded model output cannot flood the queue.
   List<String> _stringList(Object? value) {
-    if (value is List) return [for (final v in value) '$v'];
-    return const [];
+    if (value is! List) return const [];
+    final seen = <String>{};
+    final out = <String>[];
+    for (final v in value) {
+      final s = '$v';
+      if (seen.add(s)) out.add(s);
+      if (out.length >= 50) break;
+    }
+    return out;
   }
 
   // -- chat --------------------------------------------------------------------
 
   /// One chat turn. Streams [AgentTextEvent]/[AgentToolCallEvent]/
   /// [AgentToolResultEvent] steps and ends with exactly one
-  /// [AgentDoneEvent]. Never throws: endpoint failures degrade to the
-  /// local planner (`usedLocal: true`).
-  Stream<AgentEvent> chat(String message) async* {
+  /// [AgentDoneEvent]. Never throws: endpoint failures surface as
+  /// an [AgentErrorEvent] and then degrade to the local planner
+  /// (`usedLocal: true`); a cancelled [cancelToken] ends the turn
+  /// with a cancelled error and no local fallback.
+  Stream<AgentEvent> chat(String message, {CancelToken? cancelToken}) async* {
     await loadConfig();
     if (!_config.hasEndpoint) {
       yield* _localChat(message);
       return;
     }
     try {
-      await for (final event in _remoteChat(message)) {
+      await for (final event in _remoteChat(message, cancelToken)) {
         yield event;
       }
-    } catch (_) {
+    } catch (e) {
+      if (cancelToken?.isCancelled == true ||
+          (e is DioException && e.type == DioExceptionType.cancel)) {
+        yield const AgentErrorEvent('Cancelled.', kind: 'cancelled');
+        yield AgentDoneEvent(
+          const AgentResult(text: 'Cancelled.', usedLocal: false),
+        );
+        return;
+      }
+      yield AgentErrorEvent(_describeError(e), kind: _errorKind(e));
       yield* _localChat(message);
     }
+  }
+
+  String _describeError(Object e) {
+    if (e is DioException) {
+      final code = e.response?.statusCode;
+      if (code != null) return 'Endpoint returned HTTP $code.';
+      return 'Network error (${e.type.name}).';
+    }
+    if (e is StateError) return e.message;
+    return '$e';
+  }
+
+  String _errorKind(Object e) {
+    if (e is DioException) {
+      return switch (e.type) {
+        DioExceptionType.badResponse => 'http',
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout ||
+        DioExceptionType.connectionError => 'network',
+        DioExceptionType.cancel => 'cancelled',
+        _ => 'network',
+      };
+    }
+    if (e is StateError) return 'shape';
+    return 'unknown';
   }
 
   /// Runs the local planner for [message] and streams its auditable
@@ -628,7 +758,10 @@ class SonataAgent {
     );
   }
 
-  Stream<AgentEvent> _remoteChat(String message) async* {
+  Stream<AgentEvent> _remoteChat(
+    String message,
+    CancelToken? cancelToken,
+  ) async* {
     final toolCallsDone = <AgentToolCall>[];
     var resultTracks = const <Track>[];
     final messages = <Map<String, Object?>>[
@@ -638,9 +771,15 @@ class SonataAgent {
     String? finalText;
 
     for (var round = 0; round < 5; round++) {
-      final response = await _postChat(messages);
+      final response = await _postChat(messages, cancelToken);
       final data = response.data;
       if (data is! Map) throw StateError('Unexpected chat response shape.');
+      final errorBody = data['error'];
+      if (errorBody is Map) {
+        throw StateError(
+          'Endpoint error: ${errorBody['message'] ?? 'unknown error'}',
+        );
+      }
       final choices = data['choices'];
       if (choices is! List || choices.isEmpty) {
         throw StateError('Chat response has no choices.');
@@ -652,10 +791,7 @@ class SonataAgent {
 
       final calls = _parseToolCalls(assistant['tool_calls']);
       if (calls.isEmpty) {
-        final content = assistant['content'];
-        finalText = content is String && content.trim().isNotEmpty
-            ? content.trim()
-            : 'Done.';
+        finalText = _contentText(assistant['content']) ?? 'Done.';
         break;
       }
 
@@ -664,7 +800,8 @@ class SonataAgent {
         'content': assistant['content'],
         'tool_calls': assistant['tool_calls'],
       });
-      for (final call in calls) {
+      for (var i = 0; i < calls.length; i++) {
+        final call = calls[i];
         toolCallsDone.add(call);
         yield AgentToolCallEvent(call);
         final outcome = await executeTool(call);
@@ -676,7 +813,7 @@ class SonataAgent {
         );
         messages.add({
           'role': 'tool',
-          'tool_call_id': call.id ?? call.name,
+          'tool_call_id': call.id ?? 'call_${round}_$i',
           'content': jsonEncode(outcome.toModelJson()),
         });
       }
@@ -704,7 +841,28 @@ class SonataAgent {
     return '$base/chat/completions';
   }
 
-  Future<Response<dynamic>> _postChat(List<Map<String, Object?>> messages) {
+  /// Assistant content as plain text: string bodies pass through;
+  /// OpenAI-style parts arrays are joined on their text fields.
+  String? _contentText(Object? content) {
+    if (content is String) {
+      final trimmed = content.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+    if (content is List) {
+      final parts = <String>[
+        for (final part in content)
+          if (part is Map && part['text'] is String)
+            (part['text'] as String).trim(),
+      ]..removeWhere((p) => p.isEmpty);
+      return parts.isEmpty ? null : parts.join(' ');
+    }
+    return null;
+  }
+
+  Future<Response<dynamic>> _postChat(
+    List<Map<String, Object?>> messages,
+    CancelToken? cancelToken,
+  ) {
     final headers = <String, Object?>{'Content-Type': 'application/json'};
     final key = _config.apiKey;
     if (key != null && key.trim().isNotEmpty) {
@@ -713,6 +871,7 @@ class SonataAgent {
     return _dio.post<dynamic>(
       _chatUrl(_config.endpoint!),
       options: Options(headers: headers),
+      cancelToken: cancelToken,
       data: {
         'model': _config.model,
         'messages': messages,

@@ -1117,6 +1117,21 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             if (mounted) setState(() {});
           },
         ),
+        SwitchListTile(
+          title: Text(_tr(arabic, 'Thumb rail', 'شريط الإبهام')),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Side rail of quick actions at your thumb edge',
+              'شريط جانبي للإجراءات السريعة عند حافة إبهامك',
+            ),
+          ),
+          value: ref.read(prefsProvider).getBool('ui.thumbRail.enabled.v1') ?? true,
+          onChanged: (v) async {
+            await ref.read(prefsProvider).setBool('ui.thumbRail.enabled.v1', v);
+            if (mounted) setState(() {});
+          },
+        ),
         gap,
         _dropdown<AppIconChoice>(
           label: _tr(arabic, 'App icon', 'أيقونة التطبيق'),
