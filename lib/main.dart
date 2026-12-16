@@ -33,7 +33,7 @@ import 'data/db/app_db.dart';
 import 'data/db/repositories.dart';
 import 'data/youtube/youtube_client.dart';
 import 'tv_main.dart' show runTvApp;
-import 'ui/shell/app_shell.dart';
+import 'ui/app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

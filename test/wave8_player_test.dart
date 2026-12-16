@@ -6,10 +6,10 @@ import 'package:sonata/audio/sound_control.dart';
 import 'package:sonata/data/lyrics_client.dart';
 import 'package:sonata/domain/lyrics.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/player/player_screen.dart' show trackHasVideo;
-import 'package:sonata/ui/player/queue_view.dart';
-import 'package:sonata/ui/player/seekbar.dart';
-import 'package:sonata/ui/player/sound_screen.dart';
+import 'package:sonata/ui/player_view.dart' show trackHasVideo;
+import 'package:sonata/ui/queue_view.dart';
+import 'package:sonata/ui/seekbar.dart';
+import 'package:sonata/ui/sound_view.dart';
 
 Track _track({
   String id = 'content://media/external/audio/media/1',

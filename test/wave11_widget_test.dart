@@ -15,8 +15,8 @@ import 'package:sonata/data/catalog/catalog.dart';
 import 'package:sonata/data/youtube/youtube_client.dart';
 import 'package:sonata/domain/track.dart';
 import 'package:sonata/state.dart';
-import 'package:sonata/ui/discover/discover_screen.dart';
-import 'package:sonata/ui/shell/app_shell.dart';
+import 'package:sonata/ui/discover_view.dart';
+import 'package:sonata/ui/app.dart';
 
 class _ThrowingCatalog extends Catalog {
   _ThrowingCatalog() : super(http: Dio(), archive: ArchiveClient(Dio()));

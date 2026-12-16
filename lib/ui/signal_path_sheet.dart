@@ -1,25 +1,19 @@
-/// Signal-path sheet (Super-Namida Phase 5): one screen showing
-/// exactly how the current track is being played — source file/
-/// stream, container, bitrate/sample-rate (as tagged), the output
-/// device's negotiated format, and the active sound chain (EQ,
-/// loudness, ReplayGain, crossfade). Modeled on audiophile
-/// players' signal-path readouts, using the native hi-res output
-/// probe (`AudioOutputInfo`) when available.
+/// Signal-path sheet: how the current track is being played —
+/// source, container, bitrate/sample-rate as tagged, output
+/// device format (native probe), and the active sound chain.
 library;
 
 // Stock material import pinned by docs/DESIGN.md.
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import '../../audio/conductor.dart';
-import '../../domain/output_info.dart';
-import '../../domain/track.dart';
+import '../audio/conductor.dart';
+import '../domain/output_info.dart';
+import '../domain/track.dart';
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
-/// Label/value rows for the signal-path sheet. Pure formatting so
-/// every combination (device file, YouTube adaptive stream, radio
-/// live, unknown output) is unit-testable.
+/// Label/value rows for the signal-path sheet (pure, tested).
 List<({String label, String value})> signalPathRows({
   required Track? track,
   required AudioOutputInfo? output,
@@ -106,8 +100,7 @@ List<({String label, String value})> signalPathRows({
   ];
 }
 
-/// Opens the signal-path bottom sheet for the conductor's current
-/// track (probing the output device live).
+/// Opens the signal-path bottom sheet for the current track.
 Future<void> showSignalPathSheet(
   BuildContext context,
   Conductor conductor, {

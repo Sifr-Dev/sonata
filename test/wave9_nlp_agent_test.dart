@@ -13,7 +13,7 @@ import 'package:sonata/data/agent/agent.dart';
 import 'package:sonata/data/db/repositories.dart' show ListenAgg;
 import 'package:sonata/domain/nlp_mixer.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/studio/studio_screen.dart' show studioMixPlaylistName;
+import 'package:sonata/ui/studio_view.dart' show studioMixPlaylistName;
 
 Track _t(
   String id, {

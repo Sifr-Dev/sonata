@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sonata/data/backup.dart';
 import 'package:sonata/data/db/repositories.dart';
-import 'package:sonata/ui/settings/settings_screen.dart';
+import 'package:sonata/ui/settings_view.dart';
 
 void main() {
   group('wave 10 section metas + search', () {
@@ -17,13 +17,13 @@ void main() {
       final ids = [for (final s in kSettingsSections) s.id];
       expect(ids, contains('integrations'));
       expect(ids, contains('backup'));
-      expect(ids, contains('subsonic'));
-      // Mounted after the server sections, before About.
-      expect(ids.indexOf('jellyfin'), ids.indexOf('library') + 1);
-      expect(ids.indexOf('subsonic'), ids.indexOf('jellyfin') + 1);
-      expect(ids.indexOf('integrations'), ids.indexOf('subsonic') + 1);
+      // Rebuilt hub order (super-namida scrap): server connect lives
+      // inside Integrations; Streaming & quality sits before About.
+      expect(ids.indexOf('appearance'), ids.indexOf('profile') + 1);
+      expect(ids.indexOf('playback'), ids.indexOf('appearance') + 1);
+      expect(ids.indexOf('library'), ids.indexOf('playback') + 1);
+      expect(ids.indexOf('integrations'), ids.indexOf('library') + 1);
       expect(ids.indexOf('backup'), ids.indexOf('integrations') + 1);
-      // Streaming & quality (super-namida wave) sits before About.
       expect(ids.indexOf('streaming'), ids.indexOf('backup') + 1);
       expect(ids.indexOf('about'), ids.indexOf('streaming') + 1);
     });

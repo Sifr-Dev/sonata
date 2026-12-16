@@ -53,7 +53,7 @@ import 'data/db/app_db.dart';
 import 'data/db/repositories.dart';
 import 'data/youtube/youtube_client.dart';
 import 'domain/track.dart';
-import 'ui/widgets/cover.dart';
+import 'ui/cover.dart';
 
 /// The initial route `TvActivity` hands to the shared engine.
 const String kTvInitialRoute = '/tv';

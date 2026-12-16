@@ -14,7 +14,7 @@ import 'package:sonata/data/db/repositories.dart';
 import 'package:sonata/data/youtube/youtube_client.dart';
 import 'package:sonata/domain/context_modes.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/profile/sonata_profile.dart';
+import 'package:sonata/core/profile/sonata_profile.dart';
 
 // ---------------------------------------------------------------------------
 // Minimal fake engine (records volume/speed; no platform players).

@@ -10,10 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/core/providers.dart' show ListenRecord;
 import 'package:sonata/core/theme/sonata_tokens.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/home/home_screen.dart';
-import 'package:sonata/ui/library/library_screen.dart';
-import 'package:sonata/ui/widgets/cover.dart';
-import 'package:sonata/ui/widgets/track_tile.dart';
+import 'package:sonata/ui/home_view.dart';
+import 'package:sonata/ui/library_view.dart';
+import 'package:sonata/ui/cover.dart';
+import 'package:sonata/ui/track_tile.dart';
 
 Track _t(
   String id, {

@@ -4,8 +4,8 @@
 // providers (prefs/conductor/database) like the rest of the shell.
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonata/ui/profile/sonata_profile.dart';
-import 'package:sonata/ui/settings/settings_screen.dart';
+import 'package:sonata/core/profile/sonata_profile.dart';
+import 'package:sonata/ui/settings_view.dart';
 
 void main() {
   group('section search filter', () {

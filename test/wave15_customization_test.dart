@@ -2,9 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/domain/miniplayer_style.dart';
 import 'package:sonata/domain/track.dart';
 import 'package:sonata/domain/wallpaper_prefs.dart';
-import 'package:sonata/ui/settings/settings_screen.dart'
+import 'package:sonata/ui/settings_view.dart'
     show miniplayerStyleLabel;
-import 'package:sonata/ui/widgets/track_tile.dart' show trackSubtitle;
+import 'package:sonata/ui/track_tile.dart' show trackSubtitle;
 
 void main() {
   group('trackSubtitle customization', () {

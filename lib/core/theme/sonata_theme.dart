@@ -45,7 +45,7 @@ library;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import '../../ui/profile/sonata_profile.dart';
+import '../profile/sonata_profile.dart';
 import 'sonata_tokens.dart';
 
 export 'sonata_tokens.dart';

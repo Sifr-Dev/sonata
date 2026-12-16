@@ -2,9 +2,9 @@
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonata/ui/player/player_screen.dart'
+import 'package:sonata/ui/control_wheel.dart'
     show MiniPlayerSwipe, miniPlayerSwipeSkip;
-import 'package:sonata/ui/settings/settings_screen.dart';
+import 'package:sonata/ui/settings_view.dart';
 
 void main() {
   group('settings hub metas', () {

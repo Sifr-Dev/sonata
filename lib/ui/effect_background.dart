@@ -1,10 +1,7 @@
-/// Animated seasonal/effect player backgrounds (Super-Namida
-/// Phase 4): `aurora` (slow drifting color blobs) and `snow`
-/// (falling particles), Namida-style ambience drawn with a
-/// CustomPainter over time. Particle/blob placement is a pure
-/// function of (seed, t) so it is unit-testable and deterministic;
-/// with animations disabled the widget paints a single static
-/// frame.
+/// Animated effect player backgrounds: aurora blobs and falling
+/// snow, Namida-style ambience. Placement math is pure
+/// (seed, t) → offset, unit-tested; animations-disabled renders a
+/// single static frame.
 library;
 
 // Stock material import pinned by docs/DESIGN.md.
@@ -13,12 +10,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// One snowflake's offset at loop time [t] (0..1) in a size×size
-/// box: x deterministic per seed with a sine sway, y wraps from
-/// top to bottom over the loop. Pure and bounded to the box.
+/// Snowflake offset at loop time [t] (0..1) in a size box.
 Offset snowOffset(int seed, double t, Size size) {
   final phase = (seed * 0.6180339887) % 1.0;
-  final speed = 0.6 + ((seed * 37) % 10) / 25.0; // 0.6..0.96 loops
+  final speed = 0.6 + ((seed * 37) % 10) / 25.0;
   final y01 = (phase + t * speed) % 1.0;
   final sway = math.sin((t * 2 + seed) * math.pi * 2) * 0.02 * size.width;
   final xBase = ((seed * 0.1234567) % 1.0) * size.width;
@@ -28,8 +23,7 @@ Offset snowOffset(int seed, double t, Size size) {
   );
 }
 
-/// Center of aurora blob [seed] at loop time [t] (0..1), drifting
-/// on a Lissajous path inside the box.
+/// Aurora blob center at loop time [t], Lissajous drift in-box.
 Offset auroraCenter(int seed, double t, Size size) {
   final cx = 0.2 + 0.6 * ((seed * 0.37) % 1.0);
   final cy = 0.25 + 0.5 * ((seed * 0.53) % 1.0);
@@ -41,8 +35,7 @@ Offset auroraCenter(int seed, double t, Size size) {
   );
 }
 
-/// Animated effect backdrop for the player. [kind] is `aurora` or
-/// `snow` (other values paint nothing).
+/// Animated effect backdrop (`aurora` or `snow`).
 class AnimatedEffectBackground extends StatefulWidget {
   const AnimatedEffectBackground({super.key, required this.kind});
 
@@ -101,7 +94,6 @@ class _EffectPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Base wash so text/controls keep contrast.
     canvas.drawRect(
       Offset.zero & size,
       Paint()..color = scheme.surface.withValues(alpha: 0.55),
@@ -110,8 +102,7 @@ class _EffectPainter extends CustomPainter {
       case 'snow':
         final paint = Paint()..color = Colors.white.withValues(alpha: 0.75);
         for (var i = 0; i < 90; i++) {
-          final center = snowOffset(i, t, size);
-          canvas.drawCircle(center, 1.2 + (i % 3), paint);
+          canvas.drawCircle(snowOffset(i, t, size), 1.2 + (i % 3), paint);
         }
       case 'aurora':
         final colors = [scheme.primary, scheme.tertiary, scheme.secondary];

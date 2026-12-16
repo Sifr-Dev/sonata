@@ -1,60 +1,30 @@
-/// Sonata application shell: adaptive navigation, placeholder routes,
-/// onboarding guard, and the [SonataApp] root widget.
-///
-/// Destinations: Home `/`, Library `/library`, Discover `/discover`,
-/// Studio `/studio`, Settings `/settings` (a [StatefulShellRoute], so
-/// each branch keeps its own navigator/scroll state). Full-screen
-/// routes outside the shell: `/welcome` (onboarding guard target),
-/// `/player`, `/queue`, `/lyrics`, `/shelf/:name`; their bodies are
-/// minimal placeholders in this file — the owning UI agents replace
-/// the imports next wave (see the TODO markers on each placeholder).
-///
-/// TV (`/tv` dispatch, `lib/tv_main.dart`) is out of scope this wave:
-/// no tv entrypoint exists in the new tree, so there is deliberately
-/// no TV route dispatch here.
+/// Rebuilt front-end root (Super-Namida scrap, wave 1): router,
+/// one-handed shell (miniplayer + thumb deck), welcome gate.
 library;
 
-// Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
+// Stock material import pinned by docs/DESIGN.md.
 // ignore_for_file: deprecated_member_use
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/providers.dart';
-import '../../domain/track.dart';
-import '../discover/discover_screen.dart';
-import '../home/home_screen.dart';
-import '../library/library_screen.dart';
-import '../player/lyrics_view.dart';
-import '../player/player_screen.dart';
-import '../player/queue_view.dart';
-import '../settings/settings_screen.dart';
-import '../studio/studio_screen.dart';
-import '../widgets/track_tile.dart';
-
-/// Builder for the mini-player slot rendered above the bottom
-/// navigation (phone) / below the content (rail layouts).
-///
-/// TODO(player agent, next wave): replace the placeholder used by
-/// [AppShell] with the real `MiniPlayer` widget import and adapt this
-/// typedef if the player needs richer input.
-typedef MiniPlayerSlotBuilder = Widget Function(BuildContext context);
-
-/// Placeholder mini-player slot: renders nothing until the player
-/// agent lands the real mini player above the navigation bar.
-class MiniPlayerPlaceholder extends StatelessWidget {
-  const MiniPlayerPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
-}
-
-/// The mini-player slot currently shown by [AppShell].
-const MiniPlayerSlotBuilder miniPlayerSlot = _defaultMiniPlayerSlot;
-
-Widget _defaultMiniPlayerSlot(BuildContext context) => const MiniPlayer();
+import '../core/providers.dart';
+import '../domain/miniplayer_style.dart';
+import '../domain/track.dart';
+import 'control_wheel.dart';
+import 'cover.dart';
+import 'discover_view.dart';
+import 'home_view.dart';
+import 'library_view.dart';
+import 'lyrics_view.dart';
+import 'player_view.dart';
+import 'queue_view.dart';
+import 'settings_view.dart';
+import 'sound_view.dart';
+import 'studio_view.dart';
 
 const List<({IconData icon, IconData selectedIcon, String label})>
 _kDestinations = [
@@ -81,11 +51,9 @@ _kDestinations = [
   ),
 ];
 
-/// One-handed thumb navigation deck: a row of large labeled
-/// destinations (68dp + safe area) with an M3-style active pill.
-/// Replaces the stock [NavigationBar] on phones so the
-/// miniplayer + destinations form one continuous bottom control
-/// surface inside the thumb arc.
+/// One-handed thumb navigation deck: large labeled destinations
+/// (68dp + safe area) with an M3 active pill, directly under the
+/// miniplayer so the control surface lives in the thumb arc.
 class ThumbNavBar extends StatelessWidget {
   const ThumbNavBar({
     super.key,
@@ -165,15 +133,173 @@ class ThumbNavBar extends StatelessWidget {
   }
 }
 
-/// Adaptive shell: [NavigationRail] at ≥840dp width, [ThumbNavBar]
-/// below that, with the mini-player slot above the bar on phones.
-class AppShell extends StatelessWidget {
-  const AppShell({super.key, required this.navigationShell, this.slot});
+/// Mini player: cover/title/play/next/queue in the thumb arc,
+/// fling up to expand, horizontal flings skip tracks. Variant
+/// (minimal/standard/full) from Settings → Appearance.
+class MiniPlayerView extends ConsumerWidget {
+  const MiniPlayerView({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(playbackProvider);
+    final arabic = isArabicLocale(ref.watch(settingsProvider).value?.locale);
+    final conductor = ref.watch(conductorProvider);
+    final track = conductor.current;
+    if (track == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final style = () {
+      try {
+        return MiniplayerStyle.fromStored(
+          ref.read(prefsProvider).getString(MiniplayerKeys.style),
+        );
+      } catch (_) {
+        return MiniplayerStyle.full;
+      }
+    }();
+    return Material(
+      color: scheme.surfaceContainer,
+      child: GestureDetector(
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -100) {
+            context.push('/player');
+          }
+        },
+        onHorizontalDragEnd: (details) {
+          switch (miniPlayerSwipeSkip(details.primaryVelocity)) {
+            case MiniPlayerSwipe.next:
+              unawaited(conductor.skipToNext());
+            case MiniPlayerSwipe.previous:
+              unawaited(conductor.skipToPrevious());
+            case MiniPlayerSwipe.none:
+              break;
+          }
+        },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: () => context.push('/player'),
+              child: SizedBox(
+                height: 72,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    Cover(track: track, size: 52),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            track.title,
+                            style: Theme.of(context).textTheme.titleSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            conductor.failed
+                                ? (arabic
+                                      ? 'فشل التشغيل — اضغط التشغيل للمحاولة مرة أخرى'
+                                      : 'Playback failed — tap play to retry')
+                                : track.artist,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (style.showQueue &&
+                        ref.watch(thumbSideProvider) == ThumbSide.right)
+                      IconButton(
+                        tooltip: arabic ? 'قائمة الانتظار' : 'Queue',
+                        onPressed: () => context.push('/queue'),
+                        icon: const Icon(Icons.queue_music_rounded),
+                      ),
+                    if (style.showNext &&
+                        ref.watch(thumbSideProvider) == ThumbSide.left)
+                      IconButton(
+                        tooltip: arabic ? 'التالي' : 'Next',
+                        onPressed: conductor.skipToNext,
+                        icon: const Icon(Icons.skip_next_rounded, size: 28),
+                      ),
+                    IconButton.filled(
+                      tooltip: conductor.playing
+                          ? (arabic ? 'إيقاف مؤقت' : 'Pause')
+                          : (arabic ? 'تشغيل' : 'Play'),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(56, 56),
+                      ),
+                      onPressed: conductor.failed || !conductor.playing
+                          ? conductor.play
+                          : conductor.pause,
+                      icon: Icon(
+                        conductor.failed
+                            ? Icons.refresh_rounded
+                            : conductor.playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 28,
+                      ),
+                    ),
+                    if (style.showQueue &&
+                        ref.watch(thumbSideProvider) == ThumbSide.left)
+                      IconButton(
+                        tooltip: arabic ? 'قائمة الانتظار' : 'Queue',
+                        onPressed: () => context.push('/queue'),
+                        icon: const Icon(Icons.queue_music_rounded),
+                      ),
+                    if (style.showNext &&
+                        ref.watch(thumbSideProvider) == ThumbSide.right)
+                      IconButton(
+                        tooltip: arabic ? 'التالي' : 'Next',
+                        onPressed: conductor.skipToNext,
+                        icon: const Icon(Icons.skip_next_rounded, size: 28),
+                      ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+              ),
+            ),
+            StreamBuilder<Duration>(
+              stream: conductor.positionStream,
+              initialData: conductor.engine.position,
+              builder: (context, snapshot) {
+                final totalMs =
+                    conductor.engine.duration?.inMilliseconds ?? track.ms;
+                final positionMs = snapshot.data?.inMilliseconds ?? 0;
+                return LinearProgressIndicator(
+                  value: totalMs > 0
+                      ? (positionMs / totalMs).clamp(0.0, 1.0)
+                      : null,
+                  minHeight: 3,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Backwards-compatible name for the welcome gate widget.
+typedef WelcomeScreen = WelcomeView;
+
+/// Arabic-locale check for a settings locale (accepts Locale/str).
+bool isArabicLocale(Object? locale) => switch (locale) {
+  Locale l => l.languageCode == 'ar',
+  String s => s == 'ar' || s.startsWith('ar-') || s.startsWith('ar_'),
+  _ => false,
+};
+
+class _AppShell extends StatelessWidget {
+  const _AppShell({required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
-
-  /// Mini-player slot builder; defaults to [miniPlayerSlot].
-  final MiniPlayerSlotBuilder? slot;
 
   void _goBranch(int index) {
     navigationShell.goBranch(
@@ -185,21 +311,16 @@ class AppShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final useRail = width >= 840;
-    final slotBuilder = slot ?? miniPlayerSlot;
-    final currentIndex = navigationShell.currentIndex;
-
-    if (useRail) {
+    if (width >= 840) {
       return Scaffold(
         body: Row(
           children: [
             NavigationRail(
-              // Extended (labelled) rail on very wide windows.
               extended: width >= 1200,
               labelType: width >= 1200
                   ? NavigationRailLabelType.none
                   : NavigationRailLabelType.all,
-              selectedIndex: currentIndex,
+              selectedIndex: navigationShell.currentIndex,
               onDestinationSelected: _goBranch,
               destinations: [
                 for (final d in _kDestinations)
@@ -215,7 +336,7 @@ class AppShell extends StatelessWidget {
               child: Column(
                 children: [
                   Expanded(child: navigationShell),
-                  slotBuilder(context),
+                  const MiniPlayerView(),
                 ],
               ),
             ),
@@ -223,198 +344,31 @@ class AppShell extends StatelessWidget {
         ),
       );
     }
-
     return Scaffold(
       body: Column(
         children: [
           Expanded(child: navigationShell),
-          slotBuilder(context),
+          const MiniPlayerView(),
         ],
       ),
-      // Super-Namida one-handed deck: 68dp thumb targets with M3
-      // pill indicators, directly under the miniplayer so the
-      // whole control surface lives in the bottom thumb arc.
       bottomNavigationBar: ThumbNavBar(
         destinations: _kDestinations,
-        selectedIndex: currentIndex,
+        selectedIndex: navigationShell.currentIndex,
         onDestinationSelected: _goBranch,
       ),
     );
   }
 }
 
-/// Minimal placeholder body for not-yet-landed screens.
-class PlaceholderScreen extends StatelessWidget {
-  const PlaceholderScreen({super.key, required this.title, this.message});
-
-  final String title;
-  final String? message;
+/// Welcome/onboarding gate: name form + start.
+class WelcomeView extends ConsumerStatefulWidget {
+  const WelcomeView({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            message ?? '$title — coming soon.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-        ),
-      ),
-    );
-  }
+  ConsumerState<WelcomeView> createState() => _WelcomeViewState();
 }
 
-// Placeholder screens. Each body is replaced by its owning agent next
-// wave; keep the route paths stable (see file header).
-
-// TODO(home agent): replace with the real Home screen import.
-class HomePlaceholder extends StatelessWidget {
-  const HomePlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) => const PlaceholderScreen(title: 'Home');
-}
-
-// TODO(library agent): replace with the real Library screen import.
-class LibraryPlaceholder extends StatelessWidget {
-  const LibraryPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) =>
-      const PlaceholderScreen(title: 'Library');
-}
-
-// TODO(discover agent): replace with the real Discover screen import.
-class DiscoverPlaceholder extends StatelessWidget {
-  const DiscoverPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) =>
-      const PlaceholderScreen(title: 'Discover');
-}
-
-// TODO(studio/agent agent): replace with the real Studio screen import.
-class StudioPlaceholder extends StatelessWidget {
-  const StudioPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) =>
-      const PlaceholderScreen(title: 'Studio');
-}
-
-// The real Settings screen (lib/ui/settings/settings_screen.dart)
-// replaced this placeholder; the class is kept unused for any
-// external references.
-class SettingsPlaceholder extends StatelessWidget {
-  const SettingsPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) => const SettingsScreen();
-}
-
-// TODO(player agent): replace with the real Player screen import.
-class PlayerPlaceholder extends StatelessWidget {
-  const PlayerPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) =>
-      const PlaceholderScreen(title: 'Player');
-}
-
-// TODO(queue agent): replace with the real Queue screen import.
-class QueuePlaceholder extends StatelessWidget {
-  const QueuePlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) => const PlaceholderScreen(title: 'Queue');
-}
-
-// TODO(lyrics agent): replace with the real Lyrics screen import.
-class LyricsPlaceholder extends StatelessWidget {
-  const LyricsPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) =>
-      const PlaceholderScreen(title: 'Lyrics');
-}
-
-/// Minimal shelf detail: watching [shelvesProvider] by name with
-/// tap-to-play rows and a Play-all button. Full shelf editing lives in
-/// the Library screen.
-class ShelfScreen extends ConsumerWidget {
-  const ShelfScreen({super.key, required this.name});
-
-  final String name;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final shelves =
-        ref.watch(shelvesProvider).value ?? const <String, List<Track>>{};
-    final tracks = shelves[name] ?? const <Track>[];
-    return Scaffold(
-      appBar: AppBar(title: Text(name)),
-      body: tracks.isEmpty
-          ? const Center(child: Text('No tracks in this shelf yet.'))
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FilledButton.icon(
-                      onPressed: () => ref
-                          .read(conductorProvider)
-                          .start(tracks, 0, origin: name),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Play all'),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: tracks.length,
-                    itemBuilder: (_, i) => SongTile(
-                      track: tracks[i],
-                      tracks: tracks,
-                      index: i,
-                      origin: name,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-}
-
-/// Shelf detail placeholder for `/shelf/:name`.
-/// TODO(shelf/library agent): replace with the real shelf screen.
-class ShelfPlaceholder extends StatelessWidget {
-  const ShelfPlaceholder({super.key, required this.name});
-
-  final String name;
-
-  @override
-  Widget build(BuildContext context) =>
-      PlaceholderScreen(title: name, message: 'Shelf “$name” — coming soon.');
-}
-
-/// Onboarding welcome placeholder: name field + Start, which records
-/// the name and marks onboarding done (guard then redirects to `/`).
-/// TODO(welcome agent, next wave): replace with the full welcome
-/// design (profile/language picks, permissions priming).
-class WelcomeScreen extends ConsumerStatefulWidget {
-  const WelcomeScreen({super.key});
-
-  @override
-  ConsumerState<WelcomeScreen> createState() => _WelcomeScreenState();
-}
-
-class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
+class _WelcomeViewState extends ConsumerState<WelcomeView> {
   final TextEditingController _nameController = TextEditingController();
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   bool _starting = false;
@@ -429,18 +383,16 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_starting) return;
     setState(() => _starting = true);
-    final notifier = ref.read(settingsProvider.notifier);
-    await notifier.completeOnboarding(name: _nameController.text);
+    await ref
+        .read(settingsProvider.notifier)
+        .completeOnboarding(name: _nameController.text);
     if (!mounted) return;
-    setState(() => _starting = false);
     context.go('/');
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final arabic =
-        ref.watch(settingsProvider).value?.locale.languageCode == 'ar';
+    final arabic = isArabicLocale(ref.watch(settingsProvider).value?.locale);
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
@@ -459,7 +411,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                 const SizedBox(height: 16),
                 Text(
                   arabic ? 'مرحباً بك في Sonata' : 'Welcome to Sonata',
-                  style: theme.textTheme.headlineMedium,
+                  style: Theme.of(context).textTheme.headlineMedium,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
@@ -467,7 +419,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                   arabic
                       ? 'سنطلب إذن الوصول إلى ملفات الموسيقى على جهازك لبناء مكتبتك.'
                       : 'Sonata will ask for access to your music files to build your library.',
-                  style: theme.textTheme.bodySmall,
+                  style: Theme.of(context).textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
@@ -510,9 +462,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   }
 }
 
-/// Builds the app router. [onboardingDone] is the guard listenable:
-/// while false every location redirects to `/welcome`; once true,
-/// `/welcome` redirects back to `/`.
+/// App router: shell branches + full-screen player/queue/lyrics/sound.
 GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
   StatefulShellBranch branch(String path, WidgetBuilder builder) {
     return StatefulShellBranch(
@@ -540,52 +490,44 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
       GoRoute(
         path: '/welcome',
         pageBuilder: (context, state) =>
-            const MaterialPage<void>(child: WelcomeScreen()),
+            const MaterialPage<void>(child: WelcomeView()),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
-            AppShell(navigationShell: navigationShell),
+            _AppShell(navigationShell: navigationShell),
         branches: [
-          branch('/', (_) => const HomeScreen()),
-          branch('/library', (_) => const LibraryScreen()),
-          branch('/discover', (_) => const DiscoverScreen()),
-          branch('/studio', (_) => const StudioScreen()),
-          branch('/settings', (_) => const SettingsScreen()),
+          branch('/', (_) => const HomeView()),
+          branch('/library', (_) => const LibraryView()),
+          branch('/discover', (_) => const DiscoverView()),
+          branch('/studio', (_) => const StudioView()),
+          branch('/settings', (_) => const SettingsView()),
         ],
       ),
-      // Full-screen routes outside the shell (no navigation bar/rail).
-      // TODO(player agent): replace PlayerPlaceholder with the real
-      // player screen import next wave.
       GoRoute(
         path: '/player',
         pageBuilder: (context, state) =>
-            const MaterialPage<void>(child: PlayerScreen()),
+            const MaterialPage<void>(child: PlayerView()),
       ),
-      // TODO(queue agent): replace QueuePlaceholder next wave.
       GoRoute(
         path: '/queue',
         pageBuilder: (context, state) =>
             const MaterialPage<void>(child: QueueView()),
       ),
-      // TODO(lyrics agent): replace LyricsPlaceholder next wave.
       GoRoute(
         path: '/lyrics',
         pageBuilder: (context, state) =>
             MaterialPage<void>(child: LyricsView(track: state.extra as Track?)),
       ),
-      // TODO(shelf agent): replace ShelfPlaceholder next wave.
       GoRoute(
-        path: '/shelf/:name',
-        pageBuilder: (context, state) => MaterialPage<void>(
-          child: ShelfScreen(name: state.pathParameters['name'] ?? ''),
-        ),
+        path: '/sound',
+        pageBuilder: (context, state) =>
+            const MaterialPage<void>(child: SoundView()),
       ),
     ],
   );
 }
 
-/// Root widget: themes/locale from the provider graph, router with
-/// the onboarding guard driven by [settingsProvider].
+/// Root widget: themes/locale from providers, onboarding guard.
 class SonataApp extends ConsumerStatefulWidget {
   const SonataApp({super.key});
 
@@ -620,14 +562,9 @@ class _SonataAppState extends ConsumerState<SonataApp> {
     ref.listen(settingsProvider, (_, next) {
       _syncOnboarding(next.value?.onboardingDone);
     });
-    // Capture the value synchronously as well (first frame / listen
-    // edges): the notifier keeps previous data through loading states,
-    // and `.value` is null only before the first load completes.
     _syncOnboarding(ref.watch(settingsProvider).value?.onboardingDone);
-
     final settings =
         ref.watch(settingsProvider).value ?? SettingsState.fallback;
-
     return MaterialApp.router(
       title: 'Sonata',
       theme: ref.watch(lightThemeProvider),

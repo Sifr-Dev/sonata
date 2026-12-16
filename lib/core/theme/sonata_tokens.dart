@@ -7,7 +7,7 @@
 /// `Theme.of(context).extension<SonataTokens>()`.
 ///
 /// The shape/density enums live in the pure-Dart profile
-/// (`lib/ui/profile/sonata_profile.dart`) because they are persisted
+/// (`lib/core/profile/sonata_profile.dart`) because they are persisted
 /// settings vocabulary; this file only maps them to pixel values.
 ///
 /// ## Radius table (base values, before `radiusMultiplier`)
@@ -44,7 +44,7 @@ import 'dart:ui' show lerpDouble;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import '../../ui/profile/sonata_profile.dart'
+import '../profile/sonata_profile.dart'
     show SonataDensity, SonataShapePreset;
 
 /// Sentinel radius meaning "fully pill/stadium". Not multiplier-scaled.

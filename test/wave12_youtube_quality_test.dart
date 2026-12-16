@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sonata/data/youtube/parsers.dart';
 import 'package:sonata/data/youtube/youtube_client.dart';
 import 'package:sonata/domain/youtube_quality.dart';
-import 'package:sonata/ui/settings/settings_screen.dart'
+import 'package:sonata/ui/settings_view.dart'
     show ytAudioCodecLabel, ytAudioQualityLabel, ytArtworkQualityLabel;
 
 Map<String, dynamic> fmt(int itag, String mime, int bitrate, String url) => {

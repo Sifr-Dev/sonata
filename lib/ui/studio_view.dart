@@ -1,0 +1,385 @@
+/// Rebuilt Studio (AI agent): chat with the in-house agent —
+/// any OpenAI-compatible endpoint/key, or keyless offline local
+/// planning. Tool calls drive real playback/queueing.
+library;
+
+// Stock material import pinned by docs/DESIGN.md.
+// ignore_for_file: deprecated_member_use
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/providers.dart';
+import '../data/agent/agent.dart';
+import '../data/db/repositories.dart' show ListenAgg;
+import '../domain/track.dart';
+import 'app.dart' show isArabicLocale;
+import 'track_tile.dart' show playTrackAt;
+
+String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
+
+/// Generated playlist name for a saved Studio mix: prompt (clamped
+/// to 40 chars) plus a timestamp so saves never overwrite silently.
+String studioMixPlaylistName(String prompt, DateTime now) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final stamp =
+      '${now.year}-${two(now.month)}-${two(now.day)} ${two(now.hour)}:${two(now.minute)}';
+  final base = prompt.trim().isEmpty
+      ? 'Studio mix'
+      : prompt.trim().length > 40
+      ? prompt.trim().substring(0, 40).trim()
+      : prompt.trim();
+  return '$base · $stamp';
+}
+
+class _Entry {
+  const _Entry(this.text, {this.isUser = false, this.isTool = false});
+  final String text;
+  final bool isUser;
+  final bool isTool;
+}
+
+class StudioView extends ConsumerStatefulWidget {
+  const StudioView({super.key});
+
+  @override
+  ConsumerState<StudioView> createState() => _StudioViewState();
+}
+
+class _StudioViewState extends ConsumerState<StudioView> {
+  final TextEditingController _prompt = TextEditingController();
+  final TextEditingController _endpoint = TextEditingController();
+  final TextEditingController _apiKey = TextEditingController();
+  final TextEditingController _model = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final List<_Entry> _entries = [];
+  List<Track> _mix = const [];
+  bool _busy = false;
+  bool? _usedLocal;
+  SonataAgent? _agent;
+  bool _showConfig = false;
+
+  SonataAgent get _sonataAgent {
+    final existing = _agent;
+    if (existing != null) return existing;
+    final agent = SonataAgent(
+      dio: Dio(),
+      tracksProvider: _librarySnapshot,
+      listensProvider: _listenSnapshot,
+      searcher: (query) => ref.read(trackRepositoryProvider).searchFts(query),
+      enqueueTracks: (tracks) async {
+        final conductor = ref.read(conductorProvider);
+        for (final track in tracks) {
+          await conductor.enqueueLast(track);
+        }
+      },
+      playTracks: (tracks, index) =>
+          ref.read(conductorProvider).start(tracks, index),
+      playPause: () async {
+        final conductor = ref.read(conductorProvider);
+        if (conductor.playing) {
+          await conductor.pause();
+        } else {
+          await conductor.play();
+        }
+      },
+    );
+    _agent = agent;
+    unawaited(_loadAgentConfig(agent));
+    return agent;
+  }
+
+  Future<List<Track>> _librarySnapshot() async {
+    final fromCollection = ref.read(collectionProvider).value;
+    if (fromCollection != null) return fromCollection;
+    try {
+      return await ref.read(trackRepositoryProvider).available();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<Map<String, ListenAgg>> _listenSnapshot() async {
+    try {
+      final aggregates = await ref
+          .read(listenRepositoryProvider)
+          .aggregates(limit: 1000);
+      return {for (final a in aggregates) a.trackId: a};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> _loadAgentConfig(SonataAgent agent) async {
+    final config = await agent.loadConfig();
+    if (!mounted) return;
+    setState(() {
+      _endpoint.text = config.endpoint ?? '';
+      _apiKey.text = config.apiKey ?? '';
+      _model.text = config.model;
+    });
+  }
+
+  Future<void> _saveConfig() async {
+    final agent = _sonataAgent;
+    await agent.setEndpoint(_endpoint.text);
+    await agent.setApiKey(_apiKey.text);
+    await agent.setModel(_model.text);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _tr(
+            isArabicLocale(ref.read(settingsProvider).value?.locale),
+            'Agent settings saved',
+            'تم حفظ إعدادات الوكيل',
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _send() async {
+    final message = _prompt.text.trim();
+    if (message.isEmpty || _busy) return;
+    _prompt.clear();
+    setState(() {
+      _busy = true;
+      _usedLocal = null;
+      _entries.add(_Entry(message, isUser: true));
+    });
+    final agent = _sonataAgent;
+    try {
+      await for (final event in agent.chat(message)) {
+        if (!mounted) return;
+        setState(() {
+          switch (event) {
+            case AgentTextEvent(:final text):
+              _entries.add(_Entry(text));
+            case AgentToolCallEvent(:final call):
+              _entries.add(
+                _Entry('⚙ ${call.name}(${call.arguments})', isTool: true),
+              );
+            case AgentToolResultEvent(:final summary):
+              _entries.add(_Entry('↳ $summary', isTool: true));
+            case AgentDoneEvent(:final result):
+              _usedLocal = result.usedLocal;
+              _mix = result.tracks;
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _entries.add(_Entry('$e', isTool: true)));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    if (_scroll.hasClients) {
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _prompt.dispose();
+    _endpoint.dispose();
+    _apiKey.dispose();
+    _model.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final arabic = isArabicLocale(ref.watch(settingsProvider).value?.locale);
+    return Scaffold(
+      appBar: AppBar(title: Text(_tr(arabic, 'Studio', 'الاستوديو'))),
+      body: Column(
+        children: [
+          Expanded(
+            child: _entries.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _tr(
+                          arabic,
+                          'Ask for a mix: “chill evening songs” or “play something energetic”.',
+                          'اطلب خلطة: «أغانٍ مسائية هادئة» أو «شغّل شيئاً نشيطاً».',
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.all(16),
+                    itemCount: _entries.length + (_mix.isEmpty ? 0 : 1),
+                    itemBuilder: (context, i) {
+                      if (i == _entries.length) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: FilledButton.icon(
+                            onPressed: () => playTrackAt(ref, _mix, 0),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: Text(
+                              _tr(
+                                arabic,
+                                'Play mix (${_mix.length})',
+                                'تشغيل الخلطة (${_mix.length})',
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      final e = _entries[i];
+                      return Align(
+                        alignment: e.isUser
+                            ? AlignmentDirectional.centerEnd
+                            : AlignmentDirectional.centerStart,
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+                          ),
+                          decoration: BoxDecoration(
+                            color: e.isUser
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : e.isTool
+                                ? Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest
+                                : Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainer,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Text(
+                            e.text,
+                            style: e.isTool
+                                ? Theme.of(context).textTheme.bodySmall
+                                : null,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          if (_usedLocal != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                _usedLocal!
+                    ? _tr(
+                        arabic,
+                        'Answered offline (local planner)',
+                        'تمت الإجابة دون اتصال (المخطط المحلي)',
+                      )
+                    : _tr(
+                        arabic,
+                        'Answered by your endpoint',
+                        'تمت الإجابة من نقطتك الطرفية',
+                      ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (_showConfig)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Column(
+                children: [
+                  TextField(
+                    controller: _endpoint,
+                    decoration: InputDecoration(
+                      labelText: _tr(
+                        arabic,
+                        'Endpoint (OpenAI-compatible, blank = offline)',
+                        'النقطة الطرفية (متوافقة مع OpenAI، فارغة = دون اتصال)',
+                      ),
+                      hintText: 'https://api.openai.com/v1',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _apiKey,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: _tr(arabic, 'API key', 'مفتاح API'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _model,
+                    decoration: InputDecoration(
+                      labelText: _tr(arabic, 'Model', 'النموذج'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: FilledButton(
+                      onPressed: _saveConfig,
+                      child: Text(_tr(arabic, 'Save', 'حفظ')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _prompt,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: _tr(arabic, 'Ask for a mix…', 'اطلب خلطة…'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: _tr(arabic, 'Agent settings', 'إعدادات الوكيل'),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: () => setState(() => _showConfig = !_showConfig),
+                    icon: const Icon(Icons.tune_rounded),
+                  ),
+                  IconButton.filled(
+                    onPressed: _busy ? null : _send,
+                    icon: _busy
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send_rounded),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

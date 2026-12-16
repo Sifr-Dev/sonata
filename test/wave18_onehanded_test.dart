@@ -2,10 +2,9 @@
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonata/ui/profile/sonata_profile.dart';
-import 'package:sonata/ui/shell/app_shell.dart';
-import 'package:sonata/ui/settings/settings_screen.dart'
-    show nowPlayingLayoutLabel;
+import 'package:sonata/core/profile/sonata_profile.dart';
+import 'package:sonata/ui/app.dart';
+import 'package:sonata/ui/settings_view.dart' show nowPlayingLayoutLabel;
 
 void main() {
   group('one-handed layout default', () {

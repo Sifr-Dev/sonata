@@ -1,74 +1,42 @@
-/// Shared track row ([SongTile]) and the centralized conductor/shelf
-/// actions the Home and Library screens build on.
-///
-/// Row behaviour:
-/// * tap → play this track in the context of [SongTile.tracks] at
-///   [SongTile.index] (via the conductor);
-/// * swipes are configurable (Settings → Library): start→end
-///   defaults to favourite, end→start to play-next (queued,
-///   nothing is removed);
-/// * long-press (or the overflow button) → track menu bottom sheet:
-///   favourite toggle, Play next, Add to queue, Add to playlist,
-///   Go to album / Go to artist (when the host supplies filters), and an
-///   Edit-details placeholder.
-///
-/// All conductor/shelf calls are funnelled through the small helpers at
-/// the top of this file ([playTrackAt], [playNextTrack],
-/// [enqueueTrack], [saveShelf], [toggleFavourite]) so the provider
-/// contract lives in exactly one place.
+/// Track row + centralized conductor/shelf actions for the rebuilt
+/// front-end. Tap plays in context; two-way configurable swipes
+/// (Settings → Library); long-press opens the track menu.
 library;
 
+// Stock material import pinned by docs/DESIGN.md.
+// ignore_for_file: deprecated_member_use
 import 'dart:async';
 
-// Stock material import pinned by docs/DESIGN.md (see sonata_theme.dart).
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../core/providers.dart';
-import '../../core/theme/sonata_tokens.dart';
-import '../../data/downloads/downloader.dart';
-import '../../domain/swipe_actions.dart';
-import '../../domain/track.dart';
-import '../../state.dart' show httpProvider;
-import '../profile/sonata_profile.dart' show SonataProfile;
+import '../core/providers.dart';
+import '../core/profile/sonata_profile.dart';
+import '../core/theme/sonata_tokens.dart';
+import '../data/downloads/downloader.dart';
+import '../domain/swipe_actions.dart';
+import '../domain/track.dart';
+import '../state.dart' show httpProvider;
+import 'control_wheel.dart' show ThumbSide, thumbSideProvider;
 import 'cover.dart';
-
-// ---------------------------------------------------------------------------
-// Localisation helpers (EN/AR pairs; the app has no l10n catalog yet).
-// ---------------------------------------------------------------------------
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
-/// Whether [locale] (a `Locale`, a language-code string, or null)
-/// denotes Arabic. Accepts both shapes so hosts can pass a settings
-/// locale straight through.
+/// Whether [locale] (Locale, code string, or null) denotes Arabic.
 bool isArabicLocaleValue(Object? locale) => switch (locale) {
   Locale l => l.languageCode == 'ar',
   String s => s == 'ar' || s.startsWith('ar-') || s.startsWith('ar_'),
   _ => false,
 };
 
-/// Arabic flag from the current settings provider value
-/// (`AsyncValue<SettingsState>`; falls back to English while loading).
 bool currentIsArabic(WidgetRef ref) =>
     isArabicLocaleValue(ref.read(settingsProvider).value?.locale);
 
-/// The persisted appearance profile from the settings provider value
-/// (defaults while settings are still loading).
 SonataProfile currentProfile(WidgetRef ref) =>
     ref.read(settingsProvider).value?.profile ?? const SonataProfile();
 
-// ---------------------------------------------------------------------------
-// Pure helpers (unit-tested in test/wave8_home_library_test.dart).
-// ---------------------------------------------------------------------------
-
-/// Subtitle for a track row: artist (or an "unknown artist" fallback),
-/// then `Live` for live streams or the formatted duration.
-/// [includeDuration]/[includeAlbum] are the tile-customization
-/// toggles from Settings → Library (defaults preserve the
-/// historical subtitle exactly).
+/// Subtitle for a track row with tile-customization toggles.
 String trackSubtitle(
   Track track, {
   bool arabic = false,
@@ -88,9 +56,6 @@ String trackSubtitle(
   return parts.join(' · ');
 }
 
-/// Whether [trackId] is in the favourites list ([kLikesList]) of
-/// [shelves]. List-name matching is case-insensitive, mirroring the
-/// repository contract.
 bool isFavouriteTrack(Map<String, List<Track>> shelves, String trackId) {
   for (final entry in shelves.entries) {
     if (entry.key.toLowerCase() == kLikesList.toLowerCase()) {
@@ -100,9 +65,7 @@ bool isFavouriteTrack(Map<String, List<Track>> shelves, String trackId) {
   return false;
 }
 
-/// [current] favourites with [track] toggled: removed when present,
-/// appended otherwise. Returns a new list; duplicate ids in [current]
-/// are collapsed to their first occurrence.
+/// [current] favourites with [track] toggled (duplicates collapsed).
 List<Track> toggledFavourites(List<Track> current, Track track) {
   final seen = <String>{};
   final out = <Track>[];
@@ -125,17 +88,15 @@ String shelfDisplayName(String name, {bool arabic = false}) =>
     ? _tr(arabic, 'Favourites', 'المفضلة')
     : name;
 
-/// Grouping key for albums: album-artist (falling back to artist) +
-/// album title, case/space-insensitively. Shared by Home's featured
-/// card and the Library album grid so both agree on what an album is.
+/// Grouping key for albums (album-artist|album, case-insensitive).
 String albumKeyOf(Track track) {
-  final artist = (track.albumArtist.trim().isNotEmpty
+  final artist = track.albumArtist.trim().isNotEmpty
       ? track.albumArtist
-      : track.artist);
+      : track.artist;
   return '${artist.trim().toLowerCase()}|${track.album.trim().toLowerCase()}';
 }
 
-/// Ordering inside an album: disc, then track number, then title.
+/// Ordering inside an album: disc, track number, title.
 int compareAlbumOrder(Track a, Track b) {
   final byDisc = a.disc.compareTo(b.disc);
   if (byDisc != 0) return byDisc;
@@ -155,12 +116,9 @@ List<Track> albumTracksOf(List<Track> tracks, Track seed) {
 }
 
 // ---------------------------------------------------------------------------
-// Conductor / shelves actions (the single provider-contract funnel).
+// Conductor/shelf action funnel
 // ---------------------------------------------------------------------------
 
-/// Plays [tracks] starting at [index] (`conductor.start`).
-/// [origin] names the playlist/shelf/named-queue the list was
-/// launched from (null = no playlist-scoped transitions).
 void playTrackAt(
   WidgetRef ref,
   List<Track> tracks,
@@ -171,31 +129,22 @@ void playTrackAt(
   ref.read(conductorProvider).start(tracks, index, origin: origin);
 }
 
-/// Queues [track] to play immediately after the current one.
 void playNextTrack(WidgetRef ref, Track track) {
   ref.read(conductorProvider).enqueueNext(track);
 }
 
-/// Appends [track] to the end of the playback queue
-/// (`conductor.enqueueLast`).
 void enqueueTrack(WidgetRef ref, Track track) {
   ref.read(conductorProvider).enqueueLast(track);
 }
 
-/// Replaces the contents of shelf [name] with [tracks] (creating it
-/// when missing). Favourites go through here with [kLikesList].
 Future<void> saveShelf(WidgetRef ref, String name, List<Track> tracks) =>
     ref.read(shelvesProvider.notifier).save(name, tracks);
 
-/// Deletes shelf [name] (reserved lists are refused by the repository).
-/// `ShelvesNotifier` exposes only `save`, so deletion goes through the
-/// playlist repository and the shelves state is invalidated to reload.
 Future<void> deleteShelf(WidgetRef ref, String name) async {
   await ref.read(playlistRepositoryProvider).deleteList(name);
   ref.invalidate(shelvesProvider);
 }
 
-/// Adds [items] to shelf [name], de-duplicated by track id.
 Future<void> addTracksToShelf(
   WidgetRef ref,
   String name,
@@ -211,7 +160,6 @@ Future<void> addTracksToShelf(
   await saveShelf(ref, name, merged);
 }
 
-/// Toggles [track] in/out of the favourites list ([kLikesList]).
 Future<void> toggleFavourite(WidgetRef ref, Track track) async {
   final shelves = ref.read(shelvesProvider).value ?? const {};
   var current = const <Track>[];
@@ -232,7 +180,7 @@ void _notice(BuildContext context, String message) {
 }
 
 // ---------------------------------------------------------------------------
-// Configurable swipe actions (Super-Namida customization)
+// Configurable swipe actions
 // ---------------------------------------------------------------------------
 
 TileSwipeAction _tileSwipeAction(
@@ -261,7 +209,6 @@ bool tileFavouriteButtonVisible(WidgetRef ref) {
   }
 }
 
-/// Tile subtitle customization toggles (Settings → Library).
 bool tileShowDuration(WidgetRef ref) {
   try {
     return ref
@@ -334,7 +281,7 @@ Future<void> runTileSwipeAction(
         );
         return;
       }
-      await _downloadTrack(context, ref, track, arabic);
+      await downloadTrack(context, ref, track, arabic);
   }
 }
 
@@ -342,14 +289,8 @@ Future<void> runTileSwipeAction(
 // SongTile
 // ---------------------------------------------------------------------------
 
-/// One track row: cover, title/artist/duration, favourite toggle and
-/// overflow affordances, swipe-to-play-next, and a long-press menu.
-///
-/// [tracks]/[index] describe the play context (the list the row sits
-/// in); tapping plays within that context. [trailing] replaces the
-/// default favourite + overflow buttons. [onGoToAlbum]/[onGoToArtist]
-/// enable the corresponding menu entries (hosts use them to filter
-/// the library); when null those entries are hidden.
+/// One track row: tap plays in context, configurable two-way
+/// swipes, favourite toggle, long-press track menu.
 class SongTile extends ConsumerWidget {
   const SongTile({
     super.key,
@@ -365,37 +306,20 @@ class SongTile extends ConsumerWidget {
   });
 
   final Track track;
-
-  /// Playback context containing [track] at [index].
   final List<Track> tracks;
   final int index;
-
-  /// Name of the playlist/shelf/named-queue [tracks] was launched
-  /// from; forwarded to `conductor.start` on the default tap.
-  /// Null = no playlist-scoped transitions.
   final String? origin;
-
-  /// Custom trailing widget; null → favourite + overflow buttons.
   final Widget? trailing;
-
-  /// Tap override; null → play within [tracks] at [index].
   final VoidCallback? onTap;
-
-  /// Menu callbacks enabling "Go to album/artist" entries.
   final void Function(Track track)? onGoToAlbum;
   final void Function(Track track)? onGoToArtist;
-
   final bool showCover;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final tokens = theme.extension<SonataTokens>() ?? SonataTokens.standard;
-    final arabic = isArabicLocaleValue(
-      ref.watch(settingsProvider).value?.locale,
-    );
-    // Rebuild on every conductor revision so the current-track highlight
-    // tracks playback; the conductor itself is a stable singleton.
+    final arabic = currentIsArabic(ref);
     ref.watch(playbackProvider);
     final isCurrent = ref.read(conductorProvider).current?.id == track.id;
     final shelves = ref.watch(shelvesProvider).value ?? const {};
@@ -468,18 +392,21 @@ class SongTile extends ConsumerWidget {
       onLongPress: openMenu,
     );
 
-    // Configurable two-way swipes (Settings → Library). Defaults:
-    // start→end favourite, end→start play-next (historical).
-    final startAction = _tileSwipeAction(
+    final leftHanded = ref.watch(thumbSideProvider) == ThumbSide.left;
+    final configuredStart = _tileSwipeAction(
       ref,
       TileCustomizationKeys.swipeStart,
       TileSwipeDefaults.swipeStart,
     );
-    final endAction = _tileSwipeAction(
+    final configuredEnd = _tileSwipeAction(
       ref,
       TileCustomizationKeys.swipeEnd,
       TileSwipeDefaults.swipeEnd,
     );
+    // Left-thumb flicks mirror: outward swipe (toward thumb side)
+    // takes the end-configured action and vice versa.
+    final startAction = leftHanded ? configuredEnd : configuredStart;
+    final endAction = leftHanded ? configuredStart : configuredEnd;
     final direction = switch ((startAction, endAction)) {
       (TileSwipeAction.none, TileSwipeAction.none) => DismissDirection.none,
       (_, TileSwipeAction.none) => DismissDirection.startToEnd,
@@ -547,13 +474,9 @@ class SongTile extends ConsumerWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Track menu + playlist picker
+// Track menu, playlist picker, download
 // ---------------------------------------------------------------------------
 
-/// Shows the track-options bottom sheet for [track].
-///
-/// [onGoToAlbum]/[onGoToArtist] are plain callbacks (already bound to
-/// the track by the caller); entries are hidden when null.
 Future<void> showTrackMenu(
   BuildContext context,
   WidgetRef ref,
@@ -576,7 +499,6 @@ Future<void> showTrackMenu(
                 final shelves =
                     menuRef.watch(shelvesProvider).value ?? const {};
                 final favourite = isFavouriteTrack(shelves, track.id);
-                final theme = Theme.of(ctx);
                 return ListTile(
                   leading: Cover(track: track, size: 44),
                   title: Text(
@@ -598,7 +520,9 @@ Future<void> showTrackMenu(
                       favourite
                           ? Icons.favorite_rounded
                           : Icons.favorite_border_rounded,
-                      color: favourite ? theme.colorScheme.primary : null,
+                      color: favourite
+                          ? Theme.of(ctx).colorScheme.primary
+                          : null,
                     ),
                   ),
                 );
@@ -640,13 +564,7 @@ Future<void> showTrackMenu(
                 title: Text(_tr(arabic, 'Download', 'تنزيل')),
                 onTap: () => Navigator.pop(sheetContext, 6),
               ),
-            ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: Text(_tr(arabic, 'Edit details', 'تحرير التفاصيل')),
-              trailing: Chip(label: Text(_tr(arabic, 'Soon', 'قريباً'))),
-              onTap: () => Navigator.pop(sheetContext, 5),
-            ),
-            SizedBox(height: 8),
+            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -669,25 +587,14 @@ Future<void> showTrackMenu(
       onGoToAlbum?.call();
     case 4:
       onGoToArtist?.call();
-    case 5:
-      // Edit-details screen lands with the metadata wave; be honest.
-      _notice(
-        context,
-        _tr(
-          arabic,
-          'Track editing is coming in a later wave',
-          'تحرير المقاطع قادم في موجة لاحقة',
-        ),
-      );
     case 6:
-      await _downloadTrack(context, ref, track, arabic);
+      await downloadTrack(context, ref, track, arabic);
   }
 }
 
-/// Downloads [track] to device storage (Music/Sonata under the app's
-/// external files dir) with a progress dialog, then rescans the
-/// library so the downloaded copy appears as a device track.
-Future<void> _downloadTrack(
+/// Downloads [track] (streamed tracks) with a progress dialog,
+/// then rescans so the device copy appears in the library.
+Future<void> downloadTrack(
   BuildContext context,
   WidgetRef ref,
   Track track,
@@ -701,16 +608,14 @@ Future<void> _downloadTrack(
         await getApplicationDocumentsDirectory(),
     youtube: ref.read(conductorProvider).youtube,
   );
-  final dialogContext = context;
   unawaited(
     showDialog<void>(
-      context: dialogContext,
+      context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(_tr(arabic, 'Downloading', 'جارٍ التنزيل')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 16),
@@ -728,10 +633,10 @@ Future<void> _downloadTrack(
       track,
       onProgress: (p) => progress.value = p,
     );
-    if (!dialogContext.mounted) return;
-    Navigator.of(dialogContext).pop();
+    if (!context.mounted) return;
+    Navigator.of(context).pop();
     _notice(
-      dialogContext,
+      context,
       _tr(
         arabic,
         'Downloaded to ${result.file.path.split('/').reversed.skip(1).first}/${result.file.path.split('/').last}',
@@ -740,22 +645,19 @@ Future<void> _downloadTrack(
     );
     unawaited(ref.read(collectionProvider.notifier).scan());
   } on DownloadException catch (e) {
-    if (!dialogContext.mounted) return;
-    Navigator.of(dialogContext).pop();
-    _notice(dialogContext, e.message);
+    if (!context.mounted) return;
+    Navigator.of(context).pop();
+    _notice(context, e.message);
   } catch (e) {
-    if (!dialogContext.mounted) return;
-    Navigator.of(dialogContext).pop();
-    _notice(dialogContext, '$e');
+    if (!context.mounted) return;
+    Navigator.of(context).pop();
+    _notice(context, '$e');
   } finally {
     progress.dispose();
   }
 }
 
-/// Asks for a new playlist name, or shows the shelf picker for [items].
-///
-/// Presents existing shelves (favourites excluded — its heart button is
-/// the toggle) plus a "new playlist" entry that asks for a name first.
+/// Playlist picker sheet for [items] (existing shelves + new).
 Future<void> pickPlaylistSheet(
   BuildContext context,
   WidgetRef ref,
@@ -769,7 +671,6 @@ Future<void> pickPlaylistSheet(
     shelves = ref.read(shelvesProvider).value ?? const {};
   }
   if (!context.mounted) return;
-
   final names =
       shelves.keys
           .where(
@@ -779,7 +680,6 @@ Future<void> pickPlaylistSheet(
           )
           .toList()
         ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-
   final picked = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
@@ -812,7 +712,6 @@ Future<void> pickPlaylistSheet(
     ),
   );
   if (!context.mounted || picked == null) return;
-
   var name = picked;
   if (name.isEmpty) {
     final created = await showDialog<String>(
@@ -823,15 +722,12 @@ Future<void> pickPlaylistSheet(
     if (!context.mounted || created == null) return;
     name = created;
   }
-
   await addTracksToShelf(ref, name, items);
   if (!context.mounted) return;
   _notice(context, _tr(arabic, 'Saved to $name', 'حُفظ في $name'));
 }
 
-/// Name-entry dialog for creating a playlist; validates non-empty and
-/// not colliding (case-insensitively) with an existing shelf. Pops the
-/// entered name, or null when cancelled. Shared by the Library screen.
+/// New-playlist name dialog with validation.
 class PlaylistNameDialog extends StatefulWidget {
   const PlaylistNameDialog({
     super.key,

@@ -1,9 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/data/app_icon.dart';
-import 'package:sonata/ui/player/effect_background.dart';
-import 'package:sonata/ui/profile/sonata_profile.dart';
-import 'package:sonata/ui/settings/settings_screen.dart'
+import 'package:sonata/ui/effect_background.dart';
+import 'package:sonata/core/profile/sonata_profile.dart';
+import 'package:sonata/ui/settings_view.dart'
     show
         appIconLabel,
         gestureActionLabel,

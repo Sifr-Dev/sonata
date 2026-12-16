@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/domain/swipe_actions.dart';
-import 'package:sonata/ui/widgets/track_tile.dart';
+import 'package:sonata/ui/track_tile.dart';
 
 void main() {
   group('TileSwipeAction prefs model', () {

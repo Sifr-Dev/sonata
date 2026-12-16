@@ -7,8 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/domain/autoeq.dart';
 import 'package:sonata/domain/output_info.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/player/parametric_curve_editor.dart';
-import 'package:sonata/ui/player/signal_path_sheet.dart';
+import 'package:sonata/ui/parametric_curve_editor.dart';
+import 'package:sonata/ui/signal_path_sheet.dart';
 
 void main() {
   group('parametric curve mappings', () {

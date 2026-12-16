@@ -8,7 +8,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/core/errors.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/discover/discover_screen.dart';
+import 'package:sonata/ui/discover_view.dart';
 
 Track _t(String id, [String title = '']) =>
     Track(id: id, title: title.isEmpty ? id : title);

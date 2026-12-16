@@ -48,7 +48,7 @@ import '../audio/conductor.dart';
 import '../data/db/app_db.dart';
 import '../data/db/repositories.dart';
 import '../domain/track.dart';
-import '../ui/profile/sonata_profile.dart';
+import 'profile/sonata_profile.dart';
 import 'theme/sonata_theme.dart';
 
 // ---------------------------------------------------------------------------

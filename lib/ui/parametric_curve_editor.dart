@@ -1,13 +1,11 @@
-/// Draggable parametric EQ curve editor (Super-Namida Phase 5).
+/// Draggable parametric EQ curve editor.
 ///
-/// Nodes are peaking filters positioned on a log-frequency × gain
-/// grid; the drawn curve is the summed RBJ magnitude response of
-/// all nodes (the same math `fitAutoEqToBands` samples when the
-/// curve is applied to the device's fixed bands). Dragging a node
-/// moves frequency+gain; dragging empty canvas creates a new
-/// filter at that spot. Frequency/gain/Q precision editing stays
-/// on the sliders in the Sound screen — this surface is for
-/// shaping.
+/// Nodes are peaking filters on a log-frequency × gain grid; the
+/// drawn curve is the summed RBJ magnitude response (the same
+/// math used to fit/apply onto device bands). Dragging a node
+/// moves freq+gain; tapping empty canvas creates a filter. A
+/// node-gated pan recognizer (4px accept) beats the parent
+/// scroller's arena, mirroring Namida's _NodePanGestureRecognizer.
 library;
 
 // Stock material import pinned by docs/DESIGN.md.
@@ -17,7 +15,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-import '../../domain/autoeq.dart';
+import '../domain/autoeq.dart';
 
 /// Frequency axis bounds (Hz).
 const double paraMinFreqHz = 20;
@@ -35,7 +33,7 @@ double paraFreqToX(double freq, double width) {
   return (t * width).clamp(0, width).toDouble();
 }
 
-/// Maps [gain] dB to a y offset within [height] (inverted: +12 top).
+/// Maps [gain] dB to a y offset within [height] (+12 at top).
 double paraGainToY(double gain, double height) {
   final t =
       (gain.clamp(paraMinGainDb, paraMaxGainDb) - paraMinGainDb) /
@@ -43,21 +41,19 @@ double paraGainToY(double gain, double height) {
   return ((1 - t) * height).clamp(0, height).toDouble();
 }
 
-/// Inverse of [paraFreqToX]; x is clamped into the plot first.
+/// Inverse of [paraFreqToX].
 double paraXToFreq(double x, double width) {
   final t = width <= 0 ? 0.0 : (x / width).clamp(0.0, 1.0);
   return paraMinFreqHz * math.pow(paraMaxFreqHz / paraMinFreqHz, t).toDouble();
 }
 
-/// Inverse of [paraGainToY]; y is clamped into the plot first.
+/// Inverse of [paraGainToY].
 double paraYToGain(double y, double height) {
   final t = height <= 0 ? 0.5 : (y / height).clamp(0.0, 1.0);
   return paraMaxGainDb - t * (paraMaxGainDb - paraMinGainDb);
 }
 
-/// Index of the nearest filter node within [radius] logical pixels
-/// of [point] (plot coords in [size]), or -1 when the point is on
-/// empty canvas.
+/// Index of the nearest node within [radius] of [point], or -1.
 int paraHitNode(
   Offset point,
   List<({double freq, double gain, double q})> filters,
@@ -91,8 +87,7 @@ AutoEqProfile paraFiltersToProfile(
   ],
 );
 
-/// The curve editor surface. [filters] is owned by the parent;
-/// callbacks mutate it (records are replaced, list identity kept).
+/// The curve editor surface; [filters] is owned by the parent.
 class ParametricCurveEditor extends StatefulWidget {
   const ParametricCurveEditor({
     super.key,
@@ -118,8 +113,7 @@ class ParametricCurveEditor extends StatefulWidget {
 class _ParametricCurveEditorState extends State<ParametricCurveEditor> {
   int _dragIndex = -1;
 
-  /// Plot area excludes the 16px axis-label strip at the bottom;
-  /// gesture mapping must match the painter's plot height.
+  /// Plot area excludes the 16px axis-label strip at the bottom.
   Size _plotOf(Size size) => Size(size.width, size.height - 16);
 
   void _applyLocal(Offset local, Size size) {
@@ -144,12 +138,6 @@ class _ParametricCurveEditorState extends State<ParametricCurveEditor> {
         builder: (context, box) {
           final size = Size(box.maxWidth, 190);
           final plot = _plotOf(size);
-          // The editor lives inside the Sound screen's ListView:
-          // a plain pan recognizer loses the arena to the scroller
-          // on diagonal drags. The node recognizer only accepts
-          // pointers that start on a node and claims with a 4px
-          // threshold (vs the scroller's ~18px slop), so node
-          // drags always win; empty-canvas creation is a tap.
           return RawGestureDetector(
             gestures: <Type, GestureRecognizerFactory>{
               _EditorPanRecognizer:
@@ -218,9 +206,7 @@ class _ParametricCurveEditorState extends State<ParametricCurveEditor> {
   }
 }
 
-/// Pan recognizer gated to node hits with a small accept
-/// threshold, so node drags beat the parent ListView's scroller
-/// (default pan recognizers lose that arena on diagonal drags).
+/// Pan recognizer gated to node hits with a small accept threshold.
 class _EditorPanRecognizer extends PanGestureRecognizer {
   static const _acceptDistance = 4.0;
 
@@ -283,13 +269,13 @@ class _CurvePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final plotH = size.height - 16;
     final gridPaint = Paint()
       ..color = scheme.onSurfaceVariant.withValues(alpha: 0.18)
       ..strokeWidth = 1;
     final zeroPaint = Paint()
       ..color = scheme.onSurfaceVariant.withValues(alpha: 0.45)
       ..strokeWidth = 1.2;
-
     for (final f in const [
       20,
       50,
@@ -303,18 +289,16 @@ class _CurvePainter extends CustomPainter {
       20000,
     ]) {
       final x = paraFreqToX(f.toDouble(), size.width);
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height - 16), gridPaint);
+      canvas.drawLine(Offset(x, 0), Offset(x, plotH), gridPaint);
     }
     for (final g in const [-12.0, -6.0, 0.0, 6.0, 12.0]) {
-      final y = paraGainToY(g, size.height - 16);
+      final y = paraGainToY(g, plotH);
       canvas.drawLine(
         Offset(0, y),
         Offset(size.width, y),
         g == 0 ? zeroPaint : gridPaint,
       );
     }
-
-    // Summed response curve, log-sampled.
     if (filters.isNotEmpty) {
       final path = Path();
       const samples = 72;
@@ -325,7 +309,7 @@ class _CurvePainter extends CustomPainter {
             math.pow(paraMaxFreqHz / paraMinFreqHz, t).toDouble();
         final gain = autoEqGainAt(profile, freq).clamp(-14, 14).toDouble();
         final x = paraFreqToX(freq, size.width);
-        final y = paraGainToY(gain, size.height - 16);
+        final y = paraGainToY(gain, plotH);
         if (i == 0) {
           path.moveTo(x, y);
         } else {
@@ -341,8 +325,6 @@ class _CurvePainter extends CustomPainter {
           ..strokeJoin = StrokeJoin.round,
       );
     }
-
-    // Axis labels.
     final muted = scheme.onSurfaceVariant;
     _label(canvas, '20', Offset(2, size.height - 14), muted);
     _label(
@@ -364,14 +346,12 @@ class _CurvePainter extends CustomPainter {
       muted,
     );
     _label(canvas, '+12', const Offset(4, 2), muted);
-    _label(canvas, '0', Offset(4, paraGainToY(0, size.height - 16) - 6), muted);
+    _label(canvas, '0', Offset(4, paraGainToY(0, plotH) - 6), muted);
     _label(canvas, '-12', Offset(4, size.height - 30), muted);
-
-    // Filter nodes.
     for (var i = 0; i < filters.length; i++) {
       final center = Offset(
         paraFreqToX(filters[i].freq, size.width),
-        paraGainToY(filters[i].gain, size.height - 16),
+        paraGainToY(filters[i].gain, plotH),
       );
       final selected = i == selectedIndex;
       canvas.drawCircle(
@@ -392,19 +372,12 @@ class _CurvePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CurvePainter old) =>
-      old.filters.length != filters.length ||
-      old.selectedIndex != selectedIndex ||
-      _sameFilters(old.filters, filters) == false;
-
-  static bool _sameFilters(
-    List<({double freq, double gain, double q})> a,
-    List<({double freq, double gain, double q})> b,
-  ) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
+  bool shouldRepaint(_CurvePainter old) {
+    if (old.selectedIndex != selectedIndex) return true;
+    if (old.filters.length != filters.length) return true;
+    for (var i = 0; i < filters.length; i++) {
+      if (old.filters[i] != filters[i]) return true;
     }
-    return true;
+    return false;
   }
 }

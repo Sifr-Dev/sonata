@@ -18,7 +18,7 @@ import 'package:sonata/core/theme/sonata_theme.dart';
 import 'package:sonata/data/db/app_db.dart';
 import 'package:sonata/data/db/repositories.dart';
 import 'package:sonata/domain/track.dart';
-import 'package:sonata/ui/profile/sonata_profile.dart';
+import 'package:sonata/core/profile/sonata_profile.dart';
 
 Future<SharedPreferences> _mockPrefs([
   Map<String, Object> values = const {},

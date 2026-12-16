@@ -3,7 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/core/theme/sonata_theme.dart';
-import 'package:sonata/ui/profile/sonata_profile.dart';
+import 'package:sonata/core/profile/sonata_profile.dart';
 
 void main() {
   const seed = Color(0xFF673AB7);
