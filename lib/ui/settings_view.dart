@@ -26,6 +26,7 @@ import '../core/providers.dart';
 import '../core/theme/sonata_tokens.dart';
 import '../data/app_icon.dart';
 import '../data/backup.dart';
+import '../data/backup_auto.dart';
 import '../data/db/repositories.dart' show ListenAgg;
 import '../data/catalog/subsonic_client.dart' show SubsonicStore;
 import '../data/jellyfin.dart';
@@ -545,6 +546,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   bool _subsonicEnabled = false;
   int _pendingScrobbles = 0;
   bool _backupBusy = false;
+  final TextEditingController _backupAutoPassword = TextEditingController();
   bool _repairBusy = false;
   int _minMs = 0;
   int _minKb = 0;
@@ -588,6 +590,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _nameController.dispose();
     _excludedController.dispose();
     _includedController.dispose();
+    _backupAutoPassword.dispose();
     _lbTokenController.dispose();
     _subUrl.dispose();
     _subUser.dispose();
@@ -1480,6 +1483,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final prefs = ref.read(prefsProvider);
     await prefs.setString(kThumbRailOrderKey, _railOrder.join(','));
     await prefs.setString(kThumbRailHiddenKey, _railHidden.join(','));
+    // Pushed section pages only rebuild when a watched provider
+    // changes; invalidate so switch/editor states re-read prefs.
+    ref.invalidate(settingsProvider);
   }
 
   void _moveThumbRail(String id, int direction) {
@@ -2111,6 +2117,54 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  Future<void> _runAutoBackupNow(bool arabic) async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final result = await ref.read(backupAutoRunnerProvider).runNow();
+      ref.invalidate(settingsProvider);
+      if (!mounted) return;
+      _notice(
+        result == BackupAutoResult.written
+            ? _tr(arabic, 'Auto-backup written', 'تمت كتابة النسخة التلقائية')
+            : _tr(arabic, 'Auto-backup failed', 'فشلت النسخة التلقائية'),
+      );
+      setState(() {});
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _saveAutoPassword(bool arabic) async {
+    final value = _backupAutoPassword.text;
+    try {
+      if (value.isEmpty) {
+        await backupAutoSecureStorage.delete(key: kBackupAutoPasswordKey);
+      } else {
+        await backupAutoSecureStorage.write(
+          key: kBackupAutoPasswordKey,
+          value: value,
+        );
+      }
+      if (!mounted) return;
+      _notice(
+        value.isEmpty
+            ? _tr(
+                arabic,
+                'Auto-backup password cleared (plain backups)',
+                'تم مسح كلمة مرور النسخ التلقائي (نسخ غير مشفرة)',
+              )
+            : _tr(
+                arabic,
+                'Auto-backup password saved (encrypted)',
+                'تم حفظ كلمة مرور النسخ التلقائي (مشفرة)',
+              ),
+      );
+    } catch (e) {
+      if (mounted) _notice('$e');
+    }
+  }
+
   Widget _backupSection(
     BuildContext context,
     SettingsState settings,
@@ -2149,6 +2203,100 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
           ],
         ),
+        SizedBox(height: tokens.spacingLg),
+        Text(
+          _tr(arabic, 'Automatic backup', 'النسخ الاحتياطي التلقائي'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        SwitchListTile(
+          title: Text(_tr(arabic, 'Auto-backup', 'نسخ تلقائي')),
+          subtitle: Text(
+            _tr(
+              arabic,
+              'Periodically write an SNBK backup to app-private storage',
+              'كتابة نسخة SNBK دورياً في التخزين الخاص بالتطبيق',
+            ),
+          ),
+          // Read live from prefs: pushed section pages do not rebuild
+          // on hub setState (see _SettingsSectionPage), so toggles
+          // invalidate settingsProvider to rebuild this page.
+          value:
+              ref.read(prefsProvider).getBool(kBackupAutoEnabledKey) ?? false,
+          onChanged: (v) async {
+            await ref.read(prefsProvider).setBool(kBackupAutoEnabledKey, v);
+            ref.invalidate(settingsProvider);
+          },
+        ),
+        if ((ref.read(prefsProvider).getBool(kBackupAutoEnabledKey) ??
+            false)) ...[
+          _dropdown<int>(
+            label: _tr(arabic, 'Every', 'كل'),
+            value: clampBackupAutoIntervalDays(
+              ref.read(prefsProvider).getInt(kBackupAutoIntervalDaysKey) ?? 30,
+            ),
+            items: [
+              for (final days in kBackupAutoIntervalOptions)
+                DropdownMenuItem<int>(
+                  value: days,
+                  child: Text(arabic ? '$days أيام' : '$days days'),
+                ),
+            ],
+            onChanged: (v) async {
+              if (v == null) return;
+              await ref
+                  .read(prefsProvider)
+                  .setInt(kBackupAutoIntervalDaysKey, v);
+              ref.invalidate(settingsProvider);
+            },
+          ),
+          TextField(
+            controller: _backupAutoPassword,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: _tr(
+                arabic,
+                'Auto-backup password (blank = plain)',
+                'كلمة مرور النسخ التلقائي (فارغة = غير مشفرة)',
+              ),
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _backupBusy
+                      ? null
+                      : () => _saveAutoPassword(arabic),
+                  icon: const Icon(Icons.lock_outline_rounded),
+                  label: Text(_tr(arabic, 'Save password', 'حفظ كلمة المرور')),
+                ),
+                FilledButton.icon(
+                  onPressed: _backupBusy
+                      ? null
+                      : () => _runAutoBackupNow(arabic),
+                  icon: const Icon(Icons.backup_rounded),
+                  label: Text(_tr(arabic, 'Back up now', 'انسخ الآن')),
+                ),
+              ],
+            ),
+          ),
+          Builder(
+            builder: (context) {
+              final runner = ref.read(backupAutoRunnerProvider);
+              final last = runner.lastMs;
+              return Text(
+                last == null
+                    ? _tr(arabic, 'No auto-backup yet', 'لا نسخ تلقائي بعد')
+                    : '${_tr(arabic, 'Last auto-backup', 'آخر نسخ تلقائي')}: '
+                          '${DateTime.fromMillisecondsSinceEpoch(last)}'
+                          '${runner.lastSize != null ? ' · ${runner.lastSize} B' : ''}',
+                style: Theme.of(context).textTheme.bodySmall,
+              );
+            },
+          ),
+        ],
         if (_backupBusy) ...[
           SizedBox(height: tokens.spacingMd),
           const LinearProgressIndicator(),

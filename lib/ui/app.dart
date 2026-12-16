@@ -750,6 +750,11 @@ class _SonataAppState extends ConsumerState<SonataApp> {
   void initState() {
     super.initState();
     _router = buildSonataRouter(onboardingDone: _onboardingDone);
+    // SNBK auto-backup: fire the due-check once after first frame;
+    // failures are swallowed by the runner (never crash startup).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(ref.read(backupAutoRunnerProvider).runIfDue());
+    });
   }
 
   @override

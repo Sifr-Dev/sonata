@@ -166,4 +166,11 @@ convention, Android TV. Gaps by wave:
    conversation memory fed to remote turns. Remaining: repair
    tool, connection-test/model-picker UI, SNBK auto-backup,
    stats page, cast queue-sync.)*
+   *(SNBK auto-backup done 2026-12-16: due-logic runner
+   (`data/backup_auto.dart`, 7/30-day intervals, startup due-check,
+   encrypted when a secure-storage password is set), Settings →
+   Backup controls (toggle/interval/password/Back up now/last-run
+   line) reading live prefs; emulator-verified: valid `SNBK 01 00`
+   backup written to app_flutter. Settings section pages now
+   rebuild via settingsProvider invalidation after pref writes.)*
 7. **Skip:** desktop shells, keyboard shortcuts, eggs, wide layouts.

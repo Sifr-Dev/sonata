@@ -43,9 +43,14 @@ import 'dart:io' show File;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/conductor.dart';
+import '../data/backup.dart'
+    show listensSection, playlistsSection, settingsSection;
+import '../data/backup_auto.dart';
 import '../data/db/app_db.dart';
 import '../data/db/repositories.dart';
 import '../domain/track.dart';
@@ -786,6 +791,46 @@ class ShelvesNotifier extends AsyncNotifier<Map<String, List<Track>>> {
     }
   }
 }
+
+/// SNBK auto-backup runner (production wiring): collects settings +
+/// playlists + smart rules + listen aggregates, encrypts when a
+/// password is stored in secure storage, writes app-private file.
+final backupAutoRunnerProvider = Provider<BackupAutoRunner>((ref) {
+  const secure = FlutterSecureStorage();
+  return BackupAutoRunner(
+    prefs: ref.read(prefsProvider),
+    collectSections: () async {
+      final prefs = ref.read(prefsProvider);
+      final shelves = await ref.read(shelvesProvider.future);
+      final aggregates = await ref
+          .read(listenRepositoryProvider)
+          .aggregates(limit: 10000);
+      final sections = <String, Object?>{
+        'settings': settingsSection(backupAutoSettingsSection(prefs)),
+        'playlists': playlistsSection([
+          for (final e in shelves.entries)
+            (name: e.key, trackIds: [for (final t in e.value) t.id]),
+        ]),
+        'listens': listensSection({
+          for (final a in aggregates)
+            a.trackId: (count: a.count, seconds: a.seconds, lastMs: a.lastMs),
+        }),
+      };
+      final smart = prefs.getString('smart.playlists.v1');
+      if (smart != null) sections['smart'] = smart;
+      return sections;
+    },
+    writeBytes: (bytes) async {
+      final dir = await getApplicationDocumentsDirectory();
+      await File('${dir.path}/$kBackupAutoFileName')
+          .writeAsBytes(bytes, flush: true);
+    },
+    readPassword: () => secure.read(key: kBackupAutoPasswordKey),
+  );
+});
+
+/// Secure-storage handle for the auto-backup password field.
+const FlutterSecureStorage backupAutoSecureStorage = FlutterSecureStorage();
 
 final shelvesProvider =
     AsyncNotifierProvider<ShelvesNotifier, Map<String, List<Track>>>(
