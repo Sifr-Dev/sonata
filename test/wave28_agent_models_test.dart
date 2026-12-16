@@ -93,6 +93,25 @@ void main() {
       expect(() => _agent(adapter).fetchModels(), throwsStateError);
     });
 
+    test('repair_scan delegates read-only and curator skill owns it', () async {
+      final agent = SonataAgent(
+        repairScan: () async =>
+            'Found 2 repair proposal(s). Review in Settings.',
+        secureRead: (_) async => null,
+        secureWrite: (_, _) async {},
+      );
+      final out = await agent.executeTool(
+        const AgentToolCall(name: 'repair_scan'),
+      );
+      expect(out.summary, contains('Found 2 repair proposal'));
+      final curator = builtinAgentSkill('curator')!;
+      expect(curator.tools, contains('repair_scan'));
+      final names = agent.toolSchemas
+          .map((s) => ((s['function'] as Map)['name'] as String))
+          .toSet();
+      expect(names, contains('repair_scan'));
+    });
+
     test('offline (no endpoint) throws before any request', () async {
       final adapter = _Adapter('{}', 200);
       final agent = SonataAgent(

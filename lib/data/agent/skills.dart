@@ -59,6 +59,7 @@ const List<AgentSkill> kBuiltinAgentSkills = [
       'playlist_create',
       'favourite_toggle',
       'library_stats',
+      'repair_scan',
     },
   ),
   AgentSkill(

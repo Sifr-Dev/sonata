@@ -14,7 +14,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import '../data/agent/agent.dart';
 import '../data/db/repositories.dart' show ListenAgg;
+import '../data/repair/repair_bot.dart' show RepairBot;
 import '../domain/track.dart';
+import '../state.dart' show httpProvider;
 import 'app.dart' show isArabicLocale;
 import 'track_tile.dart' show playTrackAt, toggleFavourite;
 
@@ -153,6 +155,20 @@ class _StudioViewState extends ConsumerState<StudioView> {
         }
         await conductor.applySoundPreset(match.name);
         return 'Applied sound preset "${match.name}".';
+      },
+      repairScan: () async {
+        final tracks = await _librarySnapshot();
+        final bot = RepairBot(http: ref.read(httpProvider));
+        final proposals = await bot.scan(tracks);
+        if (proposals.isEmpty) {
+          return 'No metadata repairs found.';
+        }
+        final titles = proposals
+            .take(3)
+            .map((p) => '"${p.repaired.title}"')
+            .join(', ');
+        return 'Found ${proposals.length} repair proposal(s) ($titles). '
+            'Review and apply them in Settings → Integrations.';
       },
     );
     _agent = agent;

@@ -105,6 +105,10 @@ typedef PlaylistSaveCallback = Future<void> Function(
 /// Applies a sound preset by name; returns a summary sentence.
 typedef SoundPresetApplyCallback = Future<String> Function(String name);
 
+/// Scans for metadata repairs WITHOUT applying them (applying stays
+/// user-confirmed in Settings); returns a summary sentence.
+typedef RepairScanCallback = Future<String> Function();
+
 /// Agent endpoint configuration. A null [endpoint] means fully local
 /// mode: the tier-0 planner answers everything, nothing leaves the
 /// device. No key is ever required.
@@ -441,6 +445,13 @@ final List<Map<String, Object?>> kAgentToolSchemas = [
     const {},
     const [],
   ),
+  _functionSchema(
+    'repair_scan',
+    'Scan for metadata repairs (read-only; applying repairs stays '
+        'user-confirmed in Settings).',
+    const {},
+    const [],
+  ),
 ];
 
 const String _systemPrompt =
@@ -471,6 +482,7 @@ class SonataAgent {
     this.favouriteToggle,
     this.playlistSave,
     this.soundPresetApply,
+    this.repairScan,
     List<AgentSkill>? enabledSkills,
     SecureReader? secureRead,
     SecureWriter? secureWrite,
@@ -513,6 +525,7 @@ class SonataAgent {
   final FavouriteToggleCallback? favouriteToggle;
   final PlaylistSaveCallback? playlistSave;
   final SoundPresetApplyCallback? soundPresetApply;
+  final RepairScanCallback? repairScan;
 
   List<AgentSkill> _enabledSkills;
 
@@ -950,6 +963,14 @@ class SonataAgent {
         return AgentToolOutcome(summary: await apply(name));
       case 'library_stats':
         return _libraryStats();
+      case 'repair_scan':
+        final scan = repairScan;
+        if (scan == null) {
+          return const AgentToolOutcome(
+            summary: 'Repair scan is not available in this session.',
+          );
+        }
+        return AgentToolOutcome(summary: await scan());
       default:
         return AgentToolOutcome(summary: 'Unknown tool "${call.name}".');
     }
