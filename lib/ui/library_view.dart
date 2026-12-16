@@ -10,6 +10,7 @@ import 'dart:async' show unawaited;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/providers.dart';
 import '../core/theme/sonata_tokens.dart';
@@ -455,7 +456,17 @@ class _LibraryViewState extends ConsumerState<LibraryView>
     ];
 
     return Scaffold(
-      appBar: AppBar(title: Text(_tr(arabic, 'Library', 'المكتبة'))),
+      appBar: AppBar(
+        title: Text(_tr(arabic, 'Library', 'المكتبة')),
+        actions: [
+          IconButton(
+            tooltip: _tr(arabic, 'Your stats', 'إحصاءاتك'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: () => context.push('/stats'),
+            icon: const Icon(Icons.analytics_rounded),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Expanded(

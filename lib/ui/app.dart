@@ -25,6 +25,7 @@ import 'player_view.dart';
 import 'queue_view.dart';
 import 'settings_view.dart';
 import 'sound_view.dart';
+import 'stats_view.dart';
 import 'studio_view.dart';
 
 const List<({IconData icon, IconData selectedIcon, String label})>
@@ -718,6 +719,11 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
         pageBuilder: (context, state) => MaterialPage<void>(
           child: LyricsEditorView(track: state.extra as Track),
         ),
+      ),
+      GoRoute(
+        path: '/stats',
+        pageBuilder: (context, state) =>
+            const MaterialPage<void>(child: StatsView()),
       ),
       GoRoute(
         path: '/sound',
