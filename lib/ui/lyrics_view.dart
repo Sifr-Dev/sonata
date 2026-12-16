@@ -7,6 +7,7 @@ library;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/providers.dart';
 import '../data/db/repositories.dart';
@@ -106,6 +107,13 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     return Scaffold(
       appBar: AppBar(
         title: Text(_tr(arabic, 'Lyrics', 'الكلمات')),
+        actions: [
+          IconButton(
+            tooltip: _tr(arabic, 'Edit lyrics', 'تحرير الكلمات'),
+            onPressed: () => context.push('/lyrics/edit', extra: track),
+            icon: const Icon(Icons.edit_rounded),
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(24),
           child: Padding(

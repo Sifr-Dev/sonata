@@ -19,6 +19,7 @@ import 'cover.dart';
 import 'discover_view.dart';
 import 'home_view.dart';
 import 'library_view.dart';
+import 'lyrics_editor_view.dart';
 import 'lyrics_view.dart';
 import 'player_view.dart';
 import 'queue_view.dart';
@@ -596,6 +597,12 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
         path: '/lyrics',
         pageBuilder: (context, state) =>
             MaterialPage<void>(child: LyricsView(track: state.extra as Track?)),
+      ),
+      GoRoute(
+        path: '/lyrics/edit',
+        pageBuilder: (context, state) => MaterialPage<void>(
+          child: LyricsEditorView(track: state.extra as Track),
+        ),
       ),
       GoRoute(
         path: '/sound',

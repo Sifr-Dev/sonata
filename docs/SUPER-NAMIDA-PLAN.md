@@ -120,3 +120,25 @@ Unit/widget tests per wave, audio/quality behavior proven with
 fake-format fixtures, emulator screenshots per surface (light EN +
 dark AR), full analyze+test gates, Beta asset refreshed in place
 only (no new releases until 1.0 per standing policy).
+
+## Namida parity waves (audit 2026-12-16)
+
+Sonata already leads on: Chromecast/DLNA casting, AI agent,
+encrypted backup, live scrobbling, Radio/Archive sources,
+per-pair transitions, context modes, taste shelf, animated-cover
+convention, Android TV. Gaps by wave:
+
+1. **Lyrics completeness** — editor (drafts/undo/word-mode),
+   embedded priority, `.lrc` sidecars, stretch-for-spedup. *(in progress)*
+2. **Library depth + smart playlists** — include-folders, `.nomedia`,
+   duplicates/missing views, genre grouping, rule-group smart
+   playlists; artwork-seed theming (stub in providers).
+3. **Sound depth** — play/pause fades, dual-engine overlap,
+   per-device presets, parametric preamp, effects suite,
+   stepped signal-path.
+4. **YouTube depth** — video Texture UI, wire-or-drop RYD/chapters,
+   SponsorBlock categories, download queue+tagging, account.
+5. **Sync & Party** — LAN sync, party host (anchor+gate pattern).
+6. **Exceed** — cast queue-sync, agent playlist/repair tools,
+   SNBK auto-backup, TV browse expansion, stats page.
+7. **Skip:** desktop shells, keyboard shortcuts, eggs, wide layouts.
