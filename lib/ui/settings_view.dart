@@ -37,7 +37,15 @@ import '../domain/track.dart' show Track;
 import '../domain/wallpaper_prefs.dart';
 import '../domain/youtube_quality.dart';
 import '../state.dart' show httpProvider;
-import 'app.dart' show isArabicLocale;
+import 'app.dart'
+    show
+        isArabicLocale,
+        kThumbRailCatalog,
+        kThumbRailHiddenKey,
+        kThumbRailOrderKey,
+        resolveThumbRailVisible,
+        thumbRailActionLabel,
+        thumbRailFullOrder;
 import 'control_wheel.dart'
     show ThumbBackButton, ThumbSide, kThumbSideKey, thumbSideProvider;
 import 'track_tile.dart' show swipeActionLabel;
@@ -528,6 +536,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   bool _sponsorBlock = true;
   int _crossfadeSeconds = 0;
   int _playPauseFadeMs = 0;
+  List<String> _railOrder = [...kThumbRailCatalog];
+  final Set<String> _railHidden = {...kThumbRailCatalog};
   bool _notifOngoing = true;
   bool _notifBadge = true;
   bool _notifStopOnPause = false;
@@ -562,6 +572,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _pendingScrobbles = ScrobbleQueue(prefs).length;
     _crossfadeSeconds = ref.read(conductorProvider).crossfadeSeconds;
     _playPauseFadeMs = ref.read(conductorProvider).playPauseFadeMs;
+    _railOrder = thumbRailFullOrder(prefs.getString(kThumbRailOrderKey));
+    final railVisible = resolveThumbRailVisible(
+      prefs.getString(kThumbRailOrderKey),
+      prefs.getString(kThumbRailHiddenKey),
+    ).toSet();
+    _railHidden
+      ..clear()
+      ..addAll(kThumbRailCatalog.where((id) => !railVisible.contains(id)));
   }
 
   @override
@@ -1142,6 +1160,45 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             if (mounted) setState(() {});
           },
         ),
+        if ((ref.read(prefsProvider).getBool('ui.thumbRail.enabled.v1') ??
+            true))
+          for (var i = 0; i < _railOrder.length; i++)
+            ListTile(
+              dense: true,
+              title: Text(thumbRailActionLabel(_railOrder[i], arabic: arabic)),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: _tr(arabic, 'Move up', 'نقل لأعلى'),
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                    onPressed: i == 0
+                        ? null
+                        : () => _moveThumbRail(_railOrder[i], -1),
+                  ),
+                  IconButton(
+                    tooltip: _tr(arabic, 'Move down', 'نقل لأسفل'),
+                    icon: const Icon(Icons.arrow_downward_rounded),
+                    onPressed: i == _railOrder.length - 1
+                        ? null
+                        : () => _moveThumbRail(_railOrder[i], 1),
+                  ),
+                  Switch(
+                    value: !_railHidden.contains(_railOrder[i]),
+                    onChanged: (v) {
+                      setState(() {
+                        if (v) {
+                          _railHidden.remove(_railOrder[i]);
+                        } else {
+                          _railHidden.add(_railOrder[i]);
+                        }
+                      });
+                      unawaited(_persistThumbRail());
+                    },
+                  ),
+                ],
+              ),
+            ),
         gap,
         _dropdown<AppIconChoice>(
           label: _tr(arabic, 'App icon', 'أيقونة التطبيق'),
@@ -1418,6 +1475,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }
 
   // -- Library ---------------------------------------------------------------
+
+  Future<void> _persistThumbRail() async {
+    final prefs = ref.read(prefsProvider);
+    await prefs.setString(kThumbRailOrderKey, _railOrder.join(','));
+    await prefs.setString(kThumbRailHiddenKey, _railHidden.join(','));
+  }
+
+  void _moveThumbRail(String id, int direction) {
+    final i = _railOrder.indexOf(id);
+    final j = i + direction;
+    if (i < 0 || j < 0 || j >= _railOrder.length) return;
+    setState(() {
+      _railOrder.removeAt(i);
+      _railOrder.insert(j, id);
+    });
+    unawaited(_persistThumbRail());
+  }
 
   Future<void> _applyLibraryFilters(bool arabic) async {
     final prefs = ref.read(prefsProvider);

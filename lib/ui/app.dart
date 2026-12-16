@@ -297,6 +297,101 @@ bool isArabicLocale(Object? locale) => switch (locale) {
   _ => false,
 };
 
+/// Thumb-rail action catalog (ids in canonical order).
+const List<String> kThumbRailCatalog = [
+  'search',
+  'queue',
+  'shuffle',
+  'player',
+  'settings',
+  'home',
+  'discover',
+  'studio',
+  'sound',
+];
+
+/// Visible by default (legacy rail).
+const List<String> kThumbRailDefaultVisible = [
+  'search',
+  'queue',
+  'shuffle',
+  'player',
+  'settings',
+];
+
+/// Prefs keys for rail order/hidden sets (CSV of action ids).
+const String kThumbRailOrderKey = 'ui.thumbRail.order.v1';
+const String kThumbRailHiddenKey = 'ui.thumbRail.hidden.v1';
+
+/// Full rail order: stored valid ids first (deduped), then any
+/// catalog ids not yet ordered appended in catalog order.
+List<String> thumbRailFullOrder(String? raw) {
+  final out = <String>[];
+  final seen = <String>{};
+  if (raw != null) {
+    for (final part in raw.split(',')) {
+      final id = part.trim().toLowerCase();
+      if (kThumbRailCatalog.contains(id) && seen.add(id)) out.add(id);
+    }
+  }
+  for (final id in kThumbRailCatalog) {
+    if (seen.add(id)) out.add(id);
+  }
+  return out;
+}
+
+/// Stored hidden set (valid ids only) or null when never stored.
+Set<String>? thumbRailStoredHidden(String? raw) {
+  if (raw == null) return null;
+  return {
+    for (final part in raw.split(','))
+      if (kThumbRailCatalog.contains(part.trim().toLowerCase()))
+        part.trim().toLowerCase(),
+  };
+}
+
+/// Visible rail actions in display order. Legacy (nothing stored)
+/// shows [kThumbRailDefaultVisible]; a stored order is the
+/// inclusion list (the settings editor always writes the full
+/// catalog order there, with hidden ids subtracted); with no
+/// stored order, defaults minus any stored hidden ids apply.
+List<String> resolveThumbRailVisible(String? orderRaw, String? hiddenRaw) {
+  final hidden = thumbRailStoredHidden(hiddenRaw) ?? <String>{};
+  if (orderRaw == null) {
+    return [
+      for (final id in kThumbRailDefaultVisible)
+        if (!hidden.contains(id)) id,
+    ];
+  }
+  final stored = <String>{};
+  final out = <String>[];
+  for (final part in orderRaw.split(',')) {
+    final id = part.trim().toLowerCase();
+    if (kThumbRailCatalog.contains(id) &&
+        stored.add(id) &&
+        !hidden.contains(id)) {
+      out.add(id);
+    }
+  }
+  return out;
+}
+
+/// Display label for a rail action id.
+String thumbRailActionLabel(String id, {required bool arabic}) {
+  return switch (id) {
+    'search' => arabic ? 'بحث' : 'Search',
+    'queue' => arabic ? 'قائمة الانتظار' : 'Queue',
+    'shuffle' => arabic ? 'خلط' : 'Shuffle',
+    'player' => arabic ? 'المشغّل' : 'Player',
+    'settings' => arabic ? 'الإعدادات' : 'Settings',
+    'home' => arabic ? 'الرئيسية' : 'Home',
+    'discover' => arabic ? 'اكتشف' : 'Discover',
+    'studio' => arabic ? 'الاستوديو' : 'Studio',
+    'sound' => arabic ? 'الصوت' : 'Sound',
+    _ => id,
+  };
+}
+
 /// Solipsism-style thumb rail: a movable side rail of the most
 /// used actions parked at the thumb edge (mirrored by the
 /// thumb-side preference), for screens inside the shell. Player
@@ -312,10 +407,16 @@ class ThumbRail extends ConsumerWidget {
     ref.watch(settingsProvider); // rebuild on settings changes
     final side = ref.watch(thumbSideProvider);
     bool enabled = true;
+    var visible = kThumbRailDefaultVisible;
     try {
-      enabled = ref.read(prefsProvider).getBool(enabledKey) ?? true;
+      final prefs = ref.read(prefsProvider);
+      enabled = prefs.getBool(enabledKey) ?? true;
+      visible = resolveThumbRailVisible(
+        prefs.getString(kThumbRailOrderKey),
+        prefs.getString(kThumbRailHiddenKey),
+      );
     } catch (_) {}
-    if (!enabled) return const SizedBox.shrink();
+    if (!enabled || visible.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final conductor = ref.read(conductorProvider);
     Widget railButton(IconData icon, String tooltip, VoidCallback onTap) {
@@ -325,6 +426,39 @@ class ThumbRail extends ConsumerWidget {
         onPressed: onTap,
         icon: Icon(icon),
       );
+    }
+
+    Widget actionButton(String id) {
+      return switch (id) {
+        'search' => railButton(Icons.search_rounded, 'Search', () {
+          context.go('/library');
+        }),
+        'queue' => railButton(Icons.queue_music_rounded, 'Queue', () {
+          context.push('/queue');
+        }),
+        'shuffle' => railButton(Icons.shuffle_rounded, 'Shuffle', () {
+          unawaited(conductor.shuffle());
+        }),
+        'player' => railButton(Icons.play_circle_outline, 'Player', () {
+          if (conductor.current != null) context.push('/player');
+        }),
+        'settings' => railButton(Icons.settings_outlined, 'Settings', () {
+          context.go('/settings');
+        }),
+        'home' => railButton(Icons.home_rounded, 'Home', () {
+          context.go('/');
+        }),
+        'discover' => railButton(Icons.explore_rounded, 'Discover', () {
+          context.go('/discover');
+        }),
+        'studio' => railButton(Icons.auto_awesome_rounded, 'Studio', () {
+          context.go('/studio');
+        }),
+        'sound' => railButton(Icons.graphic_eq_rounded, 'Sound', () {
+          context.push('/sound');
+        }),
+        _ => const SizedBox.shrink(),
+      };
     }
 
     return Positioned(
@@ -342,29 +476,8 @@ class ThumbRail extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              railButton(
-                Icons.search_rounded,
-                'Search',
-                () => context.go('/library'),
-              ),
-              railButton(
-                Icons.queue_music_rounded,
-                'Queue',
-                () => context.push('/queue'),
-              ),
-              railButton(
-                Icons.shuffle_rounded,
-                'Shuffle',
-                () => unawaited(conductor.shuffle()),
-              ),
-              railButton(Icons.play_circle_outline, 'Player', () {
-                if (conductor.current != null) context.push('/player');
-              }),
-              railButton(
-                Icons.settings_outlined,
-                'Settings',
-                () => context.go('/settings'),
-              ),
+              for (final id in visible)
+                if (kThumbRailCatalog.contains(id)) actionButton(id),
             ],
           ),
         ),
