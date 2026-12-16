@@ -16,7 +16,7 @@ import '../data/agent/agent.dart';
 import '../data/db/repositories.dart' show ListenAgg;
 import '../domain/track.dart';
 import 'app.dart' show isArabicLocale;
-import 'track_tile.dart' show playTrackAt;
+import 'track_tile.dart' show playTrackAt, toggleFavourite;
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
@@ -67,6 +67,9 @@ class _StudioViewState extends ConsumerState<StudioView> {
   CancelToken? _turnToken;
   SonataAgent? _agent;
   bool _showConfig = false;
+  final Set<String> _enabledSkillIds = {
+    for (final s in kBuiltinAgentSkills) s.id,
+  };
 
   SonataAgent get _sonataAgent {
     final existing = _agent;
@@ -91,6 +94,64 @@ class _StudioViewState extends ConsumerState<StudioView> {
         } else {
           await conductor.play();
         }
+      },
+      queueSnapshot: () async {
+        final conductor = ref.read(conductorProvider);
+        return AgentQueueSnapshot(
+          tracks: conductor.tracks,
+          index: conductor.index,
+          playing: conductor.playing,
+          positionMs: conductor.engine.position.inMilliseconds,
+        );
+      },
+      playbackAction: (action) async {
+        final conductor = ref.read(conductorProvider);
+        switch (action) {
+          case 'next':
+            await conductor.skipToNext();
+            return 'Skipped to the next track.';
+          case 'previous':
+            await conductor.skipToPrevious();
+            return 'Went back to the previous track.';
+          case 'shuffle_on':
+            if (!conductor.shuffleOn) await conductor.shuffle();
+            return 'Shuffle on.';
+          case 'shuffle_off':
+            if (conductor.shuffleOn) await conductor.shuffle();
+            return 'Shuffle off.';
+          case 'repeat_off':
+          case 'repeat_all':
+          case 'repeat_one':
+            final target = switch (action) {
+              'repeat_all' => 1,
+              'repeat_one' => 2,
+              _ => 0,
+            };
+            while (conductor.loopModeIndex != target) {
+              await conductor.cycleRepeat();
+            }
+            return 'Repeat: $action.';
+          case 'stop':
+            await conductor.stop();
+            return 'Stopped playback.';
+          default:
+            return 'Unknown playback action "$action".';
+        }
+      },
+      favouriteToggle: (track) => toggleFavourite(ref, track),
+      playlistSave: (name, tracks) =>
+          ref.read(playlistRepositoryProvider).replaceEntries(name, tracks),
+      soundPresetApply: (name) async {
+        final conductor = ref.read(conductorProvider);
+        final match = conductor.presets
+            .where((p) => p.name.toLowerCase() == name.toLowerCase())
+            .firstOrNull;
+        if (match == null) {
+          final available = conductor.presets.map((p) => p.name).join(', ');
+          return 'No preset named "$name". Available: $available.';
+        }
+        await conductor.applySoundPreset(match.name);
+        return 'Applied sound preset "${match.name}".';
       },
     );
     _agent = agent;
@@ -121,12 +182,50 @@ class _StudioViewState extends ConsumerState<StudioView> {
 
   Future<void> _loadAgentConfig(SonataAgent agent) async {
     final config = await agent.loadConfig();
+    final prefs = ref.read(prefsProvider);
+    final skills = decodeEnabledSkills(prefs.getString(kAgentSkillsPrefsKey));
+    agent.setEnabledSkills(skills);
     if (!mounted) return;
     setState(() {
       _endpoint.text = config.endpoint ?? '';
       _apiKey.text = config.apiKey ?? '';
       _model.text = config.model;
+      _enabledSkillIds
+        ..clear()
+        ..addAll(skills.map((s) => s.id));
     });
+  }
+
+  Future<void> _toggleSkill(String id, bool on) async {
+    setState(() {
+      if (on) {
+        _enabledSkillIds.add(id);
+      } else {
+        _enabledSkillIds.remove(id);
+      }
+    });
+    final skills = [
+      for (final skillId in _enabledSkillIds) ?builtinAgentSkill(skillId),
+    ];
+    _sonataAgent.setEnabledSkills(skills);
+    await ref
+        .read(prefsProvider)
+        .setString(kAgentSkillsPrefsKey, encodeEnabledSkills(_enabledSkillIds));
+  }
+
+  String _skillLabel(String id, bool arabic) => switch (id) {
+    'dj' => 'DJ',
+    'curator' => _tr(arabic, 'Curator', 'منسّق'),
+    'controller' => _tr(arabic, 'Controller', 'التحكم'),
+    'sound' => _tr(arabic, 'Sound', 'الصوت'),
+    _ => id,
+  };
+
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _saveConfig() async {
@@ -350,11 +449,47 @@ class _StudioViewState extends ConsumerState<StudioView> {
                   ),
                   const SizedBox(height: 8),
                   Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: FilledButton(
-                      onPressed: _saveConfig,
-                      child: Text(_tr(arabic, 'Save', 'حفظ')),
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      _tr(arabic, 'Agent skills', 'مهارات الوكيل'),
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final skill in kBuiltinAgentSkills)
+                        FilterChip(
+                          label: Text(_skillLabel(skill.id, arabic)),
+                          selected: _enabledSkillIds.contains(skill.id),
+                          onSelected: (on) => _toggleSkill(skill.id, on),
+                        ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () {
+                          _sonataAgent.clearConversation();
+                          _notice(
+                            _tr(
+                              arabic,
+                              'Agent memory cleared',
+                              'تم مسح ذاكرة الوكيل',
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.history_rounded),
+                        label: Text(_tr(arabic, 'Clear memory', 'مسح الذاكرة')),
+                      ),
+                      FilledButton(
+                        onPressed: _saveConfig,
+                        child: Text(_tr(arabic, 'Save', 'حفظ')),
+                      ),
+                    ],
                   ),
                 ],
               ),

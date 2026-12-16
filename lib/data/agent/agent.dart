@@ -24,7 +24,18 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../data/db/repositories.dart' show ListenAgg;
 import '../../domain/track.dart';
 import 'local_planner.dart';
+import 'skills.dart';
 
+export 'skills.dart'
+    show
+        AgentSkill,
+        builtinAgentSkill,
+        decodeEnabledSkills,
+        encodeEnabledSkills,
+        kAgentSkillsPrefsKey,
+        kBuiltinAgentSkills,
+        skillInstructions,
+        skillToolNames;
 export 'local_planner.dart'
     show
         LibrarySearcherCallback,
@@ -58,6 +69,41 @@ typedef PlayTracksCallback = Future<void> Function(
 
 /// Toggles playback (production: conductor play/pause).
 typedef PlayPauseCallback = Future<void> Function();
+
+/// Snapshot of the live queue for now_playing/queue_view tools.
+class AgentQueueSnapshot {
+  const AgentQueueSnapshot({
+    required this.tracks,
+    required this.index,
+    required this.playing,
+    this.positionMs = 0,
+  });
+
+  final List<Track> tracks;
+  final int index;
+  final bool playing;
+  final int positionMs;
+}
+
+/// Reads the live queue snapshot (production: conductor).
+typedef QueueSnapshotCallback = Future<AgentQueueSnapshot> Function();
+
+/// Runs a named playback action; returns a summary.
+/// Actions: next, previous, shuffle_on, shuffle_off, repeat_off,
+/// repeat_all, repeat_one, stop.
+typedef PlaybackActionCallback = Future<String> Function(String action);
+
+/// Toggles the favourite state of one track (production: likes).
+typedef FavouriteToggleCallback = Future<void> Function(Track track);
+
+/// Saves [tracks] as playlist [name] (create or replace).
+typedef PlaylistSaveCallback = Future<void> Function(
+  String name,
+  List<Track> tracks,
+);
+
+/// Applies a sound preset by name; returns a summary sentence.
+typedef SoundPresetApplyCallback = Future<String> Function(String name);
 
 /// Agent endpoint configuration. A null [endpoint] means fully local
 /// mode: the tier-0 planner answers everything, nothing leaves the
@@ -315,6 +361,67 @@ final List<Map<String, Object?>> kAgentToolSchemas = [
     const {},
     const [],
   ),
+  _functionSchema(
+    'now_playing',
+    'Report the currently playing track, queue position and state.',
+    const {},
+    const [],
+  ),
+  _functionSchema(
+    'queue_view',
+    'List the current playback queue around the current position.',
+    const {},
+    const [],
+  ),
+  _functionSchema(
+    'playback_control',
+    'Transport action: next, previous, shuffle_on, shuffle_off, '
+        'repeat_off, repeat_all, repeat_one, stop.',
+    {
+      'action': {'type': 'string', 'description': 'The action name.'},
+    },
+    ['action'],
+  ),
+  _functionSchema(
+    'favourite_toggle',
+    'Toggle favourites for tracks (by id; defaults to last results).',
+    {
+      'track_ids': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': 'Track ids to toggle.',
+      },
+    },
+    const [],
+  ),
+  _functionSchema(
+    'playlist_create',
+    'Save tracks as a named playlist (creates or replaces). '
+        'track_ids optional: defaults to the most recent results.',
+    {
+      'name': {'type': 'string', 'description': 'Playlist name.'},
+      'track_ids': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': 'Track ids to save, in order.',
+      },
+    },
+    ['name'],
+  ),
+  _functionSchema(
+    'sound_preset',
+    'Apply a sound preset by exact name (e.g. Rock, Flat, Bass boost).',
+    {
+      'name': {'type': 'string', 'description': 'Preset name.'},
+    },
+    ['name'],
+  ),
+  _functionSchema(
+    'library_stats',
+    'Summarize the library: counts, top genres/artists, most played.',
+    const {},
+    const [],
+  ),
 ];
 
 const String _systemPrompt =
@@ -340,6 +447,12 @@ class SonataAgent {
     this.enqueueTracks,
     this.playTracks,
     this.playPause,
+    this.queueSnapshot,
+    this.playbackAction,
+    this.favouriteToggle,
+    this.playlistSave,
+    this.soundPresetApply,
+    List<AgentSkill>? enabledSkills,
     SecureReader? secureRead,
     SecureWriter? secureWrite,
   }) : _dio =
@@ -353,7 +466,8 @@ class SonataAgent {
            ),
        _config = config ?? const AgentConfig(),
        _secureRead = secureRead ?? _defaultSecureRead,
-       _secureWrite = secureWrite ?? _defaultSecureWrite {
+       _secureWrite = secureWrite ?? _defaultSecureWrite,
+       _enabledSkills = enabledSkills ?? kBuiltinAgentSkills {
     _planner =
         planner ??
         LocalPlanner(
@@ -375,6 +489,40 @@ class SonataAgent {
   final EnqueueTracksCallback? enqueueTracks;
   final PlayTracksCallback? playTracks;
   final PlayPauseCallback? playPause;
+  final QueueSnapshotCallback? queueSnapshot;
+  final PlaybackActionCallback? playbackAction;
+  final FavouriteToggleCallback? favouriteToggle;
+  final PlaylistSaveCallback? playlistSave;
+  final SoundPresetApplyCallback? soundPresetApply;
+
+  List<AgentSkill> _enabledSkills;
+
+  /// Currently enabled skills (scope tools + system prompt).
+  List<AgentSkill> get enabledSkills => List.unmodifiable(_enabledSkills);
+
+  /// Replaces enabled skills (Studio skill chips). Null = all built-ins.
+  void setEnabledSkills(List<AgentSkill>? skills) {
+    _enabledSkills = skills ?? kBuiltinAgentSkills;
+  }
+
+  /// Bounded conversation memory (last 20 turn pairs) fed to remote
+  /// turns so follow-ups ('play the second one') resolve.
+  final List<({String role, String content})> _history = [];
+
+  /// Read-only view of conversation memory (user/assistant pairs).
+  List<({String role, String content})> get conversationHistory =>
+      List.unmodifiable(_history);
+
+  /// Drops conversation memory (Studio clear button / config change).
+  void clearConversation() => _history.clear();
+
+  void _rememberTurn(String user, String assistant) {
+    _history.add((role: 'user', content: user));
+    _history.add((role: 'assistant', content: assistant));
+    while (_history.length > 40) {
+      _history.removeRange(0, 2);
+    }
+  }
 
   List<Track> _lastTracks = const [];
   List<Track> _lastQueued = const [];
@@ -485,8 +633,23 @@ class SonataAgent {
     await _secureWrite(kAgentModelKey, value);
   }
 
-  /// Tool schemas advertised to a remote model.
-  List<Map<String, Object?>> get toolSchemas => kAgentToolSchemas;
+  /// Tool schemas advertised to a remote model, scoped by the
+  /// enabled skills (union of their tools; no skills = no tools).
+  List<Map<String, Object?>> get toolSchemas {
+    final allowed = skillToolNames(_enabledSkills);
+    if (allowed.isEmpty) return const [];
+    return [
+      for (final schema in kAgentToolSchemas)
+        if (allowed.contains(((schema['function'] as Map)['name'] as String)))
+          schema,
+    ];
+  }
+
+  String get _effectiveSystemPrompt {
+    final instructions = skillInstructions(_enabledSkills);
+    if (instructions.isEmpty) return _systemPrompt;
+    return '$_systemPrompt $instructions';
+  }
 
   // -- direct local operations (tier-0, no network) -------------------------
 
@@ -607,9 +770,175 @@ class SonataAgent {
         }
         await toggle();
         return const AgentToolOutcome(summary: 'Toggled playback.');
+      case 'now_playing':
+        final snapshot = queueSnapshot;
+        if (snapshot == null) {
+          return const AgentToolOutcome(
+            summary: 'Queue introspection is not available in this session.',
+          );
+        }
+        final snap = await snapshot();
+        if (snap.tracks.isEmpty) {
+          return const AgentToolOutcome(summary: 'Nothing is queued.');
+        }
+        final i = snap.index.clamp(0, snap.tracks.length - 1);
+        final t = snap.tracks[i];
+        return AgentToolOutcome(
+          summary:
+              '${snap.playing ? 'Playing' : 'Paused'} '
+              '"${t.title}" by ${t.artist} '
+              '(${i + 1}/${snap.tracks.length}) at '
+              '${(snap.positionMs / 1000).round()}s.',
+          tracks: [t],
+        );
+      case 'queue_view':
+        final snapshot = queueSnapshot;
+        if (snapshot == null) {
+          return const AgentToolOutcome(
+            summary: 'Queue introspection is not available in this session.',
+          );
+        }
+        final snap = await snapshot();
+        if (snap.tracks.isEmpty) {
+          return const AgentToolOutcome(summary: 'The queue is empty.');
+        }
+        final i = snap.index.clamp(0, snap.tracks.length - 1);
+        final upcoming = [
+          for (var j = i; j < snap.tracks.length && j < i + 10; j++)
+            '${j + 1}. ${snap.tracks[j].title} — ${snap.tracks[j].artist}',
+        ];
+        return AgentToolOutcome(
+          summary:
+              'Queue ${i + 1}/${snap.tracks.length}:\n${upcoming.join('\n')}',
+          tracks: snap.tracks.sublist(i),
+        );
+      case 'playback_control':
+        final action = '${call.arguments['action'] ?? ''}'.toLowerCase();
+        final run = playbackAction;
+        if (run == null) {
+          return const AgentToolOutcome(
+            summary: 'Transport control is not available in this session.',
+          );
+        }
+        const known = {
+          'next',
+          'previous',
+          'shuffle_on',
+          'shuffle_off',
+          'repeat_off',
+          'repeat_all',
+          'repeat_one',
+          'stop',
+        };
+        if (!known.contains(action)) {
+          return AgentToolOutcome(
+            summary: 'Unknown playback action "$action".',
+          );
+        }
+        return AgentToolOutcome(summary: await run(action));
+      case 'favourite_toggle':
+        var ids = _stringList(call.arguments['track_ids']);
+        if (ids.isEmpty) ids = [for (final t in _lastTracks) t.id];
+        final tracks = await _resolveIds(ids);
+        final toggle = favouriteToggle;
+        if (toggle == null) {
+          return const AgentToolOutcome(
+            summary: 'Favourites are not available in this session.',
+          );
+        }
+        if (tracks.isEmpty) {
+          return const AgentToolOutcome(summary: 'No tracks to toggle.');
+        }
+        for (final t in tracks) {
+          await toggle(t);
+        }
+        return AgentToolOutcome(
+          summary:
+              'Toggled favourite for ${tracks.length} '
+              'track${tracks.length == 1 ? '' : 's'}.',
+          tracks: tracks,
+        );
+      case 'playlist_create':
+        final name = '${call.arguments['name'] ?? ''}'.trim();
+        if (name.isEmpty) {
+          return const AgentToolOutcome(summary: 'Playlist name is empty.');
+        }
+        final ids = _stringList(call.arguments['track_ids']);
+        final tracks = ids.isEmpty ? _lastTracks : await _resolveIds(ids);
+        final save = playlistSave;
+        if (save == null) {
+          return const AgentToolOutcome(
+            summary: 'Playlists are not available in this session.',
+          );
+        }
+        if (tracks.isEmpty) {
+          return const AgentToolOutcome(summary: 'No tracks to save.');
+        }
+        await save(name, tracks);
+        return AgentToolOutcome(
+          summary:
+              'Saved ${tracks.length} track${tracks.length == 1 ? '' : 's'} '
+              'to playlist "$name".',
+          tracks: tracks,
+        );
+      case 'sound_preset':
+        final name = '${call.arguments['name'] ?? ''}'.trim();
+        final apply = soundPresetApply;
+        if (apply == null) {
+          return const AgentToolOutcome(
+            summary: 'Sound presets are not available in this session.',
+          );
+        }
+        if (name.isEmpty) {
+          return const AgentToolOutcome(summary: 'Preset name is empty.');
+        }
+        return AgentToolOutcome(summary: await apply(name));
+      case 'library_stats':
+        return _libraryStats();
       default:
         return AgentToolOutcome(summary: 'Unknown tool "${call.name}".');
     }
+  }
+
+  Future<AgentToolOutcome> _libraryStats() async {
+    final tracks = await _planner.tracksProvider();
+    final listens =
+        await _planner.listensProvider?.call() ?? const <String, ListenAgg>{};
+    if (tracks.isEmpty) {
+      return const AgentToolOutcome(summary: 'The library is empty.');
+    }
+    final byId = {for (final t in tracks) t.id: t};
+    final genres = <String, int>{};
+    final artists = <String, int>{};
+    var totalMs = 0;
+    for (final t in tracks) {
+      totalMs += t.ms;
+      if (t.genre.isNotEmpty) genres[t.genre] = (genres[t.genre] ?? 0) + 1;
+      if (t.artist.isNotEmpty) {
+        artists[t.artist] = (artists[t.artist] ?? 0) + 1;
+      }
+    }
+    String top(Map<String, int> counts, int n) {
+      final entries = counts.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      return entries.take(n).map((e) => '${e.key} (${e.value})').join(', ');
+    }
+
+    final played =
+        listens.entries.where((e) => byId.containsKey(e.key)).toList()
+          ..sort((a, b) => b.value.count.compareTo(a.value.count));
+    final topTracks = [for (final e in played.take(3)) byId[e.key]!];
+    final topLine = topTracks.isEmpty
+        ? 'No plays recorded yet.'
+        : 'Most played: '
+              '${topTracks.map((t) => '"${t.title}"').join(', ')}.';
+    return AgentToolOutcome(
+      summary:
+          '${tracks.length} tracks, ${(totalMs / 3600000).toStringAsFixed(1)} hours. '
+          'Top genres: ${top(genres, 3)}. '
+          'Top artists: ${top(artists, 3)}. $topLine',
+      tracks: topTracks,
+    );
   }
 
   Future<List<Track>> _resolveIds(List<String> ids) async {
@@ -672,11 +1001,19 @@ class SonataAgent {
   Stream<AgentEvent> chat(String message, {CancelToken? cancelToken}) async* {
     await loadConfig();
     if (!_config.hasEndpoint) {
-      yield* _localChat(message);
+      await for (final event in _localChat(message)) {
+        if (event is AgentDoneEvent) {
+          _rememberTurn(message, event.result.text);
+        }
+        yield event;
+      }
       return;
     }
     try {
       await for (final event in _remoteChat(message, cancelToken)) {
+        if (event is AgentDoneEvent) {
+          _rememberTurn(message, event.result.text);
+        }
         yield event;
       }
     } catch (e) {
@@ -765,7 +1102,8 @@ class SonataAgent {
     final toolCallsDone = <AgentToolCall>[];
     var resultTracks = const <Track>[];
     final messages = <Map<String, Object?>>[
-      {'role': 'system', 'content': _systemPrompt},
+      {'role': 'system', 'content': _effectiveSystemPrompt},
+      for (final turn in _history) {'role': turn.role, 'content': turn.content},
       {'role': 'user', 'content': message},
     ];
     String? finalText;
@@ -875,7 +1213,7 @@ class SonataAgent {
       data: {
         'model': _config.model,
         'messages': messages,
-        'tools': kAgentToolSchemas,
+        'tools': toolSchemas,
         'temperature': 0.2,
       },
     );

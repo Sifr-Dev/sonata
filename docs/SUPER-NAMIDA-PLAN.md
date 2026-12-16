@@ -157,4 +157,13 @@ convention, Android TV. Gaps by wave:
 5. **Sync & Party** — LAN sync, party host (anchor+gate pattern).
 6. **Exceed** — cast queue-sync, agent playlist/repair tools,
    SNBK auto-backup, TV browse expansion, stats page.
+   *(agent wave-1 done 2026-12-16: skills registry (DJ/Curator/
+   Controller/Sound bundles scope advertised tools + append
+   instructions, persisted `agent.skills.v1`, Studio chips +
+   clear-memory), tools now_playing/queue_view/playback_control/
+   favourite_toggle/playlist_create/sound_preset/library_stats
+   wired to conductor+repos in Studio, bounded 20-pair
+   conversation memory fed to remote turns. Remaining: repair
+   tool, connection-test/model-picker UI, SNBK auto-backup,
+   stats page, cast queue-sync.)*
 7. **Skip:** desktop shells, keyboard shortcuts, eggs, wide layouts.
