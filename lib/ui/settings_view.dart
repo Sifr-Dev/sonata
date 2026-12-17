@@ -27,7 +27,8 @@ import '../core/theme/sonata_tokens.dart';
 import '../data/app_icon.dart';
 import '../data/backup.dart';
 import '../data/backup_auto.dart';
-import '../data/db/repositories.dart' show ListenAgg;
+import '../data/backup_restore.dart';
+import '../data/db/repositories.dart' show ListenAgg, LyricsData;
 import '../data/catalog/subsonic_client.dart' show SubsonicStore;
 import '../data/jellyfin.dart';
 import '../data/repair/repair_bot.dart';
@@ -2025,6 +2026,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       };
       final smart = prefs.getString(kSmartPlaylistsPrefsKey);
       if (smart != null) sections['smart'] = smart;
+      final aggregates = await ref
+          .read(listenRepositoryProvider)
+          .aggregates(limit: 10000);
+      sections['listens'] = listensSection({
+        for (final a in aggregates)
+          a.trackId: (count: a.count, seconds: a.seconds, lastMs: a.lastMs),
+      });
+      final lyricBodies = await ref.read(lyricsRepositoryProvider).allBodies();
+      if (lyricBodies.isNotEmpty) {
+        sections['lyrics'] = lyricsSection(lyricBodies);
+      }
       final bytes = await createBackup(sectionsData: sections);
       final saved = await FilePicker.saveFile(
         dialogTitle: _tr(arabic, 'Save backup', 'حفظ النسخة الاحتياطية'),
@@ -2096,20 +2108,48 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           playlists++;
         }
       }
+      final restoredListens = parseRestoredListens(
+        plan.sections['listens'],
+      );
+      for (final row in restoredListens) {
+        await ref
+            .read(listenRepositoryProvider)
+            .restoreAggregate(
+              row.trackId,
+              count: row.count,
+              seconds: row.seconds,
+              lastMs: row.lastMs,
+            );
+      }
+      final restoredLyrics = parseRestoredLyrics(plan.sections['lyrics']);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      for (final entry in restoredLyrics.entries) {
+        await ref
+            .read(lyricsRepositoryProvider)
+            .put(
+              LyricsData(
+                trackId: entry.key,
+                body: entry.value,
+                source: 'backup',
+                fetchedAtMs: nowMs,
+              ),
+            );
+      }
       if (!mounted) return;
       _notice(
         restoreResultText(
           playlists: playlists,
           skippedTracks: 0,
-          lyrics: 0,
+          lyrics: restoredLyrics.length,
           bookmarks: 0,
-          listens: 0,
+          listens: restoredListens.length,
           profileKeys: profileKeys,
           smart: plan.sections.containsKey('smart'),
           arabic: arabic,
         ),
       );
       ref.invalidate(shelvesProvider);
+      ref.invalidate(historyProvider);
     } catch (e) {
       if (mounted) _notice('$e');
     } finally {
@@ -2177,8 +2217,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Text(
           _tr(
             arabic,
-            'Export settings and playlists to a Sonata backup file, or restore from one. Listen history and lyrics sections are reported but not re-applied in this rebuild wave.',
-            'صدّر الإعدادات وقوائم التشغيل إلى ملف نسخ احتياطي، أو استعد منه. تاريخ الاستماع والكلمات يُبلَّغ عنها ولا تُطبق بعد في هذه الموجة.',
+            'Export settings, smart playlists, listen history and lyrics to a Sonata backup file, or restore from one.',
+            'صدّر الإعدادات والقوائم الذكية وتاريخ الاستماع والكلمات إلى ملف نسخ احتياطي، أو استعد منه.',
           ),
           style: Theme.of(context).textTheme.bodySmall,
         ),

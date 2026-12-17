@@ -9,8 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/errors.dart' show Failure, problem;
 import '../core/providers.dart';
 import '../data/db/repositories.dart';
+import '../data/local_lyrics.dart';
 import '../data/lyrics_client.dart';
 import '../domain/lyrics.dart';
 import '../domain/track.dart';
@@ -31,22 +33,47 @@ final lyricsClientProvider = Provider<LyricsClient>(
   ),
 );
 
-/// Lyrics body for [track]: cache first, then LRCLIB (cached back).
-final lyricsProvider = FutureProvider.autoDispose.family<String?, Track>((
+/// Embedded tags + sidecar `.lrc` reader (overridable in tests).
+final embeddedTagsReaderProvider = Provider<EmbeddedTagsReader>(
+  (ref) => const MethodChannelEmbeddedTagsReader(),
+);
+
+/// Resolution outcome for [lyricsProvider]: the body (null when none)
+/// and whether the network lookup failed offline (so the UI can show an
+/// offline-specific hint instead of claiming the track has no lyrics).
+class LyricsLookup {
+  const LyricsLookup({this.body, this.offline = false});
+
+  final String? body;
+  final bool offline;
+
+  bool get hasBody => body != null && body!.trim().isNotEmpty;
+}
+
+/// Lyrics body for [track], offline-first: cache → embedded tag
+/// lyrics → sibling `.lrc` sidecar → LRCLIB (cached back). Local
+/// sources never touch the network.
+final lyricsProvider = FutureProvider.autoDispose.family<LyricsLookup, Track>((
   ref,
   track,
 ) async {
+  // Resolve all dependencies synchronously before the first await:
+  // ref.watch after an await re-triggers provider rebuilds.
   final repository = ref.watch(lyricsRepositoryProvider);
+  final tagsReader = ref.watch(embeddedTagsReaderProvider);
+  final client = ref.watch(lyricsClientProvider);
   final cached = await repository.get(track.id);
-  if (cached != null && cached.body.trim().isNotEmpty) return cached.body;
-  final body = await ref.watch(lyricsClientProvider).fetchBody(track);
-  if (body != null) {
+  if (cached != null && cached.body.trim().isNotEmpty) {
+    return LyricsLookup(body: cached.body);
+  }
+
+  Future<void> cacheBody(String body, String source) async {
     try {
       await repository.put(
         LyricsData(
           trackId: track.id,
           body: body,
-          source: 'lrclib',
+          source: source,
           fetchedAtMs: DateTime.now().millisecondsSinceEpoch,
         ),
       );
@@ -54,8 +81,47 @@ final lyricsProvider = FutureProvider.autoDispose.family<String?, Track>((
       // Best-effort cache write.
     }
   }
-  return body;
-});
+
+  // 1) Embedded tag lyrics (works fully offline).
+  EmbeddedTags? tags;
+  try {
+    tags = await tagsReader.read(track);
+  } catch (_) {
+    tags = null;
+  }
+  final embedded = cleanEmbeddedLyrics(tags?.lyrics);
+  if (embedded != null) {
+    await cacheBody(embedded, 'embedded');
+    return LyricsLookup(body: embedded);
+  }
+
+  // 2) Sibling `.lrc` sidecar (native result first, then dart:io).
+  final sidecarNative = cleanEmbeddedLyrics(tags?.sidecarLyrics);
+  if (sidecarNative != null) {
+    await cacheBody(sidecarNative, 'sidecar');
+    return LyricsLookup(body: sidecarNative);
+  }
+  if (track.path.trim().isNotEmpty) {
+    final sidecar = await readSidecarLrcFromPath(track.path);
+    if (sidecar != null) {
+      await cacheBody(sidecar, 'sidecar');
+      return LyricsLookup(body: sidecar);
+    }
+  }
+
+  // 3) LRCLIB network fetch (cached back). Network failures are a
+  // normal outcome (offline flag), never a thrown provider error —
+  // Riverpod 3 would auto-retry a failed provider forever.
+  try {
+    final body = await client.fetchBody(track);
+    if (body != null) await cacheBody(body, 'lrclib');
+    return LyricsLookup(body: body);
+  } catch (e) {
+    final failure = problem(e);
+    final offline = failure == Failure.offline || failure == Failure.timeout;
+    return LyricsLookup(offline: offline);
+  }
+}, retry: (_, _) => null);
 
 /// Full-screen synced lyrics for [track] (or the current track).
 class LyricsView extends ConsumerStatefulWidget {
@@ -131,31 +197,51 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
         children: [
           body.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _tr(arabic, 'Could not load lyrics.', 'تعذّر تحميل الكلمات.'),
-                  textAlign: TextAlign.center,
+            error: (e, _) {
+              final offline = e == Failure.offline || e == Failure.timeout;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    offline
+                        ? _tr(
+                            arabic,
+                            'No lyrics available offline. Add embedded lyrics or a .lrc file next to the track, or connect once to fetch them.',
+                            'لا كلمات متاحة دون اتصال. أضف كلمات مضمّنة أو ملف ‎.lrc‎ بجانب المقطع، أو اتصل مرة واحدة لجلبها.',
+                          )
+                        : _tr(
+                            arabic,
+                            'Could not load lyrics.',
+                            'تعذّر تحميل الكلمات.',
+                          ),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-              ),
-            ),
-            data: (text) {
-              if (text == null || text.trim().isEmpty) {
+              );
+            },
+            data: (result) {
+              if (!result.hasBody) {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      _tr(
-                        arabic,
-                        'No lyrics found for this track.',
-                        'لم يتم العثور على كلمات لهذا المقطع.',
-                      ),
+                      result.offline
+                          ? _tr(
+                              arabic,
+                              'No lyrics available offline. Add embedded lyrics or a .lrc file next to the track, or connect once to fetch them.',
+                              'لا كلمات متاحة دون اتصال. أضف كلمات مضمّنة أو ملف ‎.lrc‎ بجانب المقطع، أو اتصل مرة واحدة لجلبها.',
+                            )
+                          : _tr(
+                              arabic,
+                              'No lyrics found for this track.',
+                              'لم يتم العثور على كلمات لهذا المقطع.',
+                            ),
                       textAlign: TextAlign.center,
                     ),
                   ),
                 );
               }
+              final text = result.body!;
               final lines = parseEnhancedLrc(text);
               final timed = lines.where((l) => !l.untimed).toList();
               if (timed.isEmpty) {

@@ -323,6 +323,7 @@ open class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "writeTags", "writeMp3" -> handleWriteTags(call, result)
+                    "readTags" -> handleReadTags(call, result)
                     else -> result.notImplemented()
                 }
             }
@@ -1051,6 +1052,311 @@ open class MainActivity : AudioServiceActivity() {
     }
 
     // --- tags channel ------------------------------------------------------
+
+    /**
+     * Reads embedded tags (and a sibling `.lrc` sidecar when readable)
+     * for a track. Best-effort: any failure replies null so callers fall
+     * back to cache/network instead of surfacing an error.
+     *
+     * Returned keys: title, artist, album, composer, genre, year,
+     * trackNumber, discNumber, bpm, lyrics (embedded USLT / Vorbis
+     * LYRICS), sidecarLyrics (sibling `.lrc` file text). Only MP3
+     * (ID3v2.3/2.4) and FLAC (Vorbis comments) are parsed, matching
+     * the formats [writeTagsInternal] can rewrite.
+     */
+    private fun handleReadTags(call: MethodCall, result: MethodChannel.Result) {
+        @Suppress("UNCHECKED_CAST")
+        val args = call.arguments as? Map<String, Any?>
+        if (args == null) {
+            replySuccess(result, null)
+            return
+        }
+        try {
+            ioPool.execute {
+                try {
+                    replySuccess(result, readTagsInternal(args))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "readTags failed", t)
+                    replySuccess(result, null)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "readTags dispatch failed", t)
+            replySuccess(result, null)
+        }
+    }
+
+    private fun readTagsInternal(args: Map<String, Any?>): Map<String, Any?>? {
+        var uri = resolveUri(args["uri"] ?: args["id"])
+        val pathArg = (args["path"] as? String)?.takeIf { it.isNotBlank() }
+        if (uri == null && pathArg != null) uri = Uri.fromFile(File(pathArg))
+        val path = pathArg ?: (if (uri != null) resolvePath(uri) else null)
+        val out = mutableMapOf<String, Any?>()
+        val head = readMediaHead(uri, path, 2 * 1024 * 1024)
+        if (head != null) {
+            val parsed = when {
+                head.size >= 8 && String(head, 0, 4, Charsets.US_ASCII) == "fLaC" ->
+                    readFlacTags(head)
+                head.size > 10 && head[0] == 'I'.code.toByte() &&
+                    head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte() ->
+                    readId3Tags(head)
+                else -> null
+            }
+            if (parsed != null) out.putAll(parsed)
+        }
+        if (path != null) {
+            val sidecar = readSidecarLrc(path)
+            if (sidecar != null && sidecar.isNotBlank()) out["sidecarLyrics"] = sidecar
+        }
+        return if (out.isEmpty()) null else out
+    }
+
+    private fun readMediaHead(uri: Uri?, path: String?, maxBytes: Int): ByteArray? {
+        if (path != null) {
+            try {
+                val f = File(path)
+                if (f.isFile) {
+                    f.inputStream().use { return readUpTo(it, maxBytes) }
+                }
+            } catch (t: Throwable) {
+                Log.d(TAG, "readTags path head failed: ${t.javaClass.simpleName}")
+            }
+        }
+        if (uri == null) return null
+        return try {
+            contentResolver.openInputStream(uri)?.use { readUpTo(it, maxBytes) }
+        } catch (t: Throwable) {
+            Log.d(TAG, "readTags uri head failed: ${t.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private fun readUpTo(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (total < maxBytes) {
+            val want = minOf(buf.size, maxBytes - total)
+            val n = stream.read(buf, 0, want)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
+    }
+
+    private fun readSidecarLrc(path: String): String? {
+        val dot = path.lastIndexOf('.')
+        val slash = maxOf(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+        val base = if (dot > slash) path.substring(0, dot) else path
+        for (candidate in listOf("$base.lrc", "$base.LRC", "$path.lrc")) {
+            try {
+                val f = File(candidate)
+                if (f.isFile && f.length() in 1..(2L * 1024 * 1024)) {
+                    val bytes = f.readBytes()
+                    val text = decodeEncodedText(3, bytes)
+                    if (text.isNotBlank()) return text
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
+    private fun decodeEncodedText(enc: Int, data: ByteArray): String {
+        if (data.isEmpty()) return ""
+        return try {
+            when (enc) {
+                0 -> String(data, Charsets.ISO_8859_1)
+                1 -> {
+                    if (data.size >= 2 && data[0] == 0xFE.toByte() && data[1] == 0xFF.toByte()) {
+                        String(data, 2, data.size - 2, Charsets.UTF_16BE)
+                    } else if (data.size >= 2 && data[0] == 0xFF.toByte() && data[1] == 0xFE.toByte()) {
+                        String(data, 2, data.size - 2, Charsets.UTF_16LE)
+                    } else {
+                        String(data, Charsets.UTF_16LE)
+                    }
+                }
+                2 -> String(data, Charsets.UTF_16BE)
+                else -> String(data, Charsets.UTF_8)
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun trimId3Text(value: String): String =
+        value.trim('\uFEFF', '\u0000', '\r', '\n', ' ')
+
+    private fun decodeId3Text(payload: ByteArray): String {
+        if (payload.isEmpty()) return ""
+        val enc = payload[0].toInt() and 0xFF
+        return trimId3Text(decodeEncodedText(enc, payload.copyOfRange(1, payload.size)))
+    }
+
+    /** USLT payload: enc(1) + lang(3) + descriptor (enc-terminated) + text. */
+    private fun parseUslt(payload: ByteArray): String {
+        if (payload.size < 5) return ""
+        val enc = payload[0].toInt() and 0xFF
+        var i = 4
+        if (enc == 1 || enc == 2) {
+            while (i + 1 < payload.size &&
+                !(payload[i].toInt() == 0 && payload[i + 1].toInt() == 0)
+            ) {
+                i += 2
+            }
+            i += 2
+        } else {
+            while (i < payload.size && payload[i].toInt() != 0) i++
+            i += 1
+        }
+        if (i >= payload.size) return ""
+        return trimId3Text(
+            decodeEncodedText(enc, payload.copyOfRange(i, payload.size)),
+        )
+    }
+
+    private fun readId3Tags(raw: ByteArray): Map<String, Any?>? {
+        val out = mutableMapOf<String, Any?>()
+        val version = raw[3].toInt() and 0xFF
+        val flags = raw[5].toInt() and 0xFF
+        val tagSize = ((raw[6].toInt() and 0x7F) shl 21) or
+            ((raw[7].toInt() and 0x7F) shl 14) or
+            ((raw[8].toInt() and 0x7F) shl 7) or
+            (raw[9].toInt() and 0x7F)
+        var off = 10
+        if (flags and 0x40 != 0) {
+            // Extended header: size is syncsafe in v2.4, plain 4 bytes in v2.3.
+            if (off + 4 <= raw.size) {
+                val extSize = if (version >= 4) {
+                    ((raw[off].toInt() and 0x7F) shl 21) or
+                        ((raw[off + 1].toInt() and 0x7F) shl 14) or
+                        ((raw[off + 2].toInt() and 0x7F) shl 7) or
+                        (raw[off + 3].toInt() and 0x7F)
+                } else {
+                    ((raw[off].toInt() and 0xFF) shl 24) or
+                        ((raw[off + 1].toInt() and 0xFF) shl 16) or
+                        ((raw[off + 2].toInt() and 0xFF) shl 8) or
+                        (raw[off + 3].toInt() and 0xFF)
+                }
+                off = 10 + maxOf(0, extSize)
+            }
+        }
+        val end = minOf(10 + tagSize, raw.size)
+        while (off + 10 <= end) {
+            val fid = String(raw, off, 4, Charsets.US_ASCII)
+            if (fid.isBlank() || fid[0] == '\u0000') break
+            val fsize = if (version >= 4) {
+                ((raw[off + 4].toInt() and 0x7F) shl 21) or
+                    ((raw[off + 5].toInt() and 0x7F) shl 14) or
+                    ((raw[off + 6].toInt() and 0x7F) shl 7) or
+                    (raw[off + 7].toInt() and 0x7F)
+            } else {
+                ((raw[off + 4].toInt() and 0xFF) shl 24) or
+                    ((raw[off + 5].toInt() and 0xFF) shl 16) or
+                    ((raw[off + 6].toInt() and 0xFF) shl 8) or
+                    (raw[off + 7].toInt() and 0xFF)
+            }
+            if (fsize <= 0 || off + 10 + fsize > end) break
+            val payload = raw.copyOfRange(off + 10, off + 10 + fsize)
+            when (fid) {
+                "TIT2" -> out["title"] = decodeId3Text(payload)
+                "TPE1" -> out["artist"] = decodeId3Text(payload)
+                "TALB" -> out["album"] = decodeId3Text(payload)
+                "TCOM" -> out["composer"] = decodeId3Text(payload)
+                "TCON" -> out["genre"] = decodeId3Text(payload)
+                "TYER", "TDRC" -> {
+                    val y = decodeId3Text(payload).take(4).toIntOrNull()
+                    if (y != null) out["year"] = y
+                }
+                "TRCK" -> {
+                    val n = decodeId3Text(payload).substringBefore('/').trim().toIntOrNull()
+                    if (n != null) out["trackNumber"] = n
+                }
+                "TPOS" -> {
+                    val n = decodeId3Text(payload).substringBefore('/').trim().toIntOrNull()
+                    if (n != null) out["discNumber"] = n
+                }
+                "TBPM" -> {
+                    val n = decodeId3Text(payload).trim().toIntOrNull()
+                    if (n != null) out["bpm"] = n
+                }
+                "USLT" -> {
+                    val text = parseUslt(payload)
+                    if (text.isNotEmpty()) out["lyrics"] = text
+                }
+            }
+            off += 10 + fsize
+        }
+        return out
+    }
+
+    private fun readFlacTags(raw: ByteArray): Map<String, Any?>? {
+        val out = mutableMapOf<String, Any?>()
+        var off = 4
+        var sawComment = false
+        while (off + 4 <= raw.size) {
+            val headerByte = raw[off].toInt()
+            val last = headerByte and 0x80 != 0
+            val type = headerByte and 0x7F
+            val len = ((raw[off + 1].toInt() and 0xFF) shl 16) or
+                ((raw[off + 2].toInt() and 0xFF) shl 8) or
+                (raw[off + 3].toInt() and 0xFF)
+            val start = off + 4
+            if (len < 0 || start + len > raw.size) break
+            if (type == 4) {
+                sawComment = true
+                val payload = raw.copyOfRange(start, start + len)
+                var q = 0
+                fun take(): ByteArray? {
+                    if (q + 4 > payload.size) return null
+                    val l = le32(payload, q)
+                    q += 4
+                    if (l < 0 || q + l > payload.size) return null
+                    val o = payload.copyOfRange(q, q + l)
+                    q += l
+                    return o
+                }
+                take() // vendor string
+                val count = if (q + 4 <= payload.size) {
+                    val c = le32(payload, q)
+                    q += 4
+                    c
+                } else {
+                    0
+                }
+                repeat(count.coerceIn(0, 10000)) {
+                    val e = take() ?: return@repeat
+                    val text = String(e, Charsets.UTF_8)
+                    val key = text.substringBefore('=').trim().lowercase()
+                    val value = text.substringAfter('=', "").trim()
+                    if (value.isEmpty()) return@repeat
+                    when (key) {
+                        "title" -> out["title"] = value
+                        "artist" -> out["artist"] = value
+                        "album" -> out["album"] = value
+                        "composer" -> out["composer"] = value
+                        "genre" -> out["genre"] = value
+                        "date" -> value.take(4).toIntOrNull()?.let { out["year"] = it }
+                        "tracknumber" -> value.substringBefore('/').trim().toIntOrNull()
+                            ?.let { out["trackNumber"] = it }
+                        "discnumber" -> value.substringBefore('/').trim().toIntOrNull()
+                            ?.let { out["discNumber"] = it }
+                        "bpm" -> value.trim().toIntOrNull()?.let { out["bpm"] = it }
+                        "lyrics", "unsyncedlyrics", "unsynced lyrics" -> {
+                            if (out["lyrics"] == null) out["lyrics"] = value
+                        }
+                        "comment", "description" -> {
+                            if (out["comment"] == null) out["comment"] = value
+                        }
+                    }
+                }
+            }
+            off = start + len
+            if (last) break
+        }
+        return if (sawComment) out else null
+    }
 
     private fun handleWriteTags(call: MethodCall, result: MethodChannel.Result) {
         @Suppress("UNCHECKED_CAST")

@@ -67,7 +67,7 @@ class _LyricsEditorViewState extends ConsumerState<LyricsEditorView> {
       _restoredDraft = true;
     } else {
       try {
-        body = await ref.read(lyricsProvider(widget.track).future);
+        body = (await ref.read(lyricsProvider(widget.track).future)).body;
       } catch (_) {
         body = null;
       }

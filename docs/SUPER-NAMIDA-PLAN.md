@@ -129,7 +129,15 @@ per-pair transitions, context modes, taste shelf, animated-cover
 convention, Android TV. Gaps by wave:
 
 1. **Lyrics completeness** — editor (drafts/undo/word-mode),
-   embedded priority, `.lrc` sidecars, stretch-for-spedup. *(in progress)*
+   embedded priority, `.lrc` sidecars, stretch-for-spedup.
+   *(done 2026-12-17: editor with drafts/undo/redo/word-mode/
+   playhead stamp, cache→embedded→sidecar→LRCLIB priority; native
+   `readTags` reads ID3v2 USLT + FLAC Vorbis LYRICS, `.lrc` sidecar
+   via native + dart:io fallback. Offline lookup is a normal
+   `LyricsLookup` result (no provider retry loop) with an
+   offline-specific hint. Emulator-verified in airplane mode:
+   embedded USLT track shows its lines, `.lrc` sidecar track shows
+   its lines. Stretch-for-spedup not yet wired.)*
 2. **Library depth + smart playlists** — include-folders, `.nomedia`,
    duplicates/missing views, genre grouping, rule-group smart
    playlists; artwork-seed theming (stub in providers).
@@ -166,6 +174,13 @@ convention, Android TV. Gaps by wave:
    conversation memory fed to remote turns. Remaining: repair
    tool, connection-test/model-picker UI, SNBK auto-backup,
    stats page, cast queue-sync.)*
+   *(also done 2026-12-16/17: read-only `repair_scan` tool
+   (Curator skill, Studio wired to RepairBot.scan; applying stays
+   user-confirmed), agent connection test + `/models` picker in
+   Studio (`fetchModels`/`parseAgentModelIds`), stats page
+   (`/stats`, ranges/totals/top tracks/artists/genres/recent),
+   thumb rail customization (9-action catalog, reorder/visibility
+   prefs).)*
    *(SNBK auto-backup done 2026-12-16: due-logic runner
    (`data/backup_auto.dart`, 7/30-day intervals, startup due-check,
    encrypted when a secure-storage password is set), Settings →
@@ -173,4 +188,13 @@ convention, Android TV. Gaps by wave:
    line) reading live prefs; emulator-verified: valid `SNBK 01 00`
    backup written to app_flutter. Settings section pages now
    rebuild via settingsProvider invalidation after pref writes.)*
+   *(SNBK restore completion 2026-12-17: export now includes
+   `listens` aggregates (`ListenRepository.aggregates`) and
+   `lyrics` bodies (`LyricsRepository.allBodies`); import applies
+   them via tolerant parsers (`data/backup_restore.dart`:
+   `parseRestoredListens`/`parseRestoredLyrics`) and
+   `ListenRepository.restoreAggregate`, invalidating history.
+   10 tests in `wave31_backup_restore_test.dart` cover clamping,
+   malformed rows, exact-seconds distribution, round-trip into
+   Drift. Remaining: cast queue-sync.)*
 7. **Skip:** desktop shells, keyboard shortcuts, eggs, wide layouts.

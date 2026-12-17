@@ -102,6 +102,16 @@ abstract class ListenRepository {
   /// Listen counts per hour of day in local time: always 24 buckets,
   /// index = hour (0..23). Optionally restricted to stamps >= [sinceMs].
   Future<List<int>> hourlyCounts({int sinceMs = 0});
+
+  /// Restores a backup aggregate for [trackId] (used by SNBK import):
+  /// recreates [count] listen rows totaling [seconds] with the most
+  /// recent stamp at [lastMs]. Count is clamped to 1..10000.
+  Future<void> restoreAggregate(
+    String trackId, {
+    required int count,
+    required int seconds,
+    required int lastMs,
+  });
 }
 
 class LyricsData {
@@ -138,6 +148,10 @@ abstract class LyricsRepository {
   Future<LyricsData?> get(String trackId);
   Future<void> put(LyricsData lyrics);
   Future<void> remove(String trackId);
+
+  /// All cached lyric bodies keyed by track id (empty bodies omitted);
+  /// used by SNBK export.
+  Future<Map<String, String>> allBodies();
 }
 
 class BookmarkData {
@@ -652,6 +666,32 @@ class DriftListenRepository implements ListenRepository {
     }
     return buckets;
   }
+
+  @override
+  Future<void> restoreAggregate(
+    String trackId, {
+    required int count,
+    required int seconds,
+    required int lastMs,
+  }) async {
+    if (trackId.isEmpty || count <= 0) return;
+    final n = count.clamp(1, 10000);
+    final totalSeconds = seconds < 0 ? 0 : seconds;
+    final base = lastMs > 0 ? lastMs : DateTime.now().millisecondsSinceEpoch;
+    final rows = <ListensCompanion>[
+      for (var i = 0; i < n; i++)
+        ListensCompanion.insert(
+          trackId: Value(trackId),
+          // Ascending stamps ending at [lastMs] so MAX(stamp) and
+          // MIN(stamp) stay close to the original aggregate.
+          stamp: Value(base - (n - 1 - i)),
+          seconds: Value(totalSeconds ~/ n + (i < totalSeconds % n ? 1 : 0)),
+        ),
+    ];
+    await _db.batch((batch) {
+      batch.insertAll(_db.listens, rows);
+    });
+  }
 }
 
 class DriftLyricsRepository implements LyricsRepository {
@@ -688,6 +728,15 @@ class DriftLyricsRepository implements LyricsRepository {
   @override
   Future<void> remove(String trackId) =>
       (_db.delete(_db.lyrics)..where((t) => t.trackId.equals(trackId))).go();
+
+  @override
+  Future<Map<String, String>> allBodies() async {
+    final rows = await _db.select(_db.lyrics).get();
+    return {
+      for (final r in rows)
+        if (r.body.trim().isNotEmpty) r.trackId: r.body,
+    };
+  }
 }
 
 class DriftBookmarkRepository implements BookmarkRepository {
