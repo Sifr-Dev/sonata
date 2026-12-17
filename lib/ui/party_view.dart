@@ -122,7 +122,7 @@ class _PartyViewState extends ConsumerState<PartyView> {
             animation: party,
             builder: (context, _) {
               return ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 150),
                 children: [
                   if (party.error != null) _banner(theme, party.error!, true),
                   if (party.statusMessage != null)

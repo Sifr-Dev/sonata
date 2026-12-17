@@ -465,7 +465,7 @@ class _SoundViewState extends ConsumerState<SoundView> {
               final maxDb = eq.maxDecibels ?? 15.0;
               final gains = eq.gains;
               return ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 104),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 150),
                 children: [
                   _sectionHeader(_tr(arabic, 'Equalizer', 'المعادل')),
                   SwitchListTile(

@@ -50,10 +50,19 @@ void main() {
   });
 
   group('thumb-corner handedness', () {
-    Widget harness(ThumbSide side, {double bottom = 16}) {
+    Widget harness(
+      ThumbSide side, {
+      double bottom = 16,
+      double safeBottom = 0,
+    }) {
       return ProviderScope(
         overrides: [thumbSideProvider.overrideWithValue(side)],
         child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(padding: EdgeInsets.only(bottom: safeBottom)),
+            child: child!,
+          ),
           home: Scaffold(
             body: Stack(
               children: [
@@ -93,6 +102,19 @@ void main() {
       );
       expect(positioned.left, 16);
       expect(positioned.right, isNull);
+    });
+
+    testWidgets('thumb actions lift above the system navigation inset', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        harness(ThumbSide.left, bottom: 84, safeBottom: 34),
+      );
+      final positioned = tester.widget<Positioned>(
+        find.byWidgetPredicate((w) => w is Positioned && w.bottom == 84 + 34),
+      );
+      expect(positioned.left, 16);
+      expect(positioned.bottom, 118);
     });
 
     testWidgets('ThumbBackButton mirrors and pops', (tester) async {

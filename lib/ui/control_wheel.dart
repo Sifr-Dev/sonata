@@ -341,10 +341,11 @@ class ThumbCornerButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final side = ref.watch(thumbSideProvider);
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
     return Positioned(
       left: side == ThumbSide.left ? 16 : null,
       right: side == ThumbSide.right ? 16 : null,
-      bottom: bottom,
+      bottom: bottom + safeBottom,
       child: Material(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         shape: const CircleBorder(),

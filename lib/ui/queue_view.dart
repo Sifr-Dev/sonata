@@ -184,31 +184,36 @@ class _QueueViewState extends ConsumerState<QueueView> {
                     itemBuilder: (context, i) => rowFor(i),
                   ),
           ),
-          // Bottom thumb deck: filter field + shuffle.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: Row(
-              children: [
-                if (backAtStart) backButton(),
-                Expanded(
-                  child: TextField(
-                    controller: _search,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      hintText: _tr(arabic, 'Filter queue', 'تصفية القائمة'),
+          // Bottom thumb deck: filter field + shuffle (above system nav).
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Row(
+                children: [
+                  if (backAtStart) backButton(),
+                  Expanded(
+                    child: TextField(
+                      controller: _search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        hintText: _tr(arabic, 'Filter queue', 'تصفية القائمة'),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  tooltip: _tr(arabic, 'Shuffle queue', 'خلط القائمة'),
-                  style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                  onPressed: tracks.isEmpty ? null : conductor.shuffleQueue,
-                  icon: const Icon(Icons.shuffle_rounded),
-                ),
-                if (!backAtStart) backButton(),
-              ],
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: _tr(arabic, 'Shuffle queue', 'خلط القائمة'),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: tracks.isEmpty ? null : conductor.shuffleQueue,
+                    icon: const Icon(Icons.shuffle_rounded),
+                  ),
+                  if (!backAtStart) backButton(),
+                ],
+              ),
             ),
           ),
         ],

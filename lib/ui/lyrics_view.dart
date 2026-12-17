@@ -239,7 +239,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
               final timed = lines.where((l) => !l.untimed).toList();
               if (timed.isEmpty) {
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 150),
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 220),
                   children: [
                     for (final line in lines)
                       Padding(
@@ -271,7 +271,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                   final theme = Theme.of(context);
                   return ListView.builder(
                     controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(24, 32, 24, 150),
+                    padding: const EdgeInsets.fromLTRB(24, 32, 24, 220),
                     itemCount: timed.length,
                     itemBuilder: (context, i) {
                       final line = timed[i];

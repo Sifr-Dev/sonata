@@ -147,6 +147,18 @@ whole surface:
   leading edge from handedness vs locale (emulator-verified in
   Arabic: miniplayer pause button and player minimize sit on the
   physical right for right-handed use).
+- Left-handed + system-inset audit (2026-12-17, emulator Arabic/RTL
+  with handedness left): verified rail/back/edit/Studio/minimize and
+  queue deck all sit on the physical left; fixed floating thumb
+  buttons being partly covered by the Android 3-button nav bar
+  (`ThumbCornerButton` now adds `MediaQuery.padding.bottom`), wrapped
+  queue's bottom deck in `SafeArea`, increased floating-button list
+  clearance (Sound/settings/party 150dp, Lyrics/Stats 220dp), and
+  mirrored the lyrics-editor two-row dock so Back/Save and the Words
+  switch sit on the thumb side in RTL (with a compact icon Save below
+  400dp width). Verified settings hub bottom search, all 8 settings
+  section pages, track options sheet, sleep sheet and create-playlist
+  dialog on the emulator.
 - Verification: `test/wave33_one_handed_audit_test.dart` asserts all
   button families >=48dp and thumb-corner mirroring/pop behavior.
 

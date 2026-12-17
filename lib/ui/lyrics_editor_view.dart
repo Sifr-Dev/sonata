@@ -18,6 +18,7 @@ import '../domain/lyrics.dart';
 import '../domain/lyrics_editor.dart';
 import '../domain/track.dart';
 import 'app.dart' show isArabicLocale;
+import 'control_wheel.dart' show ThumbSide, thumbSideProvider;
 import 'lyrics_view.dart' show lyricsProvider;
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
@@ -327,166 +328,209 @@ class _LyricsEditorViewState extends ConsumerState<LyricsEditorView> {
                   ),
                 ),
                 // Bottom thumb toolbar: every editing action lives in
-                // the thumb arc (back, undo/redo, line tools, word mode,
-                // save); the top app bar is passive display.
+                // the thumb arc. Ordering is physical and handedness-aware
+                // (locale RTL must not move Back/Save away from the thumb).
                 SafeArea(
                   top: false,
                   child: Material(
                     color: Theme.of(context).colorScheme.surfaceContainer,
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              IconButton(
-                                tooltip: MaterialLocalizations.of(context)
-                                    .backButtonTooltip,
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
+                      child: Builder(
+                        builder: (context) {
+                          final thumbRight =
+                              ref.watch(thumbSideProvider) == ThumbSide.right;
+                          final isRtl =
+                              Directionality.of(context) == TextDirection.rtl;
+                          List<Widget> physical(List<Widget> children) =>
+                              isRtl ? children.reversed.toList() : children;
+                          final backButton = IconButton(
+                            tooltip: MaterialLocalizations.of(context)
+                                .backButtonTooltip,
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            icon: const Icon(Icons.arrow_back_rounded),
+                          );
+                          final undoButton = IconButton(
+                            tooltip: _tr(arabic, 'Undo', 'تراجع'),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: history.canUndo
+                                ? () => setState(() {
+                                    history.undo();
+                                    _syncControllers();
+                                  })
+                                : null,
+                            icon: const Icon(Icons.undo_rounded),
+                          );
+                          final redoButton = IconButton(
+                            tooltip: _tr(arabic, 'Redo', 'إعادة'),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: history.canRedo
+                                ? () => setState(() {
+                                    history.redo();
+                                    _syncControllers();
+                                  })
+                                : null,
+                            icon: const Icon(Icons.redo_rounded),
+                          );
+                          final insertButton = IconButton(
+                            tooltip: _tr(
+                              arabic,
+                              'Insert line below',
+                              'إدراج سطر أسفل',
+                            ),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: () {
+                              final at = _lines.isEmpty
+                                  ? 0
+                                  : _lines[_selected.clamp(
+                                          0,
+                                          _lines.length - 1,
+                                        )]
+                                        .startMs;
+                              _apply(insertLineAfter(_lines, _selected, at));
+                            },
+                            icon: const Icon(Icons.playlist_add_rounded),
+                          );
+                          final stampButton = IconButton(
+                            tooltip: _tr(
+                              arabic,
+                              'Stamp at playhead',
+                              'ختم عند موضع التشغيل',
+                            ),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: (isCurrent && _lines.isNotEmpty)
+                                ? () => _apply(
+                                    setLineStart(
+                                      _lines,
+                                      _selected,
+                                      conductor.engine.position.inMilliseconds,
+                                    ),
+                                  )
+                                : null,
+                            icon: const Icon(Icons.my_location_rounded),
+                          );
+                          final nudgeMinus = IconButton(
+                            tooltip: '-100ms',
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: () {
+                              final line = _lines[_selected];
+                              final w = line.words[_selectedWord];
+                              _apply(
+                                setWordStart(
+                                  _lines,
+                                  _selected,
+                                  _selectedWord,
+                                  w.startMs - 100,
                                 ),
-                                onPressed: () =>
-                                    Navigator.of(context).maybePop(),
-                                icon: const Icon(Icons.arrow_back_rounded),
-                              ),
-                              IconButton(
-                                tooltip: _tr(arabic, 'Undo', 'تراجع'),
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
+                              );
+                            },
+                            icon: const Icon(Icons.remove_rounded),
+                          );
+                          final nudgePlus = IconButton(
+                            tooltip: '+100ms',
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: () {
+                              final line = _lines[_selected];
+                              final w = line.words[_selectedWord];
+                              _apply(
+                                setWordStart(
+                                  _lines,
+                                  _selected,
+                                  _selectedWord,
+                                  w.startMs + 100,
                                 ),
-                                onPressed: history.canUndo
-                                    ? () => setState(() {
-                                        history.undo();
-                                        _syncControllers();
-                                      })
-                                    : null,
-                                icon: const Icon(Icons.undo_rounded),
-                              ),
-                              IconButton(
-                                tooltip: _tr(arabic, 'Redo', 'إعادة'),
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                ),
-                                onPressed: history.canRedo
-                                    ? () => setState(() {
-                                        history.redo();
-                                        _syncControllers();
-                                      })
-                                    : null,
-                                icon: const Icon(Icons.redo_rounded),
-                              ),
-                              IconButton(
-                                tooltip: _tr(
-                                  arabic,
-                                  'Insert line below',
-                                  'إدراج سطر أسفل',
-                                ),
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                ),
-                                onPressed: () {
-                                  final at = _lines.isEmpty
-                                      ? 0
-                                      : _lines[_selected.clamp(
-                                              0,
-                                              _lines.length - 1,
-                                            )]
-                                            .startMs;
-                                  _apply(
-                                    insertLineAfter(_lines, _selected, at),
-                                  );
-                                },
-                                icon: const Icon(Icons.playlist_add_rounded),
-                              ),
-                              IconButton(
-                                tooltip: _tr(
-                                  arabic,
-                                  'Stamp at playhead',
-                                  'ختم عند موضع التشغيل',
-                                ),
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                ),
-                                onPressed: (isCurrent && _lines.isNotEmpty)
-                                    ? () => _apply(
-                                        setLineStart(
-                                          _lines,
-                                          _selected,
-                                          conductor
-                                              .engine
-                                              .position
-                                              .inMilliseconds,
-                                        ),
-                                      )
-                                    : null,
-                                icon: const Icon(Icons.my_location_rounded),
-                              ),
-                              const Spacer(),
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                ),
-                                onPressed: _save,
-                                icon: const Icon(Icons.save_rounded),
-                                label: Text(_tr(arabic, 'Save', 'حفظ')),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              if (_wordMode && _selectedWord >= 0)
-                                IconButton(
-                                  tooltip: '-100ms',
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(48, 48),
-                                  ),
-                                  onPressed: () {
-                                    final line = _lines[_selected];
-                                    final w = line.words[_selectedWord];
-                                    _apply(
-                                      setWordStart(
-                                        _lines,
-                                        _selected,
-                                        _selectedWord,
-                                        w.startMs - 100,
+                              );
+                            },
+                            icon: const Icon(Icons.add_rounded),
+                          );
+                          final wordsLabel = Text(
+                            _tr(arabic, 'Words', 'الكلمات'),
+                            style: Theme.of(context).textTheme.labelLarge,
+                          );
+                          final wordsSwitch = Switch(
+                            value: _wordMode,
+                            onChanged: (v) => setState(() => _wordMode = v),
+                          );
+                          return LayoutBuilder(
+                            builder: (context, constraints) {
+                              final compactSave = constraints.maxWidth < 400;
+                              final saveButton = compactSave
+                                  ? IconButton.filled(
+                                      tooltip: _tr(arabic, 'Save', 'حفظ'),
+                                      style: IconButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
                                       ),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.remove_rounded),
-                                ),
-                              if (_wordMode && _selectedWord >= 0)
-                                IconButton(
-                                  tooltip: '+100ms',
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(48, 48),
-                                  ),
-                                  onPressed: () {
-                                    final line = _lines[_selected];
-                                    final w = line.words[_selectedWord];
-                                    _apply(
-                                      setWordStart(
-                                        _lines,
-                                        _selected,
-                                        _selectedWord,
-                                        w.startMs + 100,
+                                      onPressed: _save,
+                                      icon: const Icon(Icons.save_rounded),
+                                    )
+                                  : FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
                                       ),
+                                      onPressed: _save,
+                                      icon: const Icon(Icons.save_rounded),
+                                      label: Text(_tr(arabic, 'Save', 'حفظ')),
                                     );
-                                  },
-                                  icon: const Icon(Icons.add_rounded),
-                                ),
-                              const Spacer(),
-                              Text(
-                                _tr(arabic, 'Words', 'الكلمات'),
-                                style: Theme.of(context).textTheme.labelLarge,
-                              ),
-                              Switch(
-                                value: _wordMode,
-                                onChanged: (v) => setState(() => _wordMode = v),
-                              ),
-                            ],
-                          ),
-                        ],
+                              final rowA = thumbRight
+                                  ? [
+                                      undoButton,
+                                      redoButton,
+                                      insertButton,
+                                      stampButton,
+                                      const Spacer(),
+                                      saveButton,
+                                      backButton,
+                                    ]
+                                  : [
+                                      backButton,
+                                      saveButton,
+                                      const Spacer(),
+                                      stampButton,
+                                      insertButton,
+                                      redoButton,
+                                      undoButton,
+                                    ];
+                              final showNudge = _wordMode && _selectedWord >= 0;
+                              final rowB = thumbRight
+                                  ? [
+                                      if (showNudge) nudgeMinus,
+                                      if (showNudge) nudgePlus,
+                                      const Spacer(),
+                                      wordsLabel,
+                                      wordsSwitch,
+                                    ]
+                                  : [
+                                      wordsSwitch,
+                                      wordsLabel,
+                                      if (showNudge) nudgePlus,
+                                      if (showNudge) nudgeMinus,
+                                      const Spacer(),
+                                    ];
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(children: physical(rowA)),
+                                  Row(children: physical(rowB)),
+                                ],
+                              );
+                            },
+                          );
+                        },
                       ),
                     ),
                   ),
