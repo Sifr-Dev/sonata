@@ -11,7 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import '../domain/track.dart';
 import 'app.dart' show isArabicLocale;
-import 'control_wheel.dart' show ThumbBackButton;
+import 'control_wheel.dart' show ThumbSide, thumbSideProvider;
 import 'cover.dart';
 import 'track_tile.dart';
 
@@ -146,69 +146,71 @@ class _QueueViewState extends ConsumerState<QueueView> {
       );
     }
 
+    final thumbRight = ref.watch(thumbSideProvider) == ThumbSide.right;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    // Row starts at the locale's leading edge: place the back button at
+    // the physical thumb side regardless of LTR/RTL.
+    final backAtStart = thumbRight == isRtl;
+    Widget backButton() => IconButton(
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+      onPressed: () => Navigator.of(context).maybePop(),
+      icon: const Icon(Icons.arrow_back_rounded),
+    );
     return Scaffold(
       appBar: AppBar(title: Text(_tr(arabic, 'Queue', 'قائمة الانتظار'))),
-      body: Stack(
+      body: Column(
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: tracks.isEmpty
-                    ? Center(
-                        child: Text(
-                          _tr(arabic, 'Queue is empty', 'القائمة فارغة'),
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                      )
-                    : filtering
-                    ? ListView.builder(
-                        itemCount: visible.length,
-                        itemBuilder: (context, i) => rowFor(visible[i]),
-                      )
-                    : ReorderableListView.builder(
-                        itemCount: tracks.length,
-                        onReorder: (oldIndex, newIndex) {
-                          var to = newIndex;
-                          if (to > oldIndex) to -= 1;
-                          conductor.move(oldIndex, to);
-                        },
-                        itemBuilder: (context, i) => rowFor(i),
-                      ),
-              ),
-              // Bottom thumb deck: filter field + shuffle.
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _search,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          hintText: _tr(
-                            arabic,
-                            'Filter queue',
-                            'تصفية القائمة',
-                          ),
-                        ),
-                      ),
+          Expanded(
+            child: tracks.isEmpty
+                ? Center(
+                    child: Text(
+                      _tr(arabic, 'Queue is empty', 'القائمة فارغة'),
+                      style: Theme.of(context).textTheme.bodyLarge,
                     ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: _tr(arabic, 'Shuffle queue', 'خلط القائمة'),
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                      ),
-                      onPressed: tracks.isEmpty ? null : conductor.shuffleQueue,
-                      icon: const Icon(Icons.shuffle_rounded),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                  )
+                : filtering
+                ? ListView.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, i) => rowFor(visible[i]),
+                  )
+                : ReorderableListView.builder(
+                    itemCount: tracks.length,
+                    onReorder: (oldIndex, newIndex) {
+                      var to = newIndex;
+                      if (to > oldIndex) to -= 1;
+                      conductor.move(oldIndex, to);
+                    },
+                    itemBuilder: (context, i) => rowFor(i),
+                  ),
           ),
-          const ThumbBackButton(),
+          // Bottom thumb deck: filter field + shuffle.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Row(
+              children: [
+                if (backAtStart) backButton(),
+                Expanded(
+                  child: TextField(
+                    controller: _search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      hintText: _tr(arabic, 'Filter queue', 'تصفية القائمة'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: _tr(arabic, 'Shuffle queue', 'خلط القائمة'),
+                  style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: tracks.isEmpty ? null : conductor.shuffleQueue,
+                  icon: const Icon(Icons.shuffle_rounded),
+                ),
+                if (!backAtStart) backButton(),
+              ],
+            ),
+          ),
         ],
       ),
     );

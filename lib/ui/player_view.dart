@@ -426,6 +426,16 @@ class _Controls extends ConsumerWidget {
     final theme = Theme.of(context);
     final shelves = ref.watch(shelvesProvider).value ?? const {};
     final liked = isFavouriteTrack(shelves, track.id);
+    final thumbRight = ref.watch(thumbSideProvider) == ThumbSide.right;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    // Physical thumb side independent of locale direction.
+    final minimizeAtStart = thumbRight == isRtl;
+    final minimizeButton = IconButton(
+      tooltip: _tr(arabic, 'Minimize player', 'تصغير المشغّل'),
+      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+      onPressed: () => Navigator.of(context).maybePop(),
+      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -440,6 +450,7 @@ class _Controls extends ConsumerWidget {
         const SizedBox(height: 6),
         Row(
           children: [
+            if (minimizeAtStart) minimizeButton,
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -469,6 +480,7 @@ class _Controls extends ConsumerWidget {
                 color: liked ? theme.colorScheme.primary : null,
               ),
             ),
+            if (!minimizeAtStart) minimizeButton,
           ],
         ),
         const SizedBox(height: 10),

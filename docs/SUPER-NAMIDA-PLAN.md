@@ -114,6 +114,42 @@ party/queue sharing, YouTube account-less personalization
 controls (mixes/shorts visibility, download metadata tagging),
 server browsing parity (Subsonic/Jellyfin/Navidrome-class).
 
+## Bare-necessities one-handed audit (2026-12-17)
+
+Stopped feature work to fix core one-handed gaps found across the
+whole surface:
+
+- Touch targets: theme button minimum size raised from 40dp to 48dp
+  across filled/elevated/outlined/text; icon buttons and segmented
+  buttons pinned to >=48dp; library sort popup and lyrics-editor line
+  stamp controls enforced at 48dp.
+- Thumb back/edit/Studio/minimize actions: every pushed route now has
+  a thumb-reachable exit. Queue moved its floating back button into
+  the bottom filter deck (mirrored by handedness) so it no longer
+  covers controls; lyrics gets a stacked edit button above thumb-back
+  and bottom list clearance; stats gets a stacked Studio button;
+  lyrics editor moved Undo/Redo/back into a two-row bottom editing dock
+  (with Save and Words toggle) and made the app bars passive; player
+  title row gains a handedness-mirrored minimize button in addition to
+  the artwork swipe-down gesture.
+- Clearance/overlap: bottom padding added on Sound, Settings section
+  pages, Lyrics and Stats so floating thumb buttons never cover the
+  last controls.
+- Handedness: the miniplayer strip now fully mirrors (artwork/title
+  swap sides and controls/queue/next swap order) for left-handed use,
+  matching the rail, wheel, back buttons and queue deck; library
+  active-filter chip moved from the top into the bottom thumb cluster;
+  app-bar actions removed from Library (stats moved to bottom row) and
+  Party/Stats/Lyrics (moved to thumb corner buttons).
+- Locale/handedness: physical thumb placement no longer flips in RTL
+  locales — miniplayer layout is direction-locked with per-text bidi
+  direction, and player minimize / queue back compute the physical
+  leading edge from handedness vs locale (emulator-verified in
+  Arabic: miniplayer pause button and player minimize sit on the
+  physical right for right-handed use).
+- Verification: `test/wave33_one_handed_audit_test.dart` asserts all
+  button families >=48dp and thumb-corner mirroring/pop behavior.
+
 ## Verification per phase
 
 Unit/widget tests per wave, audio/quality behavior proven with

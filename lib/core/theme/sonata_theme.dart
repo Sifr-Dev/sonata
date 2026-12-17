@@ -232,7 +232,7 @@ ThemeData buildSonataTheme({
     horizontal: tokens.spacingLg,
     vertical: tokens.spacingSm,
   );
-  const buttonMinimumSize = Size(64, 40);
+  const buttonMinimumSize = Size(64, 48);
   final outlinedInput = OutlineInputBorder(
     borderRadius: BorderRadius.circular(tokens.inputRadius),
   );
@@ -293,7 +293,15 @@ ThemeData buildSonataTheme({
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(shape: const CircleBorder()),
+      style: IconButton.styleFrom(
+        shape: const CircleBorder(),
+        minimumSize: const Size(48, 48),
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(64, 48)),
+      ),
     ),
     chipTheme: ChipThemeData(
       shape: _rounded(tokens.chipRadius),

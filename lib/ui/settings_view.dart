@@ -2507,7 +2507,7 @@ class _SettingsSectionPage extends ConsumerWidget {
               tokens.spacingMd,
               tokens.spacingMd,
               tokens.spacingMd,
-              tokens.spacingLg,
+              104,
             ),
             children: [builder(context, settings, arabic, tokens)],
           ),

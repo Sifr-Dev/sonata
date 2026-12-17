@@ -115,17 +115,7 @@ class _PartyViewState extends ConsumerState<PartyView> {
     final party = ref.watch(partyControllerProvider);
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_tr(arabic, 'Party', 'الحفلة')),
-        actions: [
-          if (party.inParty)
-            IconButton(
-              tooltip: _tr(arabic, 'Leave party', 'مغادرة الحفلة'),
-              onPressed: party.leaveParty,
-              icon: const Icon(Icons.logout_rounded),
-            ),
-        ],
-      ),
+      appBar: AppBar(title: Text(_tr(arabic, 'Party', 'الحفلة'))),
       body: Stack(
         children: [
           AnimatedBuilder(

@@ -12,7 +12,7 @@ import 'package:go_router/go_router.dart';
 import '../core/providers.dart';
 import '../domain/track.dart';
 import 'app.dart' show isArabicLocale;
-import 'control_wheel.dart' show ThumbBackButton;
+import 'control_wheel.dart' show ThumbBackButton, ThumbCornerButton;
 import 'track_tile.dart' show SongTile;
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
@@ -145,20 +145,11 @@ class _StatsViewState extends ConsumerState<StatsView> {
         );
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_tr(arabic, 'Your stats', 'إحصاءاتك')),
-        actions: [
-          IconButton(
-            tooltip: _tr(arabic, 'Open Studio', 'افتح الاستوديو'),
-            onPressed: () => context.go('/studio'),
-            icon: const Icon(Icons.auto_awesome_rounded),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: Text(_tr(arabic, 'Your stats', 'إحصاءاتك'))),
       body: Stack(
         children: [
           ListView(
-            padding: const EdgeInsets.only(bottom: 96),
+            padding: const EdgeInsets.only(bottom: 150),
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -263,6 +254,12 @@ class _StatsViewState extends ConsumerState<StatsView> {
                   ),
               ],
             ],
+          ),
+          ThumbCornerButton(
+            bottom: 84,
+            icon: Icons.auto_awesome_rounded,
+            tooltip: _tr(arabic, 'Open Studio', 'افتح الاستوديو'),
+            onPressed: () => context.go('/studio'),
           ),
           const ThumbBackButton(),
         ],

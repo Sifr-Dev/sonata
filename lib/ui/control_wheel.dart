@@ -321,6 +321,45 @@ String _segmentLabel(WheelSegmentAction action, {required bool arabic}) =>
       WheelSegmentAction.previous => arabic ? 'السابق' : 'Previous',
     };
 
+/// A 56dp circular action parked at the bottom corner on the user's
+/// thumb side (mirrored by the handedness preference). Place inside a
+/// Stack; use [bottom] to stack a second thumb action above another.
+class ThumbCornerButton extends ConsumerWidget {
+  const ThumbCornerButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.bottom = 16,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final double bottom;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final side = ref.watch(thumbSideProvider);
+    return Positioned(
+      left: side == ThumbSide.left ? 16 : null,
+      right: side == ThumbSide.right ? 16 : null,
+      bottom: bottom,
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        shape: const CircleBorder(),
+        elevation: 3,
+        child: IconButton(
+          tooltip: tooltip,
+          style: IconButton.styleFrom(minimumSize: const Size(56, 56)),
+          onPressed: onPressed,
+          icon: Icon(icon),
+        ),
+      ),
+    );
+  }
+}
+
 /// Thumb-corner back button for pushed screens whose AppBar back
 /// arrow sits out of thumb reach: a 56dp circle parked at the
 /// bottom corner on the user's thumb side. Place inside a Stack.
@@ -329,22 +368,10 @@ class ThumbBackButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final side = ref.watch(thumbSideProvider);
-    return Positioned(
-      left: side == ThumbSide.left ? 16 : null,
-      right: side == ThumbSide.right ? 16 : null,
-      bottom: 16,
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        shape: const CircleBorder(),
-        elevation: 3,
-        child: IconButton(
-          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          style: IconButton.styleFrom(minimumSize: const Size(56, 56)),
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-      ),
+    return ThumbCornerButton(
+      icon: Icons.arrow_back_rounded,
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: () => Navigator.of(context).maybePop(),
     );
   }
 }

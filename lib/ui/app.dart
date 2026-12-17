@@ -184,18 +184,28 @@ class MiniPlayerView extends ConsumerWidget {
               onTap: () => context.push('/player'),
               child: SizedBox(
                 height: 72,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 12),
-                    Cover(track: track, size: 52),
-                    const SizedBox(width: 12),
-                    Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final thumbLeft =
+                        ref.watch(thumbSideProvider) == ThumbSide.left;
+                    // Physical layout is independent of locale direction:
+                    // Arabic RTL must not flip the controls away from the
+                    // hand that holds the phone. Text keeps its own bidi
+                    // direction.
+                    final contentDirection = Directionality.of(context);
+                    final titleBlock = Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: thumbLeft
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
                         children: [
                           Text(
                             track.title,
+                            textDirection: contentDirection,
+                            textAlign: thumbLeft
+                                ? TextAlign.right
+                                : TextAlign.left,
                             style: Theme.of(context).textTheme.titleSmall,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -206,6 +216,10 @@ class MiniPlayerView extends ConsumerWidget {
                                       ? 'فشل التشغيل — اضغط التشغيل للمحاولة مرة أخرى'
                                       : 'Playback failed — tap play to retry')
                                 : track.artist,
+                            textDirection: contentDirection,
+                            textAlign: thumbLeft
+                                ? TextAlign.right
+                                : TextAlign.left,
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: scheme.onSurfaceVariant),
                             maxLines: 1,
@@ -213,22 +227,18 @@ class MiniPlayerView extends ConsumerWidget {
                           ),
                         ],
                       ),
-                    ),
-                    if (style.showQueue &&
-                        ref.watch(thumbSideProvider) == ThumbSide.right)
-                      IconButton(
-                        tooltip: arabic ? 'قائمة الانتظار' : 'Queue',
-                        onPressed: () => context.push('/queue'),
-                        icon: const Icon(Icons.queue_music_rounded),
-                      ),
-                    if (style.showNext &&
-                        ref.watch(thumbSideProvider) == ThumbSide.left)
-                      IconButton(
-                        tooltip: arabic ? 'التالي' : 'Next',
-                        onPressed: conductor.skipToNext,
-                        icon: const Icon(Icons.skip_next_rounded, size: 28),
-                      ),
-                    IconButton.filled(
+                    );
+                    final queueButton = IconButton(
+                      tooltip: arabic ? 'قائمة الانتظار' : 'Queue',
+                      onPressed: () => context.push('/queue'),
+                      icon: const Icon(Icons.queue_music_rounded),
+                    );
+                    final nextButton = IconButton(
+                      tooltip: arabic ? 'التالي' : 'Next',
+                      onPressed: conductor.skipToNext,
+                      icon: const Icon(Icons.skip_next_rounded, size: 28),
+                    );
+                    final playButton = IconButton.filled(
                       tooltip: conductor.playing
                           ? (arabic ? 'إيقاف مؤقت' : 'Pause')
                           : (arabic ? 'تشغيل' : 'Play'),
@@ -246,23 +256,35 @@ class MiniPlayerView extends ConsumerWidget {
                             : Icons.play_arrow_rounded,
                         size: 28,
                       ),
-                    ),
-                    if (style.showQueue &&
-                        ref.watch(thumbSideProvider) == ThumbSide.left)
-                      IconButton(
-                        tooltip: arabic ? 'قائمة الانتظار' : 'Queue',
-                        onPressed: () => context.push('/queue'),
-                        icon: const Icon(Icons.queue_music_rounded),
+                    );
+                    final cover = Cover(track: track, size: 52);
+                    return Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Row(
+                        children: thumbLeft
+                            ? [
+                                const SizedBox(width: 4),
+                                if (style.showNext) nextButton,
+                                playButton,
+                                if (style.showQueue) queueButton,
+                                titleBlock,
+                                const SizedBox(width: 12),
+                                cover,
+                                const SizedBox(width: 12),
+                              ]
+                            : [
+                                const SizedBox(width: 12),
+                                cover,
+                                const SizedBox(width: 12),
+                                titleBlock,
+                                if (style.showQueue) queueButton,
+                                playButton,
+                                if (style.showNext) nextButton,
+                                const SizedBox(width: 4),
+                              ],
                       ),
-                    if (style.showNext &&
-                        ref.watch(thumbSideProvider) == ThumbSide.right)
-                      IconButton(
-                        tooltip: arabic ? 'التالي' : 'Next',
-                        onPressed: conductor.skipToNext,
-                        icon: const Icon(Icons.skip_next_rounded, size: 28),
-                      ),
-                    const SizedBox(width: 4),
-                  ],
+                    );
+                  },
                 ),
               ),
             ),

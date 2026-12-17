@@ -456,17 +456,7 @@ class _LibraryViewState extends ConsumerState<LibraryView>
     ];
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_tr(arabic, 'Library', 'المكتبة')),
-        actions: [
-          IconButton(
-            tooltip: _tr(arabic, 'Your stats', 'إحصاءاتك'),
-            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-            onPressed: () => context.push('/stats'),
-            icon: const Icon(Icons.analytics_rounded),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: Text(_tr(arabic, 'Library', 'المكتبة'))),
       body: Column(
         children: [
           Expanded(
@@ -584,11 +574,14 @@ class _LibraryViewState extends ConsumerState<LibraryView>
 
     return Column(
       children: [
+        Expanded(child: body),
         if (_filterLabel != null)
           Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: tokens.spacingMd,
-              top: tokens.spacingSm,
+            padding: EdgeInsetsDirectional.fromSTEB(
+              tokens.spacingMd,
+              tokens.spacingXs,
+              tokens.spacingMd,
+              0,
             ),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
@@ -598,7 +591,6 @@ class _LibraryViewState extends ConsumerState<LibraryView>
               ),
             ),
           ),
-        Expanded(child: body),
         Padding(
           padding: EdgeInsetsDirectional.fromSTEB(
             tokens.spacingMd,
@@ -637,20 +629,23 @@ class _LibraryViewState extends ConsumerState<LibraryView>
                       ),
                     ),
                 ],
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.sort_rounded, size: 20),
-                    SizedBox(width: tokens.spacingXs),
-                    Flexible(
-                      child: Text(
-                        '${_tr(arabic, 'Sort', 'فرز')}: ${sortFieldLabel(_sortField, arabic: arabic)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.sort_rounded, size: 20),
+                      SizedBox(width: tokens.spacingXs),
+                      Flexible(
+                        child: Text(
+                          '${_tr(arabic, 'Sort', 'فرز')}: ${sortFieldLabel(_sortField, arabic: arabic)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                    const Icon(Icons.arrow_drop_down_rounded),
-                  ],
+                      const Icon(Icons.arrow_drop_down_rounded),
+                    ],
+                  ),
                 ),
               ),
               const Spacer(),
@@ -686,6 +681,12 @@ class _LibraryViewState extends ConsumerState<LibraryView>
                 label: Text(_tr(arabic, 'Import', 'استيراد')),
               ),
               const Spacer(),
+              IconButton(
+                tooltip: _tr(arabic, 'Your stats', 'إحصاءاتك'),
+                style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => context.push('/stats'),
+                icon: const Icon(Icons.analytics_rounded),
+              ),
               IconButton(
                 tooltip: _tr(arabic, 'Scan library', 'مسح المكتبة'),
                 style: IconButton.styleFrom(minimumSize: const Size(48, 48)),

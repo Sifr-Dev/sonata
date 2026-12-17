@@ -17,7 +17,7 @@ import '../data/lyrics_client.dart';
 import '../domain/lyrics.dart';
 import '../domain/track.dart';
 import 'app.dart' show isArabicLocale;
-import 'control_wheel.dart' show ThumbBackButton;
+import 'control_wheel.dart' show ThumbBackButton, ThumbCornerButton;
 
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
@@ -173,13 +173,6 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     return Scaffold(
       appBar: AppBar(
         title: Text(_tr(arabic, 'Lyrics', 'الكلمات')),
-        actions: [
-          IconButton(
-            tooltip: _tr(arabic, 'Edit lyrics', 'تحرير الكلمات'),
-            onPressed: () => context.push('/lyrics/edit', extra: track),
-            icon: const Icon(Icons.edit_rounded),
-          ),
-        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(24),
           child: Padding(
@@ -246,7 +239,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
               final timed = lines.where((l) => !l.untimed).toList();
               if (timed.isEmpty) {
                 return ListView(
-                  padding: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 150),
                   children: [
                     for (final line in lines)
                       Padding(
@@ -278,10 +271,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                   final theme = Theme.of(context);
                   return ListView.builder(
                     controller: _scroll,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 32,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(24, 32, 24, 150),
                     itemCount: timed.length,
                     itemBuilder: (context, i) {
                       final line = timed[i];
@@ -311,6 +301,12 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 },
               );
             },
+          ),
+          ThumbCornerButton(
+            bottom: 84,
+            icon: Icons.edit_rounded,
+            tooltip: _tr(arabic, 'Edit lyrics', 'تحرير الكلمات'),
+            onPressed: () => context.push('/lyrics/edit', extra: track),
           ),
           const ThumbBackButton(),
         ],
