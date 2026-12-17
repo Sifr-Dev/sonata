@@ -53,6 +53,7 @@ import '../data/backup.dart'
 import '../data/backup_auto.dart';
 import '../data/db/app_db.dart';
 import '../data/db/repositories.dart';
+import '../data/party/party_controller.dart';
 import '../domain/track.dart';
 import 'profile/sonata_profile.dart';
 import 'theme/sonata_theme.dart';
@@ -90,6 +91,26 @@ final conductorProvider = Provider<Conductor>((ref) {
   throw StateError(
     'conductorProvider was not overridden; main() must provide Conductor',
   );
+});
+
+/// LAN party controller (Wave 5): host/guest transport bound to the
+/// conductor through the party playback gate. Disposed with its scope.
+final partyControllerProvider = Provider<PartyController>((ref) {
+  var defaultName = 'Sonata';
+  try {
+    // Prefs may be absent in unit tests; fall back silently.
+    // ignore: invalid_use_of_protected_member
+    final prefs = ref.read(prefsProvider);
+    defaultName = prefs.getString(kSonataNamePrefsKey) ?? 'Sonata';
+  } catch (_) {}
+  final controller = PartyController(
+    conductor: ref.watch(conductorProvider),
+    trackById: (id) => ref.read(trackRepositoryProvider).byId(id),
+    loadTracks: () => ref.read(trackRepositoryProvider).available(),
+    deviceName: defaultName,
+  );
+  ref.onDispose(controller.dispose);
+  return controller;
 });
 
 /// The native library channel, overridable in tests.

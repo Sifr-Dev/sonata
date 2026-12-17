@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart'
     show SharedPreferences;
 
@@ -1998,6 +1999,25 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        gap,
+        Text(
+          _tr(arabic, 'Party mode', 'وضع الحفلة'),
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 52)),
+          onPressed: () => context.push('/party'),
+          icon: const Icon(Icons.groups_rounded),
+          label: Text(_tr(arabic, 'Open party mode', 'افتح وضع الحفلة')),
+        ),
+        Text(
+          _tr(
+            arabic,
+            'Host or join a party on your Wi-Fi: shared queue, guest permissions, chat and anchor-synced playback on every device.',
+            'استضف حفلة أو انضم إليها على شبكة الواي فاي: قائمة مشتركة وصلاحيات للضيوف ودردشة وتشغيل متزامن على كل الأجهزة.',
+          ),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       ],
     );
   }
@@ -2108,9 +2128,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           playlists++;
         }
       }
-      final restoredListens = parseRestoredListens(
-        plan.sections['listens'],
-      );
+      final restoredListens = parseRestoredListens(plan.sections['listens']);
       for (final row in restoredListens) {
         await ref
             .read(listenRepositoryProvider)

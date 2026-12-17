@@ -587,6 +587,12 @@ class _Controls extends ConsumerWidget {
               icon: const Icon(Icons.bedtime_outlined),
               label: Text(_tr(arabic, 'Sleep', 'مؤقت النوم')),
             ),
+            IconButton(
+              tooltip: _tr(arabic, 'Party', 'الحفلة'),
+              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () => context.push('/party'),
+              icon: const Icon(Icons.groups_rounded),
+            ),
           ],
         ),
       ],

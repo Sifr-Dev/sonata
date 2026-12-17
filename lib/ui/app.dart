@@ -21,6 +21,7 @@ import 'home_view.dart';
 import 'library_view.dart';
 import 'lyrics_editor_view.dart';
 import 'lyrics_view.dart';
+import 'party_view.dart';
 import 'player_view.dart';
 import 'queue_view.dart';
 import 'settings_view.dart';
@@ -729,6 +730,11 @@ GoRouter buildSonataRouter({required ValueNotifier<bool> onboardingDone}) {
         path: '/sound',
         pageBuilder: (context, state) =>
             const MaterialPage<void>(child: SoundView()),
+      ),
+      GoRoute(
+        path: '/party',
+        pageBuilder: (context, state) =>
+            const MaterialPage<void>(child: PartyView()),
       ),
     ],
   );

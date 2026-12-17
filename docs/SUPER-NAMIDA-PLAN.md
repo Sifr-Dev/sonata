@@ -163,6 +163,28 @@ convention, Android TV. Gaps by wave:
    artwork fallback when uninitialized). Remaining: download
    queue+tagging polish, account.)*
 5. **Sync & Party** — LAN sync, party host (anchor+gate pattern).
+   *(party mode done 2026-12-17: pure protocol/state engine
+   (`domain/party.dart`: JSON `[type, rev, payload]`, replicated
+   `PartyState` with rev sequencing + chunked queue snapshots,
+   `PartyAnchor.positionAt`, permissions bits, roles, chat,
+   fingerprint cross-device matching), host authority
+   (`data/party/party_host.dart`: permission-gated commands,
+   add/remove/move/setQueue, auto-advance + repeat modes, kick),
+   LAN transport (`data/party/party_transport.dart`: WebSocket
+   room server/client, HTTP `/info`, UDP broadcast discovery),
+   conductor playback gate (`PartyPlaybackGate` hooks in
+   play/pause/seek/skip/repeat/start) and controller binding
+   (`data/party/party_controller.dart`: host mirrors queue/anchor,
+   guest plays only the anchored single track so the host timeline
+   stays authoritative, drift correction, sync-state classification).
+   UI `/party` (host/join, scan, manual address, live members,
+   roles/kick, permission switches, shared queue, chat) reachable
+   from Settings→Integrations and the player thumb row. 26 tests in
+   `wave32_party_test.dart`. Emulator-verified: host mode served
+   `/info` + accepted guest add/chat; guest mode joined a host-side
+   party host and followed queue/seek/pause/play/next anchors with
+   media-session playback in sync. Remaining: LAN library/playlist/
+   listen sync (between Sonata devices).)*
 6. **Exceed** — cast queue-sync, agent playlist/repair tools,
    SNBK auto-backup, TV browse expansion, stats page.
    *(agent wave-1 done 2026-12-16: skills registry (DJ/Curator/

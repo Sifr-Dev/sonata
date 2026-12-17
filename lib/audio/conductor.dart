@@ -41,6 +41,7 @@ import '../data/youtube/youtube_client.dart';
 import '../domain/audiobook.dart';
 import '../domain/context_modes.dart';
 import '../domain/output_info.dart';
+import '../domain/party.dart';
 import '../domain/track.dart';
 import 'auto_browse.dart';
 import 'engine.dart';
@@ -273,6 +274,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// Resolves a playable URL for streamed tracks while casting
   /// (injected by the cast picker; null = streams uncastable).
   Future<String?> Function(Track track)? castStreamResolver;
+
+  /// Party playback gate (Wave 5): when set, transport/queue actions
+  /// are intercepted by the active party binding.
+  PartyPlaybackGate? partyGate;
 
   bool _castPlaying = false;
 
@@ -750,6 +755,16 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     bool paused = false,
     String? origin,
   }) async {
+    final gate = partyGate;
+    if (gate != null &&
+        gate.interceptStart(
+          items,
+          initial,
+          resumeMs: resumeMs,
+          paused: paused,
+        )) {
+      return;
+    }
     if (items.isEmpty) {
       _queueGeneration++;
       tracks = [];
@@ -845,6 +860,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> play() async {
+    final gate = partyGate;
+    if (gate != null && gate.interceptPlay()) return;
     final session = castSession;
     if (session != null) {
       await session.resume();
@@ -871,6 +888,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> pause() async {
+    final gate = partyGate;
+    if (gate != null && gate.interceptPause()) return;
     final session = castSession;
     if (session != null) {
       await session.pause();
@@ -918,6 +937,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> seek(Duration position) async {
+    final gate = partyGate;
+    if (gate != null && gate.interceptSeek(position)) return;
     final clamped = position < Duration.zero ? Duration.zero : position;
     final session = castSession;
     if (session != null) {
@@ -1003,6 +1024,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> skipToNext() async {
+    final gate = partyGate;
+    if (gate != null && gate.interceptSkip(offset: 1)) return;
     if (!_hasNext) return;
     _noteTasteSkip();
     final target = index >= tracks.length - 1 ? 0 : index + 1;
@@ -1029,6 +1052,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> skipToPrevious() async {
+    final gate = partyGate;
+    if (gate != null && gate.interceptSkip(offset: -1)) return;
     if (castSession != null) {
       if ((await _castPosition()) > const Duration(seconds: 3)) {
         await seek(Duration.zero);
@@ -1063,6 +1088,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> skipToQueueItem(int index) async {
+    final gate = partyGate;
+    if (gate != null && gate.interceptSkip(index: index)) return;
     if (index < 0 || index >= tracks.length || index == this.index) return;
     _noteTasteSkip();
     if (castSession != null) {
@@ -1306,7 +1333,10 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   int get loopModeIndex => _loopModeIndex;
 
   Future<void> cycleRepeat() async {
-    _loopModeIndex = (_loopModeIndex + 1) % 3;
+    final next = (_loopModeIndex + 1) % 3;
+    final gate = partyGate;
+    if (gate != null && gate.interceptRepeat(next)) return;
+    _loopModeIndex = next;
     unawaited(prefs.setInt(kLoopModePrefsKey, _loopModeIndex));
     _publish();
     _notify();
@@ -1320,6 +1350,8 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       AudioServiceRepeatMode.one => 2,
       AudioServiceRepeatMode.group => _loopModeIndex,
     };
+    final gate = partyGate;
+    if (gate != null && gate.interceptRepeat(target)) return;
     if (target != _loopModeIndex) {
       _loopModeIndex = target;
       unawaited(prefs.setInt(kLoopModePrefsKey, _loopModeIndex));
