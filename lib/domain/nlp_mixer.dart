@@ -1,6 +1,6 @@
 /// Offline NLP mix builder: TF-IDF library index + intent parsing (EN/AR).
 ///
-/// Pure ranking logic — no I/O, no Flutter. The track model and the
+/// Pure ranking logic - no I/O, no Flutter. The track model and the
 /// [ListenAgg] history aggregate are imported from their homes
 /// (`lib/domain/track.dart`, `lib/data/db/repositories.dart`).
 ///
@@ -11,7 +11,7 @@
 ///    library (title/artist ×3, album/genre ×2, folder ×1,
 ///    `idf = log((N+1)/(df+1)) + 1`).
 /// 3. [nlpMix] applies hard filters for every constraint the user
-///    actually expressed (genre, tempo, decade, negated tokens —
+///    actually expressed (genre, tempo, decade, negated tokens -
 ///    unknown metadata never satisfies a hard filter), scores the
 ///    survivors by cosine similarity, then ranks inside relevance
 ///    bands (widened quantiles) so freshness and artist alternation
@@ -573,7 +573,7 @@ class NlpIntent {
   final int? targetMinutes;
 
   /// True when the prompt expresses a mood, genre, tempo or decade
-  /// constraint — one arm of the nlpMix signal rule.
+  /// constraint - one arm of the nlpMix signal rule.
   bool get hasConstraint =>
       moods.isNotEmpty ||
       requiredGenres.isNotEmpty ||
@@ -1114,14 +1114,14 @@ class _Scored {
 /// Scoring is cosine over [index] (rebuilt when [index] is null or its
 /// [signatureOf] does not match [tracks]). Candidates are grouped into
 /// relevance bands by widened quantiles (cuts at the 70th/45th/20th
-/// percentiles of candidate scores — wider than quartiles); selection
+/// percentiles of candidate scores - wider than quartiles); selection
 /// drains band 0, then 1, … so freshness demotion and greedy artist
 /// alternation reorder only inside a band. Within a band the primary
 /// key is `score × freshness`, ties break on freshness, then newest
 /// [Track.modifiedMs], then title/id for determinism.
 /// [targetMinutes] (or the duration parsed from the prompt, clamped to
 /// 240) is a soft budget: selection stops once the accumulated
-/// duration reaches it — the crossing track is kept. [maxResults]
+/// duration reaches it - the crossing track is kept. [maxResults]
 /// caps the length regardless.
 List<Track> nlpMix({
   required String prompt,
@@ -1261,8 +1261,8 @@ bool _passesHardFilters(Track t, NlpIntent intent, LibraryIndex idx) {
 // ---------------------------------------------------------------------------
 
 /// Local DJ queue seeded by [seed]: seed first, then the most similar
-/// tracks from [tracks] — artist match, genre overlap, BPM proximity
-/// and TF-IDF cosine to the seed — rotated by freshness (recently/heavily
+/// tracks from [tracks] - artist match, genre overlap, BPM proximity
+/// and TF-IDF cosine to the seed - rotated by freshness (recently/heavily
 /// played tracks are demoted) and greedily alternated so the same
 /// artist never plays twice in a row when an alternative exists.
 /// No track repeats; length is at most [count] (seed included).

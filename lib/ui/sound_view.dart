@@ -535,8 +535,8 @@ class _SoundViewState extends ConsumerState<SoundView> {
                   Text(
                     _tr(
                       arabic,
-                      'Headroom before the EQ boosts — lower it if loud passages clip.',
-                      'مساحة أمان قبل تعزيزات المعادل — اخفضه إذا كان الصوت العالي مشوّهاً.',
+                      'Headroom before the EQ boosts - lower it if loud passages clip.',
+                      'مساحة أمان قبل تعزيزات المعادل - اخفضه إذا كان الصوت العالي مشوّهاً.',
                     ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -885,7 +885,7 @@ class _SoundViewState extends ConsumerState<SoundView> {
                                   ? mapped
                                   : null;
                             }(),
-                            hint: const Text('—'),
+                            hint: const Text('-'),
                             items: [
                               DropdownMenuItem<String?>(
                                 value: null,

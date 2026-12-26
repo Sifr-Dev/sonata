@@ -1,4 +1,4 @@
-/// Circular thumb control center — the centerpiece of the rebuilt
+/// Circular thumb control center - the centerpiece of the rebuilt
 /// one-handed front-end.
 ///
 /// An iPod-click-wheel-inspired pad: center button = play/pause,

@@ -4,27 +4,27 @@
 /// with per-track listen aggregates ([HomeMixInput.listens], keyed by
 /// track id; values are the `ListenAgg` type from
 /// `lib/data/db/repositories.dart`, carrying `trackId`, `count`,
-/// `seconds`, `lastMs` and `firstMs` — the map key/`Track.id` is the join
+/// `seconds`, `lastMs` and `firstMs` - the map key/`Track.id` is the join
 /// key and `firstMs` is not used by any generator) and the favourites set
 /// ([HomeMixInput.favouriteIds]).
 ///
 /// Rules (all "silent for Nd" comparisons are strict `>`: a track silent
 /// for exactly Nd is excluded; all hours are UTC hours of day):
 ///
-/// * `now-ago` — played at least once (`count >= 1`) and the UTC hour of
+/// * `now-ago` - played at least once (`count >= 1`) and the UTC hour of
 ///   `lastMs` is within a circular ±1h of the UTC hour of `nowMs`
 ///   (e.g. at 00:xx, hours 23, 0 and 1 qualify). Order: `lastMs` desc.
-/// * `lost-memories` — played before (`count >= 1`), favourite or
+/// * `lost-memories` - played before (`count >= 1`), favourite or
 ///   `count >= 3`, and silent for > 180 days. Order: `lastMs` asc.
-/// * `underrated` — `2 <= count <= 5` and (favourite or average play time
+/// * `underrated` - `2 <= count <= 5` and (favourite or average play time
 ///   at least 120s, compared in integers as `seconds >= 120 * count`).
 ///   Order: `seconds` desc.
-/// * `hour-companions` — candidate tracks (in the collection with an
+/// * `hour-companions` - candidate tracks (in the collection with an
 ///   aggregate) vote with their play `count` for the UTC hour of their
 ///   `lastMs`; the peak hour (ties go to the smallest hour) wins and only
 ///   candidates whose `lastMs` falls in that exact hour are kept.
 ///   Order: `count` desc, then `lastMs` desc.
-/// * `rediscover` — `count >= 2` and silent for > 90 days.
+/// * `rediscover` - `count >= 2` and silent for > 90 days.
 ///   Order: `count` desc, then `seconds` desc.
 ///
 /// Every ordering ends with a deterministic title (case-insensitive) then

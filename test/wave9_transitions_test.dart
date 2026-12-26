@@ -396,7 +396,7 @@ void main() {
 
       expect(engine.seekToNextCalls, hasLength(1));
       expect(conductor.index, 1);
-      // At most the post-cut sound flush at unity — never a ramp.
+      // At most the post-cut sound flush at unity - never a ramp.
       expect(engine.volumes, everyElement(closeTo(1.0, 1e-9)));
     });
 

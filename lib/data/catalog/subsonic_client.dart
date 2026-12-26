@@ -2,13 +2,13 @@
 /// `search3` song search and `ping` connection tests against the
 /// user's own server.
 ///
-/// Auth is the stateless OpenSubsonic token scheme —
+/// Auth is the stateless OpenSubsonic token scheme -
 /// `t = md5(password + salt)` with the fixed salt `sonata2026`, the
 /// same salt the pre-rebuild app used (the scheme is stateless, so
 /// any salt works; keeping it preserves continuity). Because auth
 /// rides in the query string, track URLs are fully baked at parse
 /// time: `Track.url` is an authed `stream.view` URL and `Track.art`
-/// an authed `getCoverArt.view` URL, exactly like the previous app —
+/// an authed `getCoverArt.view` URL, exactly like the previous app -
 /// playback needs no resolver round-trip for server tracks.
 ///
 /// `getPlaylists`/`getPlaylist` are deliberately not wired yet
@@ -61,7 +61,7 @@ class SubsonicStore {
   static Future<void> _defaultDelete(String key) => _secure.delete(key: key);
 
   /// The stored config, or null when nothing usable is stored (empty
-  /// URL or user) — the shape the catalog/scrobble `loadServer`
+  /// URL or user) - the shape the catalog/scrobble `loadServer`
   /// loaders expect.
   Future<ServerConfig?> read() async {
     final serverUrl = await _read(_urlKey) ?? '';
@@ -209,7 +209,7 @@ List<Track> parseSubsonicSearch3(Object? body, ServerConfig config) {
 }
 
 /// Raw song-row count in a `search3` body (before id filtering), for
-/// page advancement. Returns 0 on any shape surprise — the parser
+/// page advancement. Returns 0 on any shape surprise - the parser
 /// has already validated the envelope before this is consulted.
 int _rawSongCount(Object? body) {
   if (body is! Map) return 0;
@@ -291,7 +291,7 @@ class SubsonicClient {
 ///
 /// [serverTrackId] may carry the Sonata `server:` id prefix; it is
 /// stripped defensively. True iff the envelope status is `ok`; false
-/// on any failure — this never throws (best-effort by design).
+/// on any failure - this never throws (best-effort by design).
 Future<bool> scrobbleSubsonic(
   Dio http,
   ServerConfig cfg,

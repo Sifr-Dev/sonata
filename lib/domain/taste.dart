@@ -35,7 +35,7 @@
 /// manual skips (played <10s or <25% of the track) and persisted in
 /// prefs (`taste.skips.v1`); Home passes them via
 /// `Conductor.tasteSkips()`. Each skip damps the track's score by
-/// `1 + log1p(skips)` — a mild signal, never a hard exclusion.
+/// `1 + log1p(skips)` - a mild signal, never a hard exclusion.
 ///
 /// v2 candidates (not in v1): embedding/neighbour affinity in place of
 /// (or alongside) genre/artist buckets, completion ratio from
@@ -348,7 +348,7 @@ double _weightFor(Map<String, double> weights, String rawName) {
 
 /// Folded-ratio tempo closeness in 0..1: the bpm/avg ratio is folded
 /// by powers of two into [1/√2, √2] (so double/half time match), then
-/// mapped linearly from `log(ratio)` — 1.0 at equality, 0 at the fold
+/// mapped linearly from `log(ratio)` - 1.0 at equality, 0 at the fold
 /// boundary. Unknown bpm/avg gives 0.
 double _tempoMatch(int bpm, double avgBpm) {
   if (bpm <= 0 || avgBpm <= 0) return 0;
@@ -447,13 +447,13 @@ scoreTrackForTasteDetailed(
 /// [scoreTrackForTaste]; empty profiles (`playsTotal == 0`, e.g. no
 /// listens) yield `[]`. A track qualifies when its score is at least
 /// [kTasteShelfMinScore] **and** there is taste evidence for it: a
-/// genre/artist affinity above 0, or it was played before — unplayed
+/// genre/artist affinity above 0, or it was played before - unplayed
 /// tracks therefore enter only through genre/artist discovery, never
 /// on tempo/novelty alone. Unplayed tracks are included (discovery)
 /// subject to the share cap below.
 ///
 /// Ordering is score descending, then title (case-insensitive), then
-/// id — a total order, so output is deterministic in any input order.
+/// id - a total order, so output is deterministic in any input order.
 ///
 /// Unplayed-share cap: when `noveltyAppetite` is below
 /// [kTasteNoveltyShelfThreshold], unplayed tracks are capped at

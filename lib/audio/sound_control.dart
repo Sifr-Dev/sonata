@@ -232,7 +232,7 @@ class SoundSettings {
 
 // -- SoundOverrides -------------------------------------------------------------
 
-/// Nullable per-field overrides. A null field means "inherit" — this is
+/// Nullable per-field overrides. A null field means "inherit" - this is
 /// what makes per-item sound a delta over the global instead of a copy.
 class SoundOverrides {
   const SoundOverrides({

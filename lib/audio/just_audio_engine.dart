@@ -4,7 +4,7 @@
 /// the concatenating type is `ConcatenatingSource` (not
 /// `ConcatenatingAudioSource`); every leaf source is created via
 /// `AudioVideoSource.uri`; `AudioPlayer.shuffle()` is never called (it
-/// throws on device — queue shuffle belongs to the Conductor). Platform
+/// throws on device - queue shuffle belongs to the Conductor). Platform
 /// exceptions propagate; wrapping is the Conductor's job.
 library;
 

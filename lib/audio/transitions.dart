@@ -4,15 +4,15 @@
 /// transition pattern on Sonata's single-engine crossfade (see
 /// `conductor.dart`):
 ///
-/// * [TransitionMode.none] — hard cut, no ramp.
-/// * [TransitionMode.fadeInOut] — fade the outgoing track out, skip,
+/// * [TransitionMode.none] - hard cut, no ramp.
+/// * [TransitionMode.fadeInOut] - fade the outgoing track out, skip,
 ///   fade the incoming track in (the v1 single-engine behavior).
-/// * [TransitionMode.overlap] — *requested* dual-engine overlap.
+/// * [TransitionMode.overlap] - *requested* dual-engine overlap.
 ///   Sonata has no second engine today, so the conductor maps this
 ///   behaviorally to [TransitionMode.fadeInOut] (see
 ///   [TransitionSpec.effectiveMode]); the requested mode is preserved
 ///   on the spec so a future dual-engine wave can honor it.
-/// * [TransitionMode.smooth] — equal-power-ish smooth fade: in this
+/// * [TransitionMode.smooth] - equal-power-ish smooth fade: in this
 ///   sequential single-engine engine it defaults both ramps to the
 ///   [TransitionCurve.sCurve] easing unless a rule picks curves.
 ///
@@ -44,8 +44,8 @@ enum TransitionCurve { linear, exp, log, sCurve }
 /// maps `0 → 0` and `1 → 1` monotonically:
 ///
 /// * linear: `t`
-/// * exp: `t²` (via [math.pow]) — slow start, fast finish
-/// * log: `sqrt(t)` (via [math.pow]) — fast start, slow finish
+/// * exp: `t²` (via [math.pow]) - slow start, fast finish
+/// * log: `sqrt(t)` (via [math.pow]) - fast start, slow finish
 /// * sCurve: smoothstep `3t² − 2t³` (midpoint exactly 0.5)
 double curveValue(TransitionCurve curve, double t) {
   if (t.isNaN) return 0;

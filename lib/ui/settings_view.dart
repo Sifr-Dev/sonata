@@ -1,4 +1,4 @@
-/// Rebuilt Settings: hub + dedicated per-feature pages (Phase 2
+/// Rebuilt Settings: hub + dedicated per-feature pages (Stage 2
 /// architecture, fresh implementation). Search filters sections
 /// inline when a query is present.
 library;
@@ -374,7 +374,7 @@ String backupErrorText(Object error, {required bool arabic}) {
 String _tr(bool arabic, String en, String ar) => arabic ? ar : en;
 
 /// The profile a preset button applies (name/locale preserved by
-/// construction — they live outside the profile).
+/// construction - they live outside the profile).
 SonataProfile settingsPresetProfile(String name) => SonataProfile.preset(name);
 
 String ytAudioQualityLabel(YtAudioQuality q, {required bool arabic}) =>
@@ -1519,8 +1519,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _notice(
       _tr(
         arabic,
-        'Filters saved — library rescanned',
-        'حُفظت المرشحات — أُعيد مسح المكتبة',
+        'Filters saved - library rescanned',
+        'حُفظت المرشحات - أُعيد مسح المكتبة',
       ),
     );
   }

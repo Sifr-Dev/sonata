@@ -1,4 +1,4 @@
-// Wave 31: SNBK backup restore — tolerant purely-parsed sections and
+// Wave 31: SNBK backup restore - tolerant purely-parsed sections and
 // Drift persistence for listens aggregates + lyrics.
 
 import 'package:drift/native.dart';

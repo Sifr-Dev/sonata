@@ -91,7 +91,7 @@ class Track {
 
   /// Derived from the [id] prefix:
   /// `youtube:` → youtube, `server:` → server (this includes the
-  /// `server:jellyfin:<id>` convention — a bare `jellyfin:` prefix is NOT
+  /// `server:jellyfin:<id>` convention - a bare `jellyfin:` prefix is NOT
   /// used), `radio:` → radio, `archive:` → archive, anything else → device.
   TrackSource get source {
     if (id.startsWith('youtube:')) return TrackSource.youtube;
@@ -242,7 +242,7 @@ class Track {
   ]);
 
   @override
-  String toString() => 'Track($id, "$title" — $artist)';
+  String toString() => 'Track($id, "$title" - $artist)';
 
   /// Tolerant JSON decode: missing keys default, numbers may arrive as
   /// strings/doubles, `durationMs`/`track`/`modified`/`size` are accepted
@@ -330,7 +330,7 @@ class Track {
 
   /// Device (MediaStore scan) row.
   ///
-  /// Channel contract — the `sonata/library` MethodChannel `scan` call
+  /// Channel contract - the `sonata/library` MethodChannel `scan` call
   /// returns a list of maps; each map is converted to
   /// `Map<String, Object?>` and passed here. Keys and expected types
   /// (any key may be absent or null; numeric strings are tolerated):

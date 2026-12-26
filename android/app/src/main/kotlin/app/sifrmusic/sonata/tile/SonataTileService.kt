@@ -18,7 +18,7 @@ import app.sifrmusic.sonata.MainActivity
  * `Conductor._publishHomeWidget` on every publish), so the tile is
  * fresh whenever the QS panel opens ([onStartListening]) without a
  * live subscription. A tap forwards `widget_action=play_pause`
- * through [MainActivity]'s existing bridge to the Dart Conductor —
+ * through [MainActivity]'s existing bridge to the Dart Conductor -
  * the exact path the home widget's play/pause button uses.
  */
 class SonataTileService : TileService() {

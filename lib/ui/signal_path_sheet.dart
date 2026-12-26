@@ -1,4 +1,4 @@
-/// Signal-path sheet: how the current track is being played —
+/// Signal-path sheet: how the current track is being played -
 /// source, container, bitrate/sample-rate as tagged, output
 /// device format (native probe), and the active sound chain.
 library;
@@ -26,32 +26,32 @@ List<({String label, String value})> signalPathRows({
   double preampDb = 0,
   int playPauseFadeMs = 0,
 }) {
-  String dash(String v) => v.isEmpty ? '—' : v;
+  String dash(String v) => v.isEmpty ? '-' : v;
   final source = switch (track?.source) {
     TrackSource.device => _tr(arabic, 'Device file', 'ملف على الجهاز'),
     TrackSource.youtube => _tr(arabic, 'YouTube Music', 'يوتيوب ميوزك'),
     TrackSource.server => _tr(arabic, 'Server stream', 'بث الخادم'),
     TrackSource.radio => _tr(arabic, 'Radio stream', 'بث إذاعي'),
     TrackSource.archive => _tr(arabic, 'Internet Archive', 'أرشيف الإنترنت'),
-    null => '—',
+    null => '-',
   };
   final bitrate = track == null
-      ? '—'
+      ? '-'
       : track.bitrate > 0
       ? '${track.bitrate} kbps'
       : track.source == TrackSource.youtube
       ? _tr(arabic, 'Adaptive (quality setting)', 'تكيّفي (وفق إعداد الجودة)')
-      : '—';
+      : '-';
   final sampleRate = (track != null && track.sampleRate > 0)
       ? '${track.sampleRate} Hz'
-      : '—';
+      : '-';
   final duration = track == null
-      ? '—'
+      ? '-'
       : track.isLive
       ? _tr(arabic, 'Live', 'مباشر')
       : track.ms > 0
       ? clockMs(track.ms)
-      : '—';
+      : '-';
   final deviceName =
       output?.deviceName ?? output?.type ?? _tr(arabic, 'Unknown', 'غير معروف');
   return [

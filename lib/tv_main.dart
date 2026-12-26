@@ -4,7 +4,7 @@
 /// `TvActivity` extends `AudioServiceActivity` and overrides ONLY
 /// `getInitialRoute()` → `"/tv"`. audio_service rejects any engine
 /// other than the shared cached engine, so the TV activity must NOT
-/// supply its own engine (`provideFlutterEngine`) — instead the shared
+/// supply its own engine (`provideFlutterEngine`) - instead the shared
 /// engine boots `main()`, whose first check after binding init is
 /// `defaultRouteName == '/tv'` → [runTvApp]. Cold launch from the TV
 /// launcher therefore lands here; if the process is already alive,
@@ -78,7 +78,7 @@ class TvAlbum {
   Track get coverTrack => tracks.first;
 
   @override
-  String toString() => 'TvAlbum("$name" — $artist, ${tracks.length} tracks)';
+  String toString() => 'TvAlbum("$name" - $artist, ${tracks.length} tracks)';
 }
 
 /// Grid column count for a TV surface [width] logical px (pure):
@@ -239,7 +239,7 @@ Future<void> runTvApp() async {
   }
 
   // Restore the persisted session queue paused (main() does not do
-  // this today — see the file header).
+  // this today - see the file header).
   await conductor.restore();
   wireAudioRouteChannel(conductor);
 

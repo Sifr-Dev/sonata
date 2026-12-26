@@ -1,4 +1,4 @@
-/// DLNA (UPnP AVTransport) casting, v1 — pure Dart, `dart:io` only.
+/// DLNA (UPnP AVTransport) casting, v1 - pure Dart, `dart:io` only.
 ///
 /// Discovery is SSDP: an M-SEARCH pass for
 /// `urn:schemas-upnp-org:device:MediaRenderer:1` to
@@ -18,7 +18,7 @@
 /// IGMP snooping misconfiguration can still block delivery.
 ///
 /// Casting of device (local file) tracks serves the file from a
-/// local LAN HTTP server ([CastFileServer], Range-capable) — see
+/// local LAN HTTP server ([CastFileServer], Range-capable) - see
 /// [DlnaCastSession.playLocalTrack]. `content://`-only tracks with
 /// no backing file path cannot be served and are rejected.
 library;
@@ -100,7 +100,7 @@ class DlnaDevice {
   final String deviceType;
 
   /// Absolute AVTransport control URL, resolved from the description
-  /// XML's `controlURL` (+ `URLBase`). Null when unknown — SOAP calls
+  /// XML's `controlURL` (+ `URLBase`). Null when unknown - SOAP calls
   /// then fail with a [DlnaException].
   final Uri? controlUrl;
 
@@ -294,8 +294,8 @@ Duration parseDlnaDuration(String? text) {
 /// DIDL-Lite metadata for [track] describing [trackUrl] (defaults to
 /// the track's own http(s) URL / [Track.uri]).
 ///
-/// v1 always advertises `audio/*` in the res `protocolInfo` — even
-/// for video-ish tracks — and a `0:00:00`/track-derived duration
+/// v1 always advertises `audio/*` in the res `protocolInfo` - even
+/// for video-ish tracks - and a `0:00:00`/track-derived duration
 /// attribute when [Track.ms] is known. Pure and testable.
 String didLMetadata(Track track, {String? trackUrl}) {
   final url =
@@ -345,7 +345,7 @@ Future<String?> resolveCastUrl(
 }) async {
   switch (track.source) {
     case TrackSource.device:
-      // Local file / content:// — unreachable from a LAN renderer
+      // Local file / content:// - unreachable from a LAN renderer
       // until the local-HTTP-serving wave lands.
       return null;
     case TrackSource.youtube:
@@ -463,7 +463,7 @@ class DlnaClient {
   /// search, and collects unicast replies + NOTIFY advertisements
   /// for [window]. When [acceptAnySt] is false, datagrams whose
   /// ST/NT does not contain "MediaRenderer" are dropped (targeted
-  /// pass); when true, any type is accepted (ssdp:all fallback —
+  /// pass); when true, any type is accepted (ssdp:all fallback -
   /// filtered later by description).
   Future<Map<String, ({Uri location, String st})>> _ssdpCollect(
     String st,
@@ -537,7 +537,7 @@ class DlnaClient {
     Duration timeout = const Duration(seconds: 4),
   }) async {
     // Pass 1: targeted MediaRenderer search. Pass 2 (only when the
-    // first finds nothing): ssdp:all — many renderers ignore the
+    // first finds nothing): ssdp:all - many renderers ignore the
     // device-type ST or only answer rootdevice searches; their
     // descriptions are then filtered to actual MediaRenderers (or
     // anything advertising AVTransport) below.
@@ -580,7 +580,7 @@ class DlnaClient {
           ),
         );
       } catch (_) {
-        // Keep the device visible (no control URL — SOAP will fail
+        // Keep the device visible (no control URL - SOAP will fail
         // cleanly) rather than dropping a discovered renderer.
         devices.add(
           DlnaDevice(
@@ -600,7 +600,7 @@ class DlnaClient {
     final url = device.controlUrl;
     if (url == null) {
       throw DlnaException(
-        'No AVTransport control URL for ${device.name} — cannot cast',
+        'No AVTransport control URL for ${device.name} - cannot cast',
       );
     }
     return url;
@@ -664,7 +664,7 @@ class DlnaClient {
   );
 
   /// `GetPositionInfo` + `GetTransportInfo`: current position,
-  /// track duration and transport state (e.g. `PLAYING`) — all
+  /// track duration and transport state (e.g. `PLAYING`) - all
   /// best-effort parsed (unknown values degrade to zero/`''`).
   Future<({Duration position, Duration duration, String state})> getPosition(
     DlnaDevice device,
@@ -744,7 +744,7 @@ class DlnaCastSession implements CastSession {
   /// Sets [trackUrl] (with DIDL-Lite metadata built from [track])
   /// on the renderer and starts playback. When [startAt] is given
   /// (and positive), the renderer is seeked there between
-  /// SetAVTransportURI and Play — the cast-start handoff, so the
+  /// SetAVTransportURI and Play - the cast-start handoff, so the
   /// renderer picks up at the local playback position instead of
   /// restarting the track. The session only records the track
   /// after all SOAP calls succeed.

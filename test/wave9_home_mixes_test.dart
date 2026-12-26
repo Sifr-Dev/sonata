@@ -1,5 +1,5 @@
 // Wave 9 (Home mixes): pure-Dart generator tests for
-// lib/domain/home_mixes.dart. Fixed `nowMs` fixtures only — all instants
+// lib/domain/home_mixes.dart. Fixed `nowMs` fixtures only - all instants
 // are built with DateTime.utc so the UTC-hour rules are deterministic in
 // any host timezone. Strict-boundary cases sit exactly on the threshold
 // (silent exactly 180d/90d, average exactly 120s/play, hour distance
@@ -12,7 +12,7 @@ import 'package:sonata/domain/track.dart';
 
 const int _dayMs = 86400000;
 
-/// 2026-06-15 12:30 UTC (hour 12) — the default "now" for most fixtures.
+/// 2026-06-15 12:30 UTC (hour 12) - the default "now" for most fixtures.
 final int _now = DateTime.utc(2026, 6, 15, 12, 30).millisecondsSinceEpoch;
 
 /// Epoch ms for [hour]:15 UTC, [days] before 2026-06-15.
@@ -81,7 +81,7 @@ void main() {
       final rLowSec = _t('rLowSec');
       final rHighCount = _t('rHighCount');
       final rMidSec = _t('rMidSec');
-      // hour-companions group (count 10 each, hour 8 — bucket 30 wins).
+      // hour-companions group (count 10 each, hour 8 - bucket 30 wins).
       final h1 = _t('h1');
       final h2 = _t('h2');
       final h3 = _t('h3');
@@ -180,8 +180,8 @@ void main() {
       final b = _t('b'); // hour 0, newest
       final a = _t('a'); // hour 23, previous day
       final c = _t('c'); // hour 1, previous day
-      final d22 = _t('d22'); // hour 22 — circular distance 2
-      final e2 = _t('e2'); // hour 2 — circular distance 2
+      final d22 = _t('d22'); // hour 22 - circular distance 2
+      final e2 = _t('e2'); // hour 2 - circular distance 2
       final zero = _t('zero'); // hour 0 but count 0
 
       final mixes = buildHomeMixes(
@@ -338,7 +338,7 @@ void main() {
             's1': _agg('s1', count: 2, lastMs: _daysAgoAtHour(3, 5)),
             's2': _agg('s2', count: 2, lastMs: _daysAgoAtHour(2, 5)),
             's3': _agg('s3', count: 2, lastMs: _daysAgoAtHour(1, 5)),
-            // Hour 14 bucket: 3 + 3 = 6 — tied, loses to smaller hour 5.
+            // Hour 14 bucket: 3 + 3 = 6 - tied, loses to smaller hour 5.
             't1': _agg('t1', count: 3, lastMs: _daysAgoAtHour(1, 14)),
             't2': _agg('t2', count: 3, lastMs: _daysAgoAtHour(2, 14)),
           },

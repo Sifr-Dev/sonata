@@ -790,7 +790,7 @@ class PartyController extends ChangeNotifier implements PartyPlaybackGate {
     // Host: mirror all resolvable party entries into the local queue
     // so the host engine's natural auto-advance can drive the party.
     // Guest: the host anchor is fully authoritative, so play ONLY the
-    // anchored track — the local engine must never auto-advance to a
+    // anchored track - the local engine must never auto-advance to a
     // guessed "next" track ahead of the host timeline.
     final isGuest = _mode == PartyMode.guest;
     final localTracks = <Track>[];
@@ -984,7 +984,7 @@ class PartyController extends ChangeNotifier implements PartyPlaybackGate {
 
   String _friendlyError(Object e) {
     if (e is SocketException) {
-      return 'Could not reach the party host — check the address and Wi-Fi';
+      return 'Could not reach the party host - check the address and Wi-Fi';
     }
     if (e is TimeoutException) {
       return 'Timed out reaching the party host';

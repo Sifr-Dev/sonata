@@ -1,4 +1,4 @@
-/// Animated album-cover lookup — the local "Flamingo-style" convention.
+/// Animated album-cover lookup - the local "Flamingo-style" convention.
 ///
 /// A user who wants a motion cover for an album simply drops an `.mp4`
 /// next to the music; no database row, settings entry, or rescan is
@@ -6,9 +6,9 @@
 /// containing [Track.path]), album `A`, and [Track.folder] `F`, the
 /// candidates in priority order are:
 ///
-/// 1. `D/anim/<sanitized A>.mp4` — the album's animated cover.
-/// 2. `D/anim/<sanitized A>.tall.mp4` — portrait cut of the same cover.
-/// 3. `F/anim/cover.mp4` — any track in the folder uses this generic
+/// 1. `D/anim/<sanitized A>.mp4` - the album's animated cover.
+/// 2. `D/anim/<sanitized A>.tall.mp4` - portrait cut of the same cover.
+/// 3. `F/anim/cover.mp4` - any track in the folder uses this generic
 ///    cover; it does not depend on the album name, so it is still
 ///    offered when the album is empty/unknown.
 ///
@@ -170,7 +170,7 @@ List<String> animatedCoverCandidates(Track t, {bool portrait = false}) {
 ///
 /// [portrait] must be supplied by the caller (the player knows its
 /// layout): portrait immersive players prefer the `.tall.mp4` cut.
-/// Uses synchronous `File.existsSync` — see the file header for why
+/// Uses synchronous `File.existsSync` - see the file header for why
 /// that is acceptable on the player-open path. Unreadable paths are
 /// treated as absent and the search continues; this never throws.
 String? animatedCoverPathFor(Track t, {required bool portrait}) {

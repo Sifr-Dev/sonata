@@ -424,11 +424,11 @@ class SonataTokens extends ThemeExtension<SonataTokens> {
       'artworkRadius: $artworkRadius, listTileHeight: $listTileHeight)';
 }
 
-/// Material 3 emphasized easing: `(0.05, 0.7, 0.1, 1.0)` — elements
+/// Material 3 emphasized easing: `(0.05, 0.7, 0.1, 1.0)` - elements
 /// entering the screen decelerate hard from the emphasized path.
 const Cubic kSonataCurveEmphasizedDecelerate = Cubic(0.05, 0.7, 0.1, 1.0);
 
-/// Material 3 emphasized acceleration: `(0.3, 0.0, 0.8, 0.15)` — elements
+/// Material 3 emphasized acceleration: `(0.3, 0.0, 0.8, 0.15)` - elements
 /// leaving the screen accelerate along the emphasized path.
 const Cubic kSonataCurveEmphasizedAccelerate = Cubic(0.3, 0.0, 0.8, 0.15);
 
@@ -438,10 +438,10 @@ const Cubic kSonataCurveEmphasized = Cubic(0.2, 0.0, 0.0, 1.0);
 /// Material 3 standard easing: `(0.4, 0, 0.2, 1)` (≈ `fastOutSlowIn`).
 const Cubic kSonataCurveStandard = Cubic(0.4, 0.0, 0.2, 1.0);
 
-/// Material 3 standard decelerate: `(0, 0, 0, 1)` — entering elements.
+/// Material 3 standard decelerate: `(0, 0, 0, 1)` - entering elements.
 const Cubic kSonataCurveStandardDecelerate = Cubic(0.0, 0.0, 0.0, 1.0);
 
-/// Material 3 standard accelerate: `(0.3, 0, 1, 1)` — leaving elements.
+/// Material 3 standard accelerate: `(0.3, 0, 1, 1)` - leaving elements.
 const Cubic kSonataCurveStandardAccelerate = Cubic(0.3, 0.0, 1.0, 1.0);
 
 /// M3 duration tokens used by Sonata's UI.

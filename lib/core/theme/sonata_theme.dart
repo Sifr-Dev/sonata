@@ -23,17 +23,17 @@
 ///
 /// Note: Flutter 3.50's `TextTheme.apply` no longer accepts a
 /// `fontWeightDelta`, so *emphasized* is applied per-style through
-/// `TextStyle.apply(fontWeightDelta: 1)` — the same +100 weight step the
+/// `TextStyle.apply(fontWeightDelta: 1)` - the same +100 weight step the
 /// removed parameter performed. [interfaceScale] (profile
 /// `type.interfaceScale`, 0.9..1.2) is applied on top as a font-size
 /// factor; apps may alternatively drive it with `MediaQuery`'s
-/// `textScaler` and leave the factory default of 1.0 — pick one, not both.
+/// `textScaler` and leave the factory default of 1.0 - pick one, not both.
 ///
 /// ## Arabic
 ///
 /// Callers rendering Arabic should wrap the resulting text theme with
-/// [applyArabicTextFixes] (letter-spacing zeroed — Arabic script must not
-/// be letter-spaced — and line height +0.15). A `letterSpacingDelta` cannot
+/// [applyArabicTextFixes] (letter-spacing zeroed - Arabic script must not
+/// be letter-spaced - and line height +0.15). A `letterSpacingDelta` cannot
 /// *zero* unknown per-style values, hence the explicit per-style mapping.
 /// Pair it with a font family that covers Arabic (e.g. the `noto`
 /// preference mapped to `Noto Sans` + fallback by the caller).
@@ -205,7 +205,7 @@ ThemeData buildSonataTheme({
 
   // Typography.black/white carry colour only (null font sizes by design;
   // MaterialApp merges script geometry at localisation time), so merge the
-  // englishLike2021 geometry in here — otherwise fontSizeFactor/Delta
+  // englishLike2021 geometry in here - otherwise fontSizeFactor/Delta
   // application below has no sizes to scale. Scheme-tied colours from
   // material2021(colorScheme:) keep on-surface tints.
   final typography = Typography.material2021(colorScheme: scheme);

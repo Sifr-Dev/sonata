@@ -3,7 +3,7 @@
 /// Clients throw a [Failure] *value* (not an exception type) so UI code
 /// can switch on a small, stable vocabulary and show one honest message
 /// per case. [problem] is the single mapping from transport errors to
-/// that vocabulary — same semantics as the pre-rebuild app
+/// that vocabulary - same semantics as the pre-rebuild app
 /// (`archive-v0.9.7-wip`): connection failures are [Failure.offline],
 /// timeouts are [Failure.timeout], HTTP 401/403 [Failure.access],
 /// 404 [Failure.missing], 429 [Failure.limit], everything else from

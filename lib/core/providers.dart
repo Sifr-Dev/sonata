@@ -6,7 +6,7 @@
 /// constructing a second database / conductor.
 ///
 /// Persistence keys (SharedPreferences):
-/// * profile: [kSonataProfilePrefsKey] — JSON string of the flat dotted
+/// * profile: [kSonataProfilePrefsKey] - JSON string of the flat dotted
 ///   map from `SonataProfile.toJson()` (legacy tolerant via
 ///   `SonataProfile.fromJson`).
 /// * name: [kSonataNamePrefsKey] (`'name'`)
@@ -16,13 +16,13 @@
 ///
 /// Native `sonata/library` MethodChannel contracts (implemented by the
 /// Kotlin agent to match this file):
-/// * `artwork` — args `{'id': String, 'size': int}` → `Uint8List?`
+/// * `artwork` - args `{'id': String, 'size': int}` → `Uint8List?`
 ///   (raw bytes); null when the track has no artwork.
-/// * `waveform` — args `{'id': String}` → `List<double>`/`List<num>` of
+/// * `waveform` - args `{'id': String}` → `List<double>`/`List<num>` of
 ///   peak amplitudes; null/empty when unavailable.
-/// * `scan` — no args → `List<Map>` of MediaStore rows, each converted
+/// * `scan` - no args → `List<Map>` of MediaStore rows, each converted
 ///   with `Track.deviceRow` (see `lib/domain/track.dart` for the keys).
-/// * `mediaGeneration` — no args → int/String generation token that
+/// * `mediaGeneration` - no args → int/String generation token that
 ///   changes whenever the MediaStore library changes.
 ///
 /// The `Conductor` type comes from `lib/audio/conductor.dart` (parallel

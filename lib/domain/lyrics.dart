@@ -93,7 +93,7 @@ class SyncedLine {
   final List<LyricWord> words;
 
   /// Translated text paired with this line, when the body carries one
-  /// (a `[tr:]` row, or a duplicate-timestamp row — see
+  /// (a `[tr:]` row, or a duplicate-timestamp row - see
   /// [parseEnhancedLrc]).
   final String? translation;
 
@@ -321,7 +321,7 @@ List<SyncedLine> _assemble(List<_Slot> slots) {
 /// Parses an enhanced-LRC body into synced lines.
 ///
 /// Handled, in order per row:
-/// * `[mm:ss.xx]` line timestamps — several stamps on one row yield one
+/// * `[mm:ss.xx]` line timestamps - several stamps on one row yield one
 ///   entry per stamp (standard LRC "repeat this line" semantics);
 /// * `<mm:ss.xx>word` word tags inside the row;
 /// * `[bg:]` backing-vocal rows; `v1:`/`v2:` duet prefixes (before or

@@ -1,5 +1,5 @@
 /// Chromecast casting: DNS-SD discovery (`_googlecast._tcp`) +
-/// CASTV2 media sessions over TLS — pure Dart, `dart:io` only
+/// CASTV2 media sessions over TLS - pure Dart, `dart:io` only
 /// (wire codec in `castv2.dart`).
 ///
 /// Discovery is hand-rolled mDNS: a PTR query for
@@ -414,7 +414,7 @@ class _SecureCastTransport implements CastTransport {
 Future<CastTransport> _secureConnector(String host, int port) async {
   // Receiver certificates are self-signed; a cast sender must accept
   // them (the channel is authenticated by the pairing ceremony, not
-  // the cert chain) — same posture as every open-source sender.
+  // the cert chain) - same posture as every open-source sender.
   final socket = await SecureSocket.connect(
     host,
     port,
@@ -425,7 +425,7 @@ Future<CastTransport> _secureConnector(String host, int port) async {
 
 /// Content type for a LOAD media descriptor, from the URL path
 /// extension (query strings stripped). Stream URLs with no usable
-/// extension default to `audio/mpeg` — receivers sniff the actual
+/// extension default to `audio/mpeg` - receivers sniff the actual
 /// stream regardless.
 String chromecastContentTypeFor(String url) {
   final path = (Uri.tryParse(url)?.path ?? url).toLowerCase();

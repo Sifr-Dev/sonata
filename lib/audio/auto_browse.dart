@@ -1,14 +1,14 @@
 /// Android Auto browse tree + track lookup helpers for the Conductor.
 ///
-/// Node ids (stable — Android Auto caches them):
+/// Node ids (stable - Android Auto caches them):
 ///
-/// * `''` / `'root'` — folders: Recently played, Favourites, All device
+/// * `''` / `'root'` - folders: Recently played, Favourites, All device
 ///   music, then one folder per playlist (`list:<name>`, the live
 ///   session list excluded; Favourites duplicates the likes shelf
 ///   node, so the `♥` list is not repeated as a shelf).
-/// * `'recent'` / `'fav'` / `'device'` / `'list:<name>'` — playable
+/// * `'recent'` / `'fav'` / `'device'` / `'list:<name>'` - playable
 ///   track items.
-/// * anything else — a track id; browses to itself when resolvable.
+/// * anything else - a track id; browses to itself when resolvable.
 ///
 /// Playable items carry the [Track.id] as their media id, so
 /// `playFromMediaId` resolves through [AutoBrowse.findTrack] (direct
@@ -169,7 +169,7 @@ class AutoBrowse {
   ///    `server:…`, `radio:…`, `archive:…` ids all hit here);
   /// 2. playlist entries (every list except the live session);
   /// 3. the available library;
-  /// 4. FTS song search — first hit wins (only reached when every
+  /// 4. FTS song search - first hit wins (only reached when every
   ///    exact lookup missed, e.g. a bare title-ish media id).
   Future<Track?> findTrack(String id) async {
     final query = id.trim();

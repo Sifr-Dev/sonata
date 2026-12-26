@@ -149,7 +149,7 @@ int? bpmForCadence(String cadenceLabel) {
 /// `bpmCompatible` name from that module is hidden on import: this
 /// file's [bpmCompatible] has a different contract (configurable
 /// tolerance, unknown tempos never compatible). Unknown tempos
-/// (either `<= 0`) read as matched (1.0) in the fold itself — callers
+/// (either `<= 0`) read as matched (1.0) in the fold itself - callers
 /// that must *verify* a tempo reject unknown tempos themselves.
 double octaveFoldedTempoRatio(int bpmA, int bpmB) =>
     foldedTempoRatio(bpmA, bpmB);
@@ -157,7 +157,7 @@ double octaveFoldedTempoRatio(int bpmA, int bpmB) =>
 /// Whether [trackBpm] matches a workout [targetBpm] within
 /// [tolerance] (default ±8%) after octave folding: a 80 BPM track
 /// matches a 160 target, a 240 track matches 120, and so on.
-/// Unknown tempos (either `<= 0`) are never compatible — cadence
+/// Unknown tempos (either `<= 0`) are never compatible - cadence
 /// matching must not claim a track it cannot measure. A negative
 /// [tolerance] is treated as 0.
 bool bpmCompatible(int trackBpm, int targetBpm, {double tolerance = 0.08}) {
@@ -184,14 +184,14 @@ int? workoutTargetBpmFor(
 // ---------------------------------------------------------------------------
 
 /// Greedily plans an offline "departure pack": [candidates] are taken
-/// in priority order — most recent plays first — and added while the
+/// in priority order - most recent plays first - and added while the
 /// cumulative [sizeOf] bytes stay within [budgetBytes], up to
 /// [maxTracks] tracks.
 ///
 /// Priority comes from [recentPlays] (track id → recent play count,
 /// descending; ties keep the input order). When [recentPlays] is empty
 /// (or has no entry for a track) the input order itself is the
-/// priority — callers that pre-sort by recency can rely on that.
+/// priority - callers that pre-sort by recency can rely on that.
 /// A single track larger than the remaining budget is skipped (not
 /// fatal), so a smaller later track can still fill the pack. Negative
 /// sizes are clamped to 0. A non-positive budget or [maxTracks]

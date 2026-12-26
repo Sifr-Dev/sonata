@@ -31,7 +31,7 @@
 ///
 /// The ZIP payload (plaintext, or the GCM plaintext when encrypted) holds:
 ///
-/// 1. `manifest.json` — always the first entry.
+/// 1. `manifest.json` - always the first entry.
 /// 2. One `<section>.json` entry per section, in ascending section-name
 ///    order.
 ///
@@ -65,7 +65,7 @@
 ///
 /// [planRestore] verifies the header, decrypts when needed, checks the
 /// total declared uncompressed ZIP size against a cap (zip-bomb guard),
-/// parses the manifest, and then — per *selected* section only — verifies
+/// parses the manifest, and then - per *selected* section only - verifies
 /// size, SHA-256, JSON validity, and count, and decodes the payload.
 /// Unselected sections are **not** decompressed, decoded, or verified
 /// (beyond contributing their declared size to the bomb-guard total), so a
@@ -446,7 +446,7 @@ Future<Uint8List> createBackup({
 ///
 /// When [sections] is null every manifest section is selected; otherwise
 /// only the named sections are decompressed and verified (unselected
-/// sections are not verified — see the library doc). A [password] is
+/// sections are not verified - see the library doc). A [password] is
 /// required iff the backup is encrypted; it is ignored for plain backups.
 Future<RestorePlan> planRestore(
   Uint8List bytes, {

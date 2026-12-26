@@ -17,11 +17,11 @@
 ///
 /// [SonataProfile.fromJson] is deliberately tolerant and accepts three
 /// shapes, in descending precedence:
-/// 1. flat dotted keys (`'layout.nowPlaying': 'minimal'`) — the format
+/// 1. flat dotted keys (`'layout.nowPlaying': 'minimal'`) - the format
 ///    [toJson] writes;
-/// 2. nested maps (`{'layout': {'nowPlaying': 'minimal'}}`) — legacy/hand
+/// 2. nested maps (`{'layout': {'nowPlaying': 'minimal'}}`) - legacy/hand
 ///    written settings from before the flat convention;
-/// 3. bare leaf keys (`{'nowPlaying': 'minimal'}`) — last-resort legacy.
+/// 3. bare leaf keys (`{'nowPlaying': 'minimal'}`) - last-resort legacy.
 ///
 /// Numbers are clamped to their documented ranges, `NaN` falls back to the
 /// field default, unknown enum/variant strings fall back to the field
@@ -98,7 +98,7 @@ enum SonataNowPlayingLayout {
 
   /// Super-Namida one-handed layout: artwork fitted to the space
   /// above a bottom-anchored thumb cluster (title, seek, transport,
-  /// actions) — never scrolls, everything within reach. Default
+  /// actions) - never scrolls, everything within reach. Default
   /// for new installs.
   oneHanded,
 }

@@ -487,13 +487,13 @@ List<Map<String, dynamic>> parseInnerTubeSearch(Map<String, dynamic> json) {
 ///  * a leading type label other than `Song` drops it (Video, Podcast,
 ///    Episode, Album, Single, EP, Artist, Playlist, Profile, Station);
 ///  * with no type label the item is kept only when an album segment
-///    is present — a run linking to an `MPRE…`/`release_detail`
+///    is present - a run linking to an `MPRE…`/`release_detail`
 ///    browseId, or a plain segment after the artist segment that is
 ///    not a views/year/duration segment (songs-scope rows always
 ///    carry one; videos-scope rows never do);
 ///  * type-labelled `Song` rows need no album segment;
 ///  * rows longer than 15 minutes, or with a parenthetical "(… Mix)"
-///    title, drop even when Song-labelled — compilations, live sets
+///    title, drop even when Song-labelled - compilations, live sets
 ///    and DJ mixes leak into the songs scope with a Song label
 ///    (observed on device: a 1:00:21 "Top 100" row and 6:38 dance-mix
 ///    rows). "(… Remix)" survives: the pattern needs a word boundary
@@ -747,7 +747,7 @@ Map<String, dynamic>? _musicSearchRow(Map<String, dynamic> renderer) {
 }
 
 /// Parenthetical mix titles: "(Club Mix)", "(Extended Mix)", … The
-/// word boundary keeps "(Remix)" — a legitimate song credit — alive.
+/// word boundary keeps "(Remix)" - a legitimate song credit - alive.
 final _mixTitlePattern = RegExp(
   r'\(\s*[\w][\w ]*?\bmix\b\s*\)',
   caseSensitive: false,
@@ -759,7 +759,7 @@ final _mixTitlePattern = RegExp(
 // MERGE POINT: `lib/domain/chapters.dart` is owned by another wave and
 // did not exist when this file was written. When it lands, delete this
 // section (`Chapter`, `parseChaptersFromDescription`) and import the
-// domain types in youtube_client.dart instead — the signature and
+// domain types in youtube_client.dart instead - the signature and
 // behaviour below intentionally mirror the domain contract so the swap
 // is mechanical.
 // ---------------------------------------------------------------------------
@@ -815,17 +815,17 @@ class Chapter {
 }
 
 final _chapterLine = RegExp(
-  r'^\s*(?:[-•*]\s*)?(\d+):([0-5]\d)(?::([0-5]\d))?(?=$|[\s\-–—•:])\s*(.*)$',
+  r'^\s*(?:[-•*]\s*)?(\d+):([0-5]\d)(?::([0-5]\d))?(?=$|[\s\-–-•:])\s*(.*)$',
 );
 final _timestampOnly = RegExp(r'^\d+:[0-5]\d(?::[0-5]\d)?$');
-final _titleSeparator = RegExp(r'^[-–—•:](?:\s+|$)');
+final _titleSeparator = RegExp(r'^[-–-•:](?:\s+|$)');
 
 /// Parses YouTube-style chapters from a video description.
 ///
 /// A chapter line starts (after optional spaces and one `-`/`•`/`*`
 /// bullet) with `MM:SS` or `H:MM:SS`; the rest of the line is the
 /// title. The list is accepted only with at least two titled chapters,
-/// strictly increasing starts, and a first start at or before 10 s —
+/// strictly increasing starts, and a first start at or before 10 s -
 /// otherwise the description is a tracklist/link list, not chapters,
 /// and the result is `[]`. Each chapter ends at the next start; with
 /// a positive [durationMs] chapters at/after it are dropped and the

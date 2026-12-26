@@ -2,7 +2,7 @@
 ///
 /// Before this model existed, stream picking was hardcoded
 /// (itag 251 → 140 → highest bitrate) and fallback artwork was
-/// always synthesized at `hqdefault` — users had no way to ask
+/// always synthesized at `hqdefault` - users had no way to ask
 /// for the best available audio or to trade quality for data.
 /// These enums are the typed surface for that control; prefs keys
 /// and tolerant parsing live here so the client, settings UI and

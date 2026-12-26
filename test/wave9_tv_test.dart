@@ -1,6 +1,6 @@
 // Wave 9 TV: pure helpers for the TV grid (columns by width, album
 // grouping, progress label/fraction). No widgets, no platform
-// channels — importing tv_main.dart must not touch the platform.
+// channels - importing tv_main.dart must not touch the platform.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/domain/track.dart';
 import 'package:sonata/tv_main.dart';

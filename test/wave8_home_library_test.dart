@@ -1,4 +1,4 @@
-// Wave 8 (Home + Library): pure helpers only — bucketing, greetings,
+// Wave 8 (Home + Library): pure helpers only - bucketing, greetings,
 // recents ordering, sorting, grouping, filtering, subtitle/favourite
 // logic. No widget pumping and no provider graph, so this file stays
 // fast and hermetic.

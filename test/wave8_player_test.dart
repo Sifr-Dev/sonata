@@ -1,6 +1,6 @@
 // Wave 8 player: pure helpers for the lyrics parser, LRCLIB scoring,
 // seekbar math, queue filtering and sound gain mapping. No widgets,
-// no platform channels — everything here is deterministic logic.
+// no platform channels - everything here is deterministic logic.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sonata/audio/sound_control.dart';
 import 'package:sonata/data/lyrics_client.dart';

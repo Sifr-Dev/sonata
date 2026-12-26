@@ -154,9 +154,9 @@ void main() {
 
     test('null track degrades to dashes', () {
       final rows = byLabel(rowsFor(null));
-      expect(rows['Track'], '—');
-      expect(rows['Source'], '—');
-      expect(rows['Bitrate'], '—');
+      expect(rows['Track'], '-');
+      expect(rows['Source'], '-');
+      expect(rows['Bitrate'], '-');
     });
   });
 }

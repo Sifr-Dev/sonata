@@ -1,5 +1,5 @@
 /// Rebuilt Player: artwork fitted above a bottom-anchored thumb
-/// cluster — title, seek slider, the circular control wheel, and
+/// cluster - title, seek slider, the circular control wheel, and
 /// a compact bookmark/sleep/cast row. This is the default (and
 /// only) player layout in the rebuilt front-end; legacy multi-
 /// layout variants were scrapped with the old UI.

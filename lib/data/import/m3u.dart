@@ -4,7 +4,7 @@
 /// text into entries; [resolveM3uEntries] matches each entry against
 /// the device library (exact path, then basename, then title/artist)
 /// and turns unmatched stream URLs into radio tracks. Unmatched local
-/// files are counted as skipped — cross-device playlists reference
+/// files are counted as skipped - cross-device playlists reference
 /// paths that usually do not exist here, so title matching is what
 /// makes them useful.
 library;

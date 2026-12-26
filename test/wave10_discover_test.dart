@@ -1,4 +1,4 @@
-// Wave 10 (Discover): pure helpers only — pagination offsets, page
+// Wave 10 (Discover): pure helpers only - pagination offsets, page
 // merging/dedupe, per-source defaults/effective queries, source
 // filtering, scroll-end detection, and failure messages. No widget
 // pumping and no provider graph, so this file stays fast and hermetic.

@@ -1,7 +1,7 @@
 /// The `Conductor`: audio_service handler wrapping a [PlaybackEngine].
 ///
 /// Owns the live queue (`tracks`/`index`), queue edits, queue-level
-/// shuffle/repeat (never `engine.shuffle` — the fork throws), session
+/// shuffle/repeat (never `engine.shuffle` - the fork throws), session
 /// persistence (debounced `@queue` list + `cursor` prefs key), named
 /// queues (via [QueueStore]), sound settings (via [SoundStore]),
 /// A–B loop points, SponsorBlock skipping, cursors, listen tracking,
@@ -746,7 +746,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// result plays in ~one resolve instead of waiting for all of them.
   ///
   /// When the tapped YouTube track cannot be resolved, [failed] is set
-  /// and [tracks] collapses to just that track — the caller can retry
+  /// and [tracks] collapses to just that track - the caller can retry
   /// or surface cached/error UI.
   Future<void> start(
     List<Track> items,
@@ -1130,7 +1130,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
       return;
     }
     if (from == to) return;
-    // Snapshot: see _insertTrackAt — the engine index event may land
+    // Snapshot: see _insertTrackAt - the engine index event may land
     // mid-await and set [index] first; absolute assignment stays correct.
     final oldIndex = index;
     final track = tracks.removeAt(from);
@@ -1566,7 +1566,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
         baseSpeed * (_sleepWindDownActive ? _sleepWindDownTempo : 1.0);
     await engine.setVolume(volume);
     if (!owned) {
-      // Legacy path: ReplayGain volume only — except while winding
+      // Legacy path: ReplayGain volume only - except while winding
       // down, where the tempo factor must still reach the engine.
       if (_sleepWindDownActive) await engine.setSpeed(_currentSpeed);
       return;
@@ -1844,7 +1844,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
     if (!_transitionRuleCache.containsKey(key)) {
       // First tick for this pair: start the (async) rule load now.
       // Until it lands, the legacy base window still triggers the
-      // skip, and _fadeSkipTo re-resolves before ramping — a `none`
+      // skip, and _fadeSkipTo re-resolves before ramping - a `none`
       // rule still hard-cuts instead of fading.
       unawaited(_transitionRuleFor(from.id, to.id));
       if (baseMs > 0 && remainingMs <= baseMs) {
@@ -1915,7 +1915,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// Persists [mode] and reconciles the sleep wind-down: switching
   /// away from sleep ends any active wind-down (base gain/tempo are
   /// restored); switching to sleep with a timed sleep already armed
-  /// starts ticking immediately. Driving has no engine-side effect —
+  /// starts ticking immediately. Driving has no engine-side effect -
   /// the UI reads the `driving` profile preset instead.
   Future<void> setContextMode(ContextMode mode) async {
     await writeContextModePref(mode, prefs.setString);
@@ -2109,7 +2109,7 @@ class Conductor extends BaseAudioHandler with QueueHandler {
   /// learner: played at least [_kTasteSkipMinMs] but less than
   /// [kTasteSkipEarlyMs] (or the first quarter of a short track).
   /// Natural track-end advances and SponsorBlock segment skips never
-  /// reach here — only the manual skip entry points call this.
+  /// reach here - only the manual skip entry points call this.
   void _noteTasteSkip() {
     final id = _listenTrackId;
     if (id == null || id.isEmpty) return;

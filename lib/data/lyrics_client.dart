@@ -1,8 +1,8 @@
 /// LRCLIB lyrics client: exact `/api/get` first, scored `/api/search`
 /// second.
 ///
-/// Returns the raw body verbatim — synced (enhanced LRC) lyrics when
-/// available, else plain lyrics — so word tags survive the database
+/// Returns the raw body verbatim - synced (enhanced LRC) lyrics when
+/// available, else plain lyrics - so word tags survive the database
 /// cache and the karaoke view can highlight words. Callers parse with
 /// `parseEnhancedLrc` (`lib/domain/lyrics.dart`); [fetchSyncedLines]
 /// is the parsed convenience.
@@ -243,7 +243,7 @@ String normalizeLyricsField(String value) {
   text = text.replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ');
   text = text.replaceAll(RegExp(r'\b(feat|ft|featuring)\b.*$'), ' ');
   text = text.replaceAll(
-    RegExp(r'[-–—]\s*(remaster.*|live.*|radio edit.*|single version.*)$'),
+    RegExp(r'[-–-]\s*(remaster.*|live.*|radio edit.*|single version.*)$'),
     ' ',
   );
   text = text.replaceAll(RegExp(r'[^a-z0-9]+'), ' ');

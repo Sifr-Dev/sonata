@@ -3,7 +3,7 @@
 ///
 /// Search returns one page of item docs (identifier/title/creator/
 /// year); each item then needs its own metadata request to learn
-/// which audio files it carries — the N+1 the pre-rebuild app had,
+/// which audio files it carries - the N+1 the pre-rebuild app had,
 /// now bounded: at most 4 metadata requests in flight, and a single
 /// failing item is skipped instead of failing the whole page.
 ///
@@ -27,8 +27,8 @@ const _maxInFlight = 4;
 
 /// Parses an Internet Archive duration into milliseconds.
 ///
-/// Accepts the forms the archive emits in file metadata —
-/// `M:SS`, `H:MM:SS`, optionally with a fractional part (`3:45.12`) —
+/// Accepts the forms the archive emits in file metadata -
+/// `M:SS`, `H:MM:SS`, optionally with a fractional part (`3:45.12`) -
 /// plus plain second counts: a [num] (seconds) or a bare numeric
 /// string. Anything unparsable, empty, or negative yields 0
 /// ("unknown"), matching the `Track.ms` convention.
@@ -73,7 +73,7 @@ int _audioTier(Map<String, dynamic> file) {
 
 /// Picks the one audio file to play for an archive item: lowest
 /// [_audioTier] wins, and within a tier a combined stereo file beats
-/// per-channel (`…_L.mp3` / `…_R.flac`) splits — the pre-rebuild
+/// per-channel (`…_L.mp3` / `…_R.flac`) splits - the pre-rebuild
 /// app's rule. Returns null when the item carries no MP3/Ogg/FLAC.
 Map<String, dynamic>? pickArchiveAudioFile(List<Map<String, dynamic>> files) {
   final channelRank = RegExp(
@@ -201,7 +201,7 @@ class ArchiveClient {
   /// [offset] (page = offset / 20 + 1 on the archive side).
   ///
   /// `next` advances by the number of *docs* returned (not tracks
-  /// kept — items without audio are skipped), and `more` compares
+  /// kept - items without audio are skipped), and `more` compares
   /// that against the response's `numFound`. Throws a [Failure] via
   /// [problem] when the search request itself fails.
   Future<ArchivePage> search(String query, int offset) async {

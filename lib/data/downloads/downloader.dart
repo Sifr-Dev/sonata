@@ -84,7 +84,7 @@ String sanitizeDownloadBaseName(String input) {
 ///    audio/container extension (query parameters are ignored);
 /// 2. otherwise [Track.format] (leading dot stripped, lowercased),
 ///    when it names a known extension;
-/// 3. otherwise `.mp3` — the simple, predictable fallback for
+/// 3. otherwise `.mp3` - the simple, predictable fallback for
 ///    extension-less stream URLs (including resolved YouTube audio
 ///    URLs, whose `videoplayback` paths carry no extension).
 String downloadExtensionFor(Track track, String url) {
@@ -107,7 +107,7 @@ String downloadExtensionFor(Track track, String url) {
 
 /// Pure source-URL choice for [track], mirroring the resolution rules
 /// in the library doc: YouTube tracks use [youtubeUrl] (the already
-/// resolved stream URL — the watch page in [Track.url] is never a
+/// resolved stream URL - the watch page in [Track.url] is never a
 /// download source); other tracks use [Track.url]. Returns the
 /// trimmed URL when it is a usable http(s) URL, else null.
 String? resolveDownloadSource(Track track, {String? youtubeUrl}) {

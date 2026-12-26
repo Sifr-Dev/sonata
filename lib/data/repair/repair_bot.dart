@@ -24,7 +24,7 @@ final _uuidPattern = RegExp(
 ///
 /// The room may hold a bare UUID string, a JSON object (keys
 /// `recording`/`track`/`recording_id`/`id`), a JSON array, or a
-/// JSON-encoded string — the shapes the legacy importer preserved.
+/// JSON-encoded string - the shapes the legacy importer preserved.
 /// Returns null when nothing UUID-shaped is present.
 String? recordingMbidOf(Track track) {
   final raw = track.mbids?.trim();
@@ -92,7 +92,7 @@ class RepairProposal {
 }
 
 /// MusicBrainz-backed metadata repair. All network failures degrade
-/// to "no proposal for that track" — the bot never breaks the
+/// to "no proposal for that track" - the bot never breaks the
 /// library it is trying to fix.
 class RepairBot {
   RepairBot({

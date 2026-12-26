@@ -254,7 +254,7 @@ class ColorMemory extends Table {
 
 /// Sonata database, schema v1.
 ///
-/// Omission by design: there is no `rawJson` column — every piece of
+/// Omission by design: there is no `rawJson` column - every piece of
 /// metadata is a typed column (see [Tracks]).
 @DriftDatabase(
   tables: [
@@ -367,7 +367,7 @@ class AppDatabase extends _$AppDatabase {
       ).get();
       ids = rows.map((r) => r.read<String>('tid')).toList();
     } on Exception {
-      // Malformed MATCH (defensive; tokens are sanitized) — LIKE fallback.
+      // Malformed MATCH (defensive; tokens are sanitized) - LIKE fallback.
       ids = [];
     }
 

@@ -9,8 +9,8 @@
 /// rotation re-runs after exactly one rewarm per resolve call; a
 /// failed warm fetch simply proceeds unwarm.
 ///
-/// Player rotation: VISIONOS (101) on www.youtube.com first — its
-/// URLs accept range-less GETs — then ANDROID_VR (67) on
+/// Player rotation: VISIONOS (101) on www.youtube.com first - its
+/// URLs accept range-less GETs - then ANDROID_VR (67) on
 /// music.youtube.com. Audio resolution chains Innertube → Invidious →
 /// Piped with a 2 h TTL cache and per-video in-flight dedup; every
 /// attempt is logged (debug builds only).
@@ -352,7 +352,7 @@ class YoutubeClient {
 
   /// Direct plain audio stream URL honoring the user's quality +
   /// codec preferences (itag 251/140 preferred at `best`), cached
-  /// for 2 h with concurrent calls deduped per videoId+quality —
+  /// for 2 h with concurrent calls deduped per videoId+quality -
   /// the cache key includes the preferences so changing quality
   /// never serves a stale downgraded URL.
   Future<String?> resolveAudio(String videoId) {
@@ -514,7 +514,7 @@ class YoutubeClient {
   }
 
   /// General videos search (ANDROID_VR + videos params, compact
-  /// renderer rows) — the fallback path when the strict Songs scope
+  /// renderer rows) - the fallback path when the strict Songs scope
   /// yields nothing.
   Future<List<Track>> searchVideos(String query) async {
     final q = query.trim();

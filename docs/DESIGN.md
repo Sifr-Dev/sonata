@@ -1,4 +1,4 @@
-# Sonata v1 — Design & Module Contracts
+# Sonata v1  -  Design & Module Contracts
 
 Fresh rebuild (2026-12-14). Previous app preserved at git tags
 `archive-v0.9.7-wip` / `archive-pre-scrap`. This document is the contract
@@ -7,24 +7,24 @@ the same commit.
 
 ## Principles
 
-1. **Google Material 3, stock** — `package:flutter/material.dart`,
+1. **Google Material 3, stock**  -  `package:flutter/material.dart`,
    `useMaterial3`, `ColorScheme.fromSeed` with all 9
    `DynamicSchemeVariant`s. No third-party design-system fork.
-2. **Audiophile backend, honest UI** — parametric-capable EQ pipeline,
+2. **Audiophile backend, honest UI**  -  parametric-capable EQ pipeline,
    ReplayGain (track+album), loudness, speed/pitch, crossfade/gapless,
    bit-rate/sample-rate/format always visible in the player.
-3. **Own clients** — YouTube via a from-scratch Innertube client
+3. **Own clients**  -  YouTube via a from-scratch Innertube client
    (warmed session + client rotation + strict Songs search). Servers via
    Subsonic/Jellyfin clients. No API keys required anywhere by default.
-4. **Built-in AI agent** — an in-house agent that works with any
+4. **Built-in AI agent**  -  an in-house agent that works with any
    OpenAI-compatible chat-completions endpoint the user configures
    (Settings), with a capable local offline planner as the default tier.
    Agent tools: library search (FTS), queue building, playback control,
    mix explanation. No key is ever required.
-5. **Local-first, private** — library, stats, backups on device;
+5. **Local-first, private**  -  library, stats, backups on device;
    network only for user-configured sources and explicitly enabled
    metadata lookups.
-6. **Fast by construction** — Drift (background isolate) + FTS5 from day
+6. **Fast by construction**  -  Drift (background isolate) + FTS5 from day
    one; artwork/waveform cached on disk; executors separated natively;
    no full-library materialization in `build()`.
 
@@ -37,7 +37,7 @@ lib/
                        on initial route "/tv")
   core/theme/          design tokens + theme factory (no fork packages)
   core/errors.dart     Failure enum + problem() Dio mapping
-  domain/              Track, chapters, lyrics model, smart rules — pure
+  domain/              Track, chapters, lyrics model, smart rules  -  pure
   data/db/             Drift schema (v1, correct from day one) + repositories
   data/library/        MediaStore scan (Kotlin channel), TagLib enrichment
   data/youtube/        Innertube client (session, rotation, search, resolve)
@@ -59,7 +59,7 @@ android/.../sonata/
 
 Data flow: UI → Riverpod notifiers → repository interfaces →
 {Drift, catalog clients, StreamResolver, prefs/secure storage}.
-`PlaybackEngine` is wrapped by `Conductor` (audio_service handler) —
+`PlaybackEngine` is wrapped by `Conductor` (audio_service handler)  - 
 UI never touches the engine directly.
 
 ## Contracts (agents implement exactly these)
@@ -108,10 +108,10 @@ class EngineSource { final Uri uri; final Map<String,String>? headers; final Obj
 ```
 Adapter wraps just_audio fork `AudioPlayer` (AudioVideoSource/Concatenating).
 Queue-level shuffle lives ABOVE this interface (engine shuffle is broken
-in the fork — never call engine.shuffle()).
+in the fork  -  never call engine.shuffle()).
 
 ### Drift (`lib/data/db/`)
-Schema v1 (correct from day one — no JSON blobs):
+Schema v1 (correct from day one  -  no JSON blobs):
 tracks (all Track fields as columns incl. rating, mbids; indexes
 (available,ordinal), (artist,title), (album,disc,number); FTS5 standalone
 `tracks_fts(title, artist)` unicode61 remove_diacritics 2 + triggers),
@@ -155,7 +155,7 @@ lineHeight +0.15. Use `package:flutter/material.dart` only.
 ### AI agent (`lib/data/agent/agent.dart`)
 ```dart
 class SonataAgent {
-  // config: endpoint?, apiKey?, model — from secure storage; null endpoint
+  // config: endpoint?, apiKey?, model  -  from secure storage; null endpoint
   // = fully local mode (offline planner + tools, no network).
   Future<List<Track>> buildMix(String prompt, {int? targetMinutes});
   Stream<AgentEvent> chat(String message); // tool calls streamed to UI
@@ -185,7 +185,7 @@ EN/AR) is always available offline and is the default tier-0.
   tiles/custom notifications not done; TV verified on TV image.)_
 - **N7 Audiophile**: parametric EQ UI, per-output profiles, AutoEQ import,
   per-pair transitions UI, hi-res output info.
-  _(AutoEQ import done — APO profiles fitted onto device bands;
+  _(AutoEQ import done  -  APO profiles fitted onto device bands;
   per-pair transitions UI done. Parametric-per-output/hi-res info
   not done: the platform EQ is fixed-band.)_
 - **N8 Innovation**: Context Modes, taste learner, repair-bot (MBIDs),

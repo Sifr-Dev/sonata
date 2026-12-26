@@ -56,7 +56,7 @@ void main() {
     test('unicode letters are preserved', () {
       expect(sanitizeAlbumFileName('Café del Mar'), 'Café del Mar');
       expect(sanitizeAlbumFileName('أغاني الحب'), 'أغاني الحب');
-      expect(sanitizeAlbumFileName('Björk — Homogenic'), 'Björk — Homogenic');
+      expect(sanitizeAlbumFileName('Björk - Homogenic'), 'Björk - Homogenic');
     });
 
     test('empty, blank, separator-only and dot-only albums yield empty', () {

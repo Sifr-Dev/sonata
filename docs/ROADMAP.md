@@ -1,4 +1,4 @@
-# Sonata — Restructure & Surpass-Namida Plan
+# Sonata  -  Restructure & Surpass-Namida Plan
 
 Status: v0.8.4 (2026-12-14). Owner: Sifr-Dev. License: GPL-3.0.
 This plan merges six audits: Namida feature inventory, PixelPlayerOSS code audit,
@@ -12,20 +12,20 @@ audio+video via warmed Innertube, Subsonic, Archive, radio, waveform,
 bookmarks, smart crossfade, EQ presets, SponsorBlock/RYD, wrapped stats,
 keyless layered AI Studio, Android Auto, Firebase backup, EN/AR).
 
-The wedge over Namida is not another source — it is:
+The wedge over Namida is not another source  -  it is:
 
-1. **Queue/rule intelligence over your own library** — multiple persistent
+1. **Queue/rule intelligence over your own library**  -  multiple persistent
    queues, a deterministic smart-playlist rule engine (Namida's strongest
    feature; ours ships free, theirs is partly membership-gated), offline NLP
    mixes that need no network at all.
-2. **Social sync** — Listen Together rooms, casting, scrobbling, LAN sync.
-3. **Lyrics & canvas studio** — word-timed karaoke everywhere, translation/
+2. **Social sync**  -  Listen Together rooms, casting, scrobbling, LAN sync.
+3. **Lyrics & canvas studio**  -  word-timed karaoke everywhere, translation/
    romanization, share-line images, animated covers.
-4. **Deepest-in-class customization** — versioned theme profiles (safe JSON),
+4. **Deepest-in-class customization**  -  versioned theme profiles (safe JSON),
    9 Material scheme variants, shape/type/density tokens, layout variants,
    gesture mapping, per-instance widgets.
 5. **Context Modes** (novel): sleep wind-down (BPM/loudness descent), workout
-   cadence matching, driving UI, departure packs — built on the existing BPM
+   cadence matching, driving UI, departure packs  -  built on the existing BPM
    and queue engine.
 
 Non-goals (for now): signed-in YouTube account actions, BotGuard PO-token
@@ -73,7 +73,7 @@ Key moves, in dependency order:
   release as rollback. Then repositories serve `watch()` streams; notifiers
   codegen rollout feature-by-feature.
   _Superseded:_ the rebuild scrapped the sqflite store outright (no
-  dual-write soak, no legacy import — upgrading ≤0.9.7 users keep
+  dual-write soak, no legacy import  -  upgrading ≤0.9.7 users keep
   onboarding state but re-index from MediaStore; orphaned playlists/
   listens/ratings from the old DB are not carried over). A leftover
   v2 `sonata.sqlite` is handled by an onUpgrade downgrade-recreate
@@ -89,7 +89,7 @@ Key moves, in dependency order:
   carrying `Failure` replaces `bool failed` and the rebuild-everything
   revision stream. `start()` resolves the tapped track first and plays
   immediately; remaining queue resolves lazily (today it resolves *every*
-  YouTube item up-front — first-play latency and failure coupling).
+  YouTube item up-front  -  first-play latency and failure coupling).
 - **Hardening:** CI (format/analyze/test/build), fork SHA pinning + diff docs,
   staged R8 re-enablement (shrink → minify with keep rules → device verify),
   upload keystore, Alchemist goldens (CI mode), fake repositories over mocks,
@@ -97,15 +97,15 @@ Key moves, in dependency order:
 
 ## 2. Feature waves (each shippable, versioned)
 
-### Wave 0 — Hardening & data-safety (v0.8.5)
+### Wave 0  -  Hardening & data-safety (v0.8.5)
 - CI workflow; pin fork SHAs; `docs/FORKS.md`.
 - **Crash-safe tag write-back** (PixelPlayer P0): staged copy + recovery
   record + fsync-before-truncate + resume-on-launch in Kotlin. Current
-  writers truncate in place — real data-loss hazard.
+  writers truncate in place  -  real data-loss hazard.
 - `Track` equality + complete `copyWith`; metadata-form field-loss fix.
 - Cloud restore filter fix.
 
-### Wave 1 — Library core (v0.9.0)
+### Wave 1  -  Library core (v0.9.0)
 - Drift migration (above) behind repositories; FTS5 search (prefix tokens,
   LIKE fallback, debounce + history); fuzzy settings search.
 - Incremental MediaStore sync (ContentObserver + generation), diff-before-
@@ -114,7 +114,7 @@ Key moves, in dependency order:
 - Analyzer additions: `ANALYZE_RHYTHM` writes BPM/key to tags (background);
   fake-lossless flagging as smart-playlist source.
 
-### Wave 2 — Intelligence: queues, rules, mixes (v0.9.x)
+### Wave 2  -  Intelligence: queues, rules, mixes (v0.9.x)
 - **Multiple persistent named queues**, each with own position/shuffle;
   queue archive; repeat-N; stop-after-track; insert-after-latest;
   ask-before-replace; queue search-to-jump.
@@ -130,7 +130,7 @@ Key moves, in dependency order:
 - Deterministic Home mixes (hour-of-day "Now Ago", Lost Memories,
   co-listening companions) complementing AI Studio.
 
-### Wave 3 — Lyrics Studio (v0.10.x)
+### Wave 3  -  Lyrics Studio (v0.10.x)
 - Word-timed model (`SyncedLine{words, translation, romanization, voice,
   background}`); parsers: enhanced LRC, Kugou, TTML→enhanced, Lyricsfile
   YAML; source priority embedded > sidecar `.lrc` > LRCLIB with scored
@@ -142,7 +142,7 @@ Key moves, in dependency order:
 - Editor lite → full: tap-sync, word-span timing, waveform strip aids,
   stretch/offset tools, draft autosave, save to `.lrc`/embed.
 
-### Wave 4 — Sync, backup, social (v0.10.x–0.11.x)
+### Wave 4  -  Sync, backup, social (v0.10.x–0.11.x)
 - **Encrypted modular local backup** (Pixel `.pxpl` pattern, clean-room):
   ZIP + manifest sha256 per module, optional AES-256-GCM/PBKDF2-210k,
   selective sections (playlists, settings, favorites, lyrics, transitions,
@@ -159,7 +159,7 @@ Key moves, in dependency order:
 - **LAN device sync (later in wave):** paired, fingerprint matching,
   category toggles, merge semantics (Namida-pattern, clean-room).
 
-### Wave 5 — Sources & surfaces (v0.11.x)
+### Wave 5  -  Sources & surfaces (v0.11.x)
 - Server offline downloads (Subsonic first: state machine, `.part`→rename,
   attempt fencing, transparent local resolve), then Jellyfin sync;
   WebDAV/SAF folders as library sources.
@@ -170,8 +170,8 @@ Key moves, in dependency order:
   (Shuffle All / Last Playlist), launcher icon aliases.
 - Android TV surface (Flutter-friendly) after widgets.
 
-### Wave 6 — Customization engine (v0.11.x, parallelizable with Wave 5)
-- `SonataProfile` v1 JSON (enum/number/bool/hex only — safe to share):
+### Wave 6  -  Customization engine (v0.11.x, parallelizable with Wave 5)
+- `SonataProfile` v1 JSON (enum/number/bool/hex only  -  safe to share):
   color (mode, seed source manual/artwork/wallpaper/brand, all 9
   `DynamicSchemeVariant`s, contrast, artwork scope app/player/mini/off,
   AMOLED full ramp, per-album color memory table), shape presets + radius
@@ -186,16 +186,16 @@ Key moves, in dependency order:
   (`sonata-theme-*.json`), live preview swatches. Lockscreen copy stays
   honest: system-styled, ≤2–3 custom media buttons if fork audit allows.
 
-### Wave 7 — Audiophile depth (v0.12.x, gated on fork work)
+### Wave 7  -  Audiophile depth (v0.12.x, gated on fork work)
 - ReplayGain proper: track+album modes, preamp, crossfade-aware apply.
 - Per-item Sound Control presets (EQ/speed/pitch/volume bundle) + per-output
   device binding; AutoEQ/APO import-export for system EQ.
 - Per-pair transition rules (pair → playlist → global) + curve choices,
   on top of the existing dual-player/smart-BPM planner.
-- Parametric EQ (fork AudioSink biquads) and bit-perfect USB exploration —
+- Parametric EQ (fork AudioSink biquads) and bit-perfect USB exploration  - 
   only when touching the just_audio fork anyway; needs DAC test hardware.
 
-### Wave 8 — Innovation (v0.12.x+, research-grade items marked)
+### Wave 8  -  Innovation (v0.12.x+, research-grade items marked)
 - **Context Modes:** sleep wind-down, workout cadence (Health Connect),
   driving UI, departure offline packs (storage-aware auto-cache).
 - **Taste learner v1:** on-device heuristics from skips/likes/replays with
@@ -206,16 +206,16 @@ Key moves, in dependency order:
   (0–100, file-native scales) + moods/tags taxonomy as first-class fields.
 - **Animated covers/Canvas-lite:** local `anim/<album>.mp4` convention +
   artwork-motion in player; chapters system (embedded/YT) with seekbar gaps.
-- Audiobook/podcast mode (chapters, resume, per-queue speed) — fits
+- Audiobook/podcast mode (chapters, resume, per-queue speed)  -  fits
   Archive spoken word.
 - Research-grade: stem separation, emotion-aware playback, generative
-  canvas, Wear OS companion, code-extension ecosystem — revisit annually,
+  canvas, Wear OS companion, code-extension ecosystem  -  revisit annually,
   promise nothing.
 
 ## 3. Execution model
 
 - **Swarm:** research/audit via explore+general agents; implementation via
-  worker1–6 on *disjoint file sets* per wave, no commits from workers —
+  worker1–6 on *disjoint file sets* per wave, no commits from workers  - 
   main session integrates, runs analyze+test, emulator-smokes, then commits.
 - **Gates per wave:** `flutter analyze` clean, `flutter test` green (+ new
   tests in wave-specific files), emulator smoke (playback/Auto/YT spot

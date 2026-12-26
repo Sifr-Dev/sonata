@@ -14,7 +14,7 @@ abstract class TrackRepository {
   Future<List<Track>> unavailable();
   Future<Track?> byId(String id);
 
-  /// FTS prefix search with LIKE fallback — see [AppDatabase.searchFts].
+  /// FTS prefix search with LIKE fallback - see [AppDatabase.searchFts].
   Future<List<Track>> searchFts(String query, {int limit = 50});
 
   /// Inserts or updates [tracks] (de-duplicated by id, last wins).
@@ -278,7 +278,7 @@ abstract class ColorMemoryRepository {
 }
 
 // ---------------------------------------------------------------------------
-// Row <-> Track mapping (columns win — the DB row is the source of truth).
+// Row <-> Track mapping (columns win - the DB row is the source of truth).
 // ---------------------------------------------------------------------------
 
 Track _trackFromRow(TrackRow r) => Track(

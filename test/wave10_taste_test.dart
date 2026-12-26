@@ -14,7 +14,7 @@ import 'package:sonata/domain/track.dart';
 
 const int _dayMs = 86400000;
 
-/// 2026-06-15 12:00 UTC — the fixed "now" for every fixture.
+/// 2026-06-15 12:00 UTC - the fixed "now" for every fixture.
 final int _now = DateTime.utc(2026, 6, 15, 12).millisecondsSinceEpoch;
 
 Track _t(

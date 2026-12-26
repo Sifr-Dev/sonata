@@ -2,16 +2,16 @@
 /// fully local tier-0 planner underneath (see `local_planner.dart`).
 ///
 /// Tier order:
-/// 1. **Local planner (tier-0)** — `build_mix` always runs the offline
+/// 1. **Local planner (tier-0)** - `build_mix` always runs the offline
 ///    TF-IDF/intent mixer first; it is also the whole agent when no
 ///    endpoint is configured.
-/// 2. **Remote endpoint (opt-in)** — when the user configures an
+/// 2. **Remote endpoint (opt-in)** - when the user configures an
 ///    OpenAI-compatible endpoint, chat goes through
 ///    `POST {endpoint}/chat/completions` with function tools. Tool
 ///    calls execute locally (every tool is local and auditable in the
 ///    Studio UI as call/result cards), results flow back into the
 ///    conversation, up to 5 rounds. Any failure (network, 5xx, bad
-///    shape) falls back to the local planner — [chat] never throws;
+///    shape) falls back to the local planner - [chat] never throws;
 ///    the terminal [AgentDoneEvent] carries [AgentResult.usedLocal].
 library;
 
@@ -129,7 +129,7 @@ class AgentConfig {
 
   /// Sentinel-based copyWith: passing null explicitly CLEARS
   /// endpoint/apiKey (the old `??` merge made clearing impossible
-  /// in-session — a P0 privacy bug); omitting keeps the value.
+  /// in-session - a P0 privacy bug); omitting keeps the value.
   AgentConfig copyWith({
     Object? endpoint = _unset,
     Object? apiKey = _unset,
@@ -873,7 +873,7 @@ class SonataAgent {
         final i = snap.index.clamp(0, snap.tracks.length - 1);
         final upcoming = [
           for (var j = i; j < snap.tracks.length && j < i + 10; j++)
-            '${j + 1}. ${snap.tracks[j].title} — ${snap.tracks[j].artist}',
+            '${j + 1}. ${snap.tracks[j].title} - ${snap.tracks[j].artist}',
         ];
         return AgentToolOutcome(
           summary:

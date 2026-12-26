@@ -1,6 +1,6 @@
 // Logic-only boot/provider tests: settings persistence round-trip,
 // scan-skip helper, and theme resolution through the provider graph.
-// No widget tests — the app needs platform channels (documented in
+// No widget tests - the app needs platform channels (documented in
 // app_shell.dart), so the router/shell are covered by analyze only.
 //
 // ignore_for_file: deprecated_member_use

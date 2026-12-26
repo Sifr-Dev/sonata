@@ -5,7 +5,7 @@
 /// session; UI may consult [isLikelyAudiobook] for an "audiobook" badge
 /// and [audiobookSpeedFor] for a remembered per-album speed.
 ///
-/// ## Heuristic — `audiobookScore` / `isLikelyAudiobook` (threshold ≥ 3)
+/// ## Heuristic - `audiobookScore` / `isLikelyAudiobook` (threshold ≥ 3)
 ///
 /// | signal | points |
 /// |---|---|
@@ -37,7 +37,7 @@
 /// A single long track therefore scores at most +2 (duration) and is not
 /// an audiobook; a short keyword track ("trailer") likewise caps at +2.
 ///
-/// ## Resume — `resumePositionMs`
+/// ## Resume - `resumePositionMs`
 ///
 /// Preserves the old Conductor gate away from the end: resume iff
 /// `0 < savedMs < durationMs` (unknown/zero duration never resumes; the
@@ -102,7 +102,7 @@ const List<String> _audiobookKeywords = [
 /// `part|chapter|disc|vol|book|pt` followed by a digit, a number word
 /// (one..twelve), or a roman numeral.
 final RegExp _partMarkerTitleRe = RegExp(
-  r'\b(?:part|chapter|disc|vol(?:ume)?|book|pt)\.?\s*(?:#|[-–—:])?\s*'
+  r'\b(?:part|chapter|disc|vol(?:ume)?|book|pt)\.?\s*(?:#|[-–-:])?\s*'
   r'(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivx]+)\b',
   caseSensitive: false,
 );
@@ -300,7 +300,7 @@ Map<String, double> decodeAudiobookSpeeds(String? raw) {
 }
 
 // ---------------------------------------------------------------------------
-// Chapters (local minimal — see MERGE POINT in the file header)
+// Chapters (local minimal - see MERGE POINT in the file header)
 // ---------------------------------------------------------------------------
 
 /// One audiobook chapter marker: title plus start offset

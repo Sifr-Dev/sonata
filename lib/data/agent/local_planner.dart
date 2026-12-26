@@ -121,7 +121,7 @@ class LocalPlanner {
 
   /// Templated, local explanation of why [track] fits [prompt].
   /// Reasons are drawn only from data on the track (genre/artist
-  /// overlap with the prompt, play history, rating, BPM, year) — no
+  /// overlap with the prompt, play history, rating, BPM, year) - no
   /// network, no model. Pick Arabic copy when [prompt] is Arabic.
   String explainPick(Track track, {String prompt = '', ListenAgg? agg}) {
     final arabic = nlpPromptIsArabic(prompt);
@@ -179,13 +179,13 @@ class LocalPlanner {
     }
     if (reasons.isEmpty) {
       return arabic
-          ? 'اخترت «${track.title}» — ${track.artist} لملاءمته العامة لطلبك.'
+          ? 'اخترت «${track.title}» - ${track.artist} لملاءمته العامة لطلبك.'
           : 'Picked "${track.title}" by ${track.artist} for its overall '
                 'match to your request.';
     }
     final head = arabic ? 'اخترت' : 'Picked';
     final tail = arabic
-        ? '«${track.title}» — ${track.artist}: ${reasons.join('، ')}.'
+        ? '«${track.title}» - ${track.artist}: ${reasons.join('، ')}.'
         : '"${track.title}" by ${track.artist}: ${reasons.join('; ')}.';
     return '$head $tail';
   }
@@ -210,7 +210,7 @@ class LocalPlanner {
     final first = tracks.first;
     return arabic
         ? 'بنيت لك قائمة من ${tracks.length} مقطع (حوالي $totalMinutes دقيقة)، '
-              'أولها «${first.title}» — ${first.artist}.'
+              'أولها «${first.title}» - ${first.artist}.'
         : 'Built a mix of ${tracks.length} tracks (about $totalMinutes '
               'minutes), starting with "${first.title}" by ${first.artist}.';
   }

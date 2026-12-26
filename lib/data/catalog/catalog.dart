@@ -1,5 +1,5 @@
 /// Catalog facade: one paginated browse interface over every
-/// non-YouTube source — Internet Archive, Radio Browser, and the
+/// non-YouTube source - Internet Archive, Radio Browser, and the
 /// user's personal OpenSubsonic and Jellyfin servers.
 ///
 /// Provider wiring (by `Feed.provider`):
@@ -10,7 +10,7 @@
 /// - `jellyfin` → [JellyfinClient.searchItems] with the config
 ///   from `loadJellyfin` (null loader/config or unconfigured →
 ///   [Failure.access], zero traffic; tracks keep the
-///   `server:jellyfin:<id>` id convention — see `Track.source`)
+///   `server:jellyfin:<id>` id convention - see `Track.source`)
 /// - `youtube` is deliberately NOT here: the Discover UI wires
 ///   `YoutubeClient.searchSongs` directly (different paging shape).
 library;
@@ -55,7 +55,7 @@ export '../jellyfin.dart'
 
 /// A browse request: [query] text for [provider]
 /// (`archive` | `radio` | `server` | `jellyfin`; `youtube` is not
-/// served here — see the library doc).
+/// served here - see the library doc).
 typedef Feed = ({String query, String provider});
 
 /// One page of browse results: [tracks] kept, [next] the offset for
@@ -105,7 +105,7 @@ class Catalog {
   /// Browses [feed] at [offset]. Transport errors surface as a
   /// thrown [Failure] via [problem]; malformed payloads throw
   /// [Failure.format]. Unknown providers (including `youtube`)
-  /// throw [Failure.format] — see the library doc.
+  /// throw [Failure.format] - see the library doc.
   Future<Page> browse(Feed feed, int offset) async {
     try {
       return await switch (feed.provider) {

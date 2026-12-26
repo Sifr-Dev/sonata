@@ -3,8 +3,8 @@
 ///
 /// Track-id mapping (see `lib/domain/track.dart`): Jellyfin tracks use
 /// id `server:jellyfin:<itemId>` so `Track.source == server` (a bare
-/// `jellyfin:` prefix is deliberately NOT used). The stream URL —
-/// including `api_key=<token>` — is baked into [Track.url] at parse
+/// `jellyfin:` prefix is deliberately NOT used). The stream URL -
+/// including `api_key=<token>` - is baked into [Track.url] at parse
 /// time, because the audio engine cannot send the
 /// `X-Emby-Authorization` header; artwork URLs carry `api_key` for
 /// the same reason. Playback therefore needs no resolver round-trip.
@@ -118,7 +118,7 @@ class JellyfinStore {
   static Future<void> _defaultDelete(String key) => _secure.delete(key: key);
 
   /// The stored config, or null when nothing is stored (all four
-  /// keys empty/absent) — the shape the catalog's `loadJellyfin`
+  /// keys empty/absent) - the shape the catalog's `loadJellyfin`
   /// loader expects.
   Future<JellyfinConfig?> read() async {
     final serverUrl = await _read(_urlKey) ?? '';
@@ -178,8 +178,8 @@ Map<String, String> jellyfinAuthHeaders(String accessToken) => {
 /// e.g. `server:jellyfin:abc123`.
 String jellyfinTrackId(String itemId) => '$jellyfinTrackPrefix$itemId';
 
-/// The raw Jellyfin item id carried by [trackOrId] — a [Track] or a
-/// bare track-id string — or null for any non-Jellyfin track.
+/// The raw Jellyfin item id carried by [trackOrId] - a [Track] or a
+/// bare track-id string - or null for any non-Jellyfin track.
 String? jellyfinItemIdOf(Object? trackOrId) {
   final id = switch (trackOrId) {
     Track t => t.id,
@@ -202,7 +202,7 @@ String jellyfinStreamUrl(JellyfinConfig config, String itemId) =>
     '?api_key=${Uri.encodeQueryComponent(config.accessToken)}&container=mp3';
 
 /// Cover-art URL for item/album [artId] carrying image [tag]
-/// (`api_key` included — image widgets cannot send the auth header).
+/// (`api_key` included - image widgets cannot send the auth header).
 String jellyfinArtUrl(JellyfinConfig config, String artId, String tag) =>
     '${config.serverUrl}/Items/${Uri.encodeComponent(artId)}'
     '/Images/Primary?tag=${Uri.encodeQueryComponent(tag)}'

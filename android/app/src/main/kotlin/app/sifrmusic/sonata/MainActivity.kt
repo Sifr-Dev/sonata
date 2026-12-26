@@ -346,7 +346,7 @@ open class MainActivity : AudioServiceActivity() {
                     }
                 }
         // A cold-start action captured before the engine existed is
-        // delivered by Dart's takePendingAction pull — nothing to push.
+        // delivered by Dart's takePendingAction pull - nothing to push.
 
         // Audio-route channel: Dart pulls "currentRoute" at startup
         // and receives "routeChanged" pushes on output changes.
@@ -823,7 +823,7 @@ open class MainActivity : AudioServiceActivity() {
      * MediaExtractor + MediaCodec (PCM16, downmixed to mono).
      *
      * Deadline is ~20s: on timeout the peaks decoded so far are returned
-     * as a partial waveform — buckets are assigned by presentation-time
+     * as a partial waveform - buckets are assigned by presentation-time
      * proportion of the track duration, so buckets past the decoded
      * prefix stay 0.0 (pad) rather than being stretched. Only a complete
      * decode (end-of-stream seen) is written to the disk cache.
@@ -1385,7 +1385,7 @@ open class MainActivity : AudioServiceActivity() {
     /**
      * Bool result for handled failures (unreadable file, malformed tags,
      * failed crash-safe write); [UnsupportedTagFormat] for video/WebM
-     * and any format with no writer here (only MP3 / FLAC are rewritten —
+     * and any format with no writer here (only MP3 / FLAC are rewritten -
      * guessing would corrupt the file).
      *
      * Field keys (v1): title, artist, album, composer, genre, lyrics,

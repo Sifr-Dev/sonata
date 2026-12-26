@@ -110,7 +110,7 @@ final lyricsProvider = FutureProvider.autoDispose.family<LyricsLookup, Track>((
   }
 
   // 3) LRCLIB network fetch (cached back). Network failures are a
-  // normal outcome (offline flag), never a thrown provider error —
+  // normal outcome (offline flag), never a thrown provider error -
   // Riverpod 3 would auto-retry a failed provider forever.
   try {
     final body = await client.fetchBody(track);
@@ -178,7 +178,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           child: Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              '${track.title} — ${track.artist}',
+              '${track.title} - ${track.artist}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,

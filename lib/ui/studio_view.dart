@@ -1,4 +1,4 @@
-/// Rebuilt Studio (AI agent): chat with the in-house agent —
+/// Rebuilt Studio (AI agent): chat with the in-house agent -
 /// any OpenAI-compatible endpoint/key, or keyless offline local
 /// planning. Tool calls drive real playback/queueing.
 library;

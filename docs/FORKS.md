@@ -17,7 +17,7 @@ fails if the resolved commit in `pubspec.lock` ever changes.
 | `flutter_taglib` | `MSOB7YY/flutter_taglib`, repository root | `custom_taglib` | `29b89bc1e23474e0186d9f430d56b8c2527f154d` (2026-11-27) | 1.9.4 |
 
 All three branch heads matched the pinned commits when this page was written
-(verified with `git ls-remote`), so the pins are simply the current fork state —
+(verified with `git ls-remote`), so the pins are simply the current fork state  - 
 not a retreat to older code.
 
 ## Transitive git dependencies (read this before bumping)
@@ -31,7 +31,7 @@ and those sibling references are **branch refs, not pins**:
   `audio_service_web` from `MSOB7YY/audio_service` with **no ref at all**, i.e.
   whatever the repository's default branch (`HEAD`) is.
 
-Sonata cannot pin those from `pubspec.yaml` — they are not direct dependencies.
+Sonata cannot pin those from `pubspec.yaml`  -  they are not direct dependencies.
 `pubspec.lock` still records their `resolved-ref`, which is what makes a plain
 `flutter pub get` reproducible, and the CI job asserts that `pubspec.lock` does
 not change after resolving. But `flutter pub upgrade` can move them, and they
@@ -42,7 +42,7 @@ whenever you bump a fork:
 flutter pub deps --no-dev | grep -A2 -E 'just_audio|audio_service'
 ```
 
-## `just_audio` — `video` @ `2e4a652`
+## `just_audio`  -  `video` @ `2e4a652`
 
 **Why:** upstream `just_audio` (latest on pub.dev: 0.10.6) is audio-only. The
 `video` fork turns the player into a unified audio/video engine, which is what
@@ -67,7 +67,7 @@ authored on the fork):
 - **Video info stream.** `player.videoInfoStream` / `player.videoInfo` emit
   `VideoDataMessage` (typedef'd here as `VideoInfoData`) with `textureId`,
   `width`, `height`, `frameRate`, `bitrate`, `rotationDegrees`, `aspectRatio`
-  and `isInitialized` — enough to `Texture(textureId: …)` with the right aspect
+  and `isInitialized`  -  enough to `Texture(textureId: …)` with the right aspect
   ratio. Sonata uses exactly this in `lib/ui/player.dart`
   (`setVideo(VideoSourceOptions(...))`, then `StreamBuilder<VideoInfoData>` →
   `Texture`).
@@ -94,7 +94,7 @@ authored on the fork):
   package version is 0.12.31, so the changelog is **not** a reliable description
   of the fork state. Use `git log` in the fork checkout.
 
-## `audio_service` — `minor` @ `84f38b0`
+## `audio_service`  -  `minor` @ `84f38b0`
 
 **Why:** Sonata runs playback in a foreground service with a MediaSession, a
 persistent notification and an Android Auto browse tree. Upstream
@@ -106,22 +106,22 @@ fixes on top of 0.18.18.
 tight: `lib/audio_service.dart`, `AudioService.java` and
 `AudioServicePlugin.java` only.
 
-- **`MediaItem.albumArtist`** — exposed and forwarded to the platform, so
+- **`MediaItem.albumArtist`**  -  exposed and forwarded to the platform, so
   Android Auto / Bluetooth show the album artist separately from the track
   artist.
-- **`AudioService.forceStop()`** — force-stops the service and removes the
+- **`AudioService.forceStop()`**  -  force-stops the service and removes the
   notification even when the session is in a bad state (`stopService()` alone
   left the notification behind on several OEMs).
-- **`AudioService.evictArtworkCache()`** — drops cached artwork bitmaps; needed
+- **`AudioService.evictArtworkCache()`**  -  drops cached artwork bitmaps; needed
   after changing the notification image.
-- **`AudioService.setLockScreenArtwork(bool)`** — toggle lockscreen/notification
+- **`AudioService.setLockScreenArtwork(bool)`**  -  toggle lockscreen/notification
   artwork at runtime (Sonata's artwork path also hits the fork's fix for loading
   artwork bitmaps from files whose paths contain URL-ish characters).
-- **`AudioService.setNotificationTicker(String?)`** — status-bar ticker text on
+- **`AudioService.setNotificationTicker(String?)`**  -  status-bar ticker text on
   ROMs that support it (Meizu/Flyme), returns `false` when unsupported.
-- **`AudioService.setSkipIntervals(...)`** — iOS/macOS only, updates the skip
+- **`AudioService.setSkipIntervals(...)`**  -  iOS/macOS only, updates the skip
   intervals after `AudioServiceConfig` is fixed.
-- **`AudioServicePlugin.setFlutterEngineConfigurator(...)`** — run code before
+- **`AudioServicePlugin.setFlutterEngineConfigurator(...)`**  -  run code before
   the Dart entrypoint for engines the service creates on its own (background
   start).
 - **Android reliability fixes:** null-safe `setState` when no audio handler is
@@ -131,12 +131,12 @@ tight: `lib/audio_service.dart`, `AudioService.java` and
   from `onCustomAction`), media session forced active/tagged early, play action
   in the notification fixed on Android 14, wakelock released sooner and after a
   delay, and browsables fixes (`fix: fixes for browsables`, the very commit this
-  is pinned to) — all of which Sonata's Android Auto tree in
+  is pinned to)  -  all of which Sonata's Android Auto tree in
   `lib/audio/conductor.dart` depends on.
 - **Metadata/UX:** notification ticker, `albumArtist` sharing, user rating
   exposure, a custom `skip`/`position` correctness fix.
 
-## `flutter_taglib` — `custom_taglib` @ `29b89bc`
+## `flutter_taglib`  -  `custom_taglib` @ `29b89bc`
 
 **Why:** the local library is indexed from MediaStore, which is inconsistent
 about tags and slow to query per file. Sonata enriches every scan with TagLib
@@ -148,14 +148,14 @@ Upstream is on pub.dev at 1.7.0; the fork is 1.9.4, 49 commits ahead of its own
 **Key diffs vs upstream.**
 
 - **`TagLibFile.readBatchNative(paths, threads:, audioPropertiesStyle:,
-  readCover:, readChapters:, headers:, httpTimeout:)`** — the batch API Sonata
+  readCover:, readChapters:, headers:, httpTimeout:)`**  -  the batch API Sonata
   actually uses (`lib/state.dart`). It reads many files on a pool of native
   threads and streams `TagLibBatchResult`s as they complete, in completion
   order. No isolate is spawned: the Dart side only decodes results, which is
   why a 4-thread scan of a large library is cheap. Each result carries `index`,
   `path`, `audioInfo`, `properties`, `chapters`, `popularimeters`,
   `asfSharedUserRating` and optional `coverData` (front cover bytes).
-- **Content-based format detection** — files whose extension lies (m4a named
+- **Content-based format detection**  -  files whose extension lies (m4a named
   `.mp3`, mp3 named `.wav`, webm named `.m4a`) are read by content, with ID3v2
   tags in front still honoured.
 - **Ratings and advisory:** ID3v2 `POPM` (`readPopularimeters` /
@@ -175,7 +175,7 @@ Upstream is on pub.dev at 1.7.0; the fork is 1.9.4, 49 commits ahead of its own
 1. See what the branch head is now:
    `git ls-remote https://github.com/MSOB7YY/just_audio refs/heads/video`
    (same for `audio_service minor`, `flutter_taglib custom_taglib`).
-2. Review the new commits in a throwaway clone — there is no changelog to trust
+2. Review the new commits in a throwaway clone  -  there is no changelog to trust
    for `just_audio`, and the pinned versions are ahead of what pub.dev knows:
    `git clone --depth=200 -b video https://github.com/MSOB7YY/just_audio /tmp/ja && git -C /tmp/ja log --oneline`
 3. Temporarily set `ref:` back to the branch in `pubspec.yaml`, run
@@ -190,8 +190,8 @@ Upstream is on pub.dev at 1.7.0; the fork is 1.9.4, 49 commits ahead of its own
 ### Test checklist
 
 - `dart format --output=none --set-exit-if-changed lib test`
-- `flutter analyze` — must be clean
-- `flutter test` — the suite covers the domain/queue logic; it will not catch
+- `flutter analyze`  -  must be clean
+- `flutter test`  -  the suite covers the domain/queue logic; it will not catch
   native regressions
 - **Playback smoke (device, not emulator):** local FLAC/MP3/M4A start, seek,
   gapless advance, crossfade (including seek during a fade), ReplayGain, and
@@ -207,7 +207,7 @@ Upstream is on pub.dev at 1.7.0; the fork is 1.9.4, 49 commits ahead of its own
   track, verify metadata (album artist) and that browsables survive a
   disconnect/reconnect.
 - **Release build with minification off:** `flutter build apk --release`, then
-  install that APK and repeat the notification smoke test — this is the exact
+  install that APK and repeat the notification smoke test  -  this is the exact
   configuration `android/app/build.gradle.kts` keeps `isMinifyEnabled = false`
   for (`audio_service`'s platform channel loses playback-state updates under
   R8). Debug builds will not reproduce that failure.
@@ -220,7 +220,7 @@ Upstream is on pub.dev at 1.7.0; the fork is 1.9.4, 49 commits ahead of its own
   upstream release process: no pub.dev verification, no versioned releases, no
   changelog discipline for `just_audio`, and fixes are pushed straight to
   branches. There is no guarantee the branches keep building against future
-  Flutter SDKs, and no upstream review of the native/Android changes — the
+  Flutter SDKs, and no upstream review of the native/Android changes  -  the
   `just_audio` fork ships a patched `androidx.media3` maven repo and a large
   FFmpeg/USB audio surface inside the app.
 - **Availability.** A pinned SHA is immutable content-wise, but it is only

@@ -2,7 +2,7 @@
 /// fixed-band device EQ.
 ///
 /// Android's `Equalizer` effect exposes fixed band center frequencies
-/// — true parametric filters cannot run on it. What players do with
+/// - true parametric filters cannot run on it. What players do with
 /// an AutoEQ profile on such hardware is approximate its frequency
 /// response by sampling the profile's summed biquad magnitude at
 /// each device band center and using those gains. This file parses
@@ -168,7 +168,7 @@ _biquadCoeffs(AutoEqFilter filter, double sampleRate) {
 }
 
 /// Summed magnitude response of [profile] at [freqHz], in decibels
-/// (preamp excluded — it is headroom, not response).
+/// (preamp excluded - it is headroom, not response).
 double autoEqGainAt(AutoEqProfile profile, double freqHz) {
   if (freqHz <= 0) return 0;
   const sampleRate = 48000.0;
@@ -193,7 +193,7 @@ double autoEqGainAt(AutoEqProfile profile, double freqHz) {
 
 /// Samples [profile]'s response at each of [bandFreqs] and clamps
 /// every gain into `[minDb, maxDb]` (the device EQ's reported
-/// range) — the approximation a fixed-band EQ can actually play.
+/// range) - the approximation a fixed-band EQ can actually play.
 List<double> fitAutoEqToBands(
   AutoEqProfile profile,
   List<double> bandFreqs, {

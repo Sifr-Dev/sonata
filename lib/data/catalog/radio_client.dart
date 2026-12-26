@@ -3,7 +3,7 @@
 ///
 /// Ordering is by click-count (most-listened first), broken stations
 /// are hidden server-side, and the pure parser additionally drops
-/// rows whose last check failed or whose stream URL is not HTTPS —
+/// rows whose last check failed or whose stream URL is not HTTPS -
 /// playback goes through the URL baked into `Track.url`, so an
 /// `http://` station would be a mixed-content playback failure.
 library;
@@ -63,7 +63,7 @@ class RadioClient {
   /// One page of stations matching [query] at [offset].
   ///
   /// Tries `de1` first; on a transport/server failure (offline,
-  /// timeout — the cases [problem] maps those to, plus a bare 5xx)
+  /// timeout - the cases [problem] maps those to, plus a bare 5xx)
   /// retries the same query against `de2`. Definitive answers
   /// (access/limit/missing) are not retried, and when both hosts
   /// fail the *second* host's failure is reported. `next`/`more`

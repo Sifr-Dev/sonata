@@ -3,7 +3,7 @@
 /// (registered in `MainActivity.kt`).
 ///
 /// Android's Wi-Fi stack drops multicast packets unless a
-/// MulticastLock is held — without it, SSDP NOTIFY advertisements
+/// MulticastLock is held - without it, SSDP NOTIFY advertisements
 /// and multicast mDNS replies never reach the Dart UDP sockets
 /// (unicast M-SEARCH replies still work, which is why discovery
 /// appeared to work on many networks). Discovery code acquires

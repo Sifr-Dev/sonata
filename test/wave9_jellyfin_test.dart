@@ -154,7 +154,7 @@ void main() {
             'AlbumArtist': 'Solo',
             'RunTimeTicks': '30000000',
           },
-          {'Name': 'No id — skipped'},
+          {'Name': 'No id - skipped'},
         ],
       }, config);
 

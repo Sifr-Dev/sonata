@@ -213,8 +213,8 @@ class MiniPlayerView extends ConsumerWidget {
                           Text(
                             conductor.failed
                                 ? (arabic
-                                      ? 'فشل التشغيل — اضغط التشغيل للمحاولة مرة أخرى'
-                                      : 'Playback failed — tap play to retry')
+                                      ? 'فشل التشغيل - اضغط التشغيل للمحاولة مرة أخرى'
+                                      : 'Playback failed - tap play to retry')
                                 : track.artist,
                             textDirection: contentDirection,
                             textAlign: thumbLeft

@@ -2,13 +2,13 @@
 
 Directive (2026-12-15): scrap the current UI, rebuild Sonata as a
 one-handed, fluid Material 3 super MP3 player that matches Namida's
-feature/customization surface and exceeds it on audiophile control —
+feature/customization surface and exceeds it on audiophile control  - 
 full offline + online/self-provided control, a dedicated settings
 page per feature area, maximum customizability, and no silent
 quality downgrades (the old build hardcoded stream/artwork quality
 with no user control).
 
-Reference inventory: Namida source (`/home/sifr/namida-src`, cloned
+Reference inventory: Namida source (a local Namida source checkout cloned
 for study) exposes 223+ titled settings entries across 8 categories
 (Theme, Customization, Playback, Indexer, YouTube, Extras,
 Advanced, Backup) plus per-feature pages the old Sonata lacked:
@@ -21,13 +21,13 @@ parametric EQ curve editor.
 Backend foundations that already meet or beat the bar stay:
 Drift library/FTS, `PlaybackEngine`+Conductor queue/shuffle/
 transitions, Innertube YouTube client (now quality-aware, see
-Phase 1), catalog servers, DLNA/Chromecast casting with multicast
+Stage 1), catalog servers, DLNA/Chromecast casting with multicast
 lock, downloads, repair bot, encrypted backup, taste learner,
 home-widget/QS tile, EN/AR localization.
 
-## Phase 1 — Quality control (this wave)
+## Stage 1  -  Quality control (this wave)
 
-- `lib/domain/youtube_quality.dart`: typed preferences —
+- `lib/domain/youtube_quality.dart`: typed preferences  - 
   audio quality (Best/Balanced ≤160k/Data saver ≤72k/Lowest),
   preferred codec (Any/Opus/AAC), artwork quality
   (Original/High/Medium/Low) with prefs keys + tolerant parsing.
@@ -43,7 +43,7 @@ home-widget/QS tile, EN/AR localization.
 - Settings hub gains a **Streaming & quality** section (audio
   quality, codec, artwork quality dropdowns, EN/AR).
 
-## Phase 2 — Settings architecture (per-feature pages)
+## Stage 2  -  Settings architecture (per-feature pages)
 
 Replace the 2,186-line monolithic settings screen with a hub +
 dedicated subpages, one per feature area, each owning its keys
@@ -58,7 +58,7 @@ Integrations · Backup & Data · Advanced.
 Shared primitives: switch tile, slider row, dropdown tile,
 chip row, color/artwork-scope pickers, per-page reset-to-default.
 
-## Phase 3 — One-handed fluid UI (scrap current surfaces)
+## Stage 3  -  One-handed fluid UI (scrap current surfaces)
 
 Design rules: everything reachable lives in the bottom two-thirds;
 60dp+ targets; transport anchored low; primary actions thumb-zone;
@@ -85,7 +85,7 @@ implemented and emulator-verified. Remaining Phase-3 depth:
 customizable Home section stack, waveform visualizer backgrounds,
 named-queues page.
 
-## Phase 4 — Customization engine (Namida parity+)
+## Stage 4  -  Customization engine (Namida parity+)
 
 Profile-driven (persisted `sonata.profile.v2`, schema-versioned):
 border-radius multiplier, font scale, tile row/height/thumbnail
@@ -94,19 +94,19 @@ wallpaper + blur/dim, app-icon choices, artwork gestures mapping,
 home-screen widget variants, lyrics styling/effects, vibration
 patterns, search cleanup, romanization toggle.
 
-## Phase 5 — Audiophile super-charge
+## Stage 5  -  Audiophile super-charge
 
 - True parametric EQ surface (draggable nodes, per-band
   freq/gain/Q, curve readout) fitted/applied honestly per
   platform limits, plus AutoEQ import (done), per-output
   profiles (done), signal-path sheet (codec/rate/bit-depth per
-  track + output device — extend hi-res output probe).
+  track + output device  -  extend hi-res output probe).
 - Playback behaviors à la carte: gapless, crossfade curves,
   fade on play/pause, skip-silence, normalize (ReplayGain +
   loudness), volume-zero/interruption/device-connect policies,
   seek-step sizes, listen-count thresholds.
 
-## Phase 6 — Content super-charge
+## Stage 6  -  Content super-charge
 
 Lyrics editor (offset/timeline editing, embedded-first priority,
 save locations), smart playlists, artists map, moods/tags,
@@ -142,7 +142,7 @@ whole surface:
   app-bar actions removed from Library (stats moved to bottom row) and
   Party/Stats/Lyrics (moved to thumb corner buttons).
 - Locale/handedness: physical thumb placement no longer flips in RTL
-  locales — miniplayer layout is direction-locked with per-text bidi
+  locales  -  miniplayer layout is direction-locked with per-text bidi
   direction, and player minimize / queue back compute the physical
   leading edge from handedness vs locale (emulator-verified in
   Arabic: miniplayer pause button and player minimize sit on the
@@ -176,7 +176,7 @@ encrypted backup, live scrobbling, Radio/Archive sources,
 per-pair transitions, context modes, taste shelf, animated-cover
 convention, Android TV. Gaps by wave:
 
-1. **Lyrics completeness** — editor (drafts/undo/word-mode),
+1. **Lyrics completeness**  -  editor (drafts/undo/word-mode),
    embedded priority, `.lrc` sidecars, stretch-for-spedup.
    *(done 2026-12-17: editor with drafts/undo/redo/word-mode/
    playhead stamp, cache→embedded→sidecar→LRCLIB priority; native
@@ -186,10 +186,10 @@ convention, Android TV. Gaps by wave:
    offline-specific hint. Emulator-verified in airplane mode:
    embedded USLT track shows its lines, `.lrc` sidecar track shows
    its lines. Stretch-for-spedup not yet wired.)*
-2. **Library depth + smart playlists** — include-folders, `.nomedia`,
+2. **Library depth + smart playlists**  -  include-folders, `.nomedia`,
    duplicates/missing views, genre grouping, rule-group smart
    playlists; artwork-seed theming (stub in providers).
-3. **Sound depth** — play/pause fades, dual-engine overlap,
+3. **Sound depth**  -  play/pause fades, dual-engine overlap,
    per-device presets, parametric preamp, effects suite,
    stepped signal-path. *(done 2026-12-16 except dual-engine
    overlap (single-engine fadeInOut documented) and native
@@ -200,17 +200,17 @@ convention, Android TV. Gaps by wave:
    Sound + Settings→Playback, stepped numbered signal path
    with preamp/fade rows; per-device presets were already
    wired native-route→conductor.)*
-4. **YouTube depth** — video Texture UI, wire-or-drop RYD/chapters,
+4. **YouTube depth**  -  video Texture UI, wire-or-drop RYD/chapters,
    SponsorBlock categories, download queue+tagging, account.
    *(wired 2026-12-16: chapters sheet (seek + active chapter) with
-   RYD dislike footer — both clients previously had no callers;
+   RYD dislike footer  -  both clients previously had no callers;
    SponsorBlock categories user-selectable chips (prefs subset,
    legacy=all); video Texture toggle in player thumb row via
    conductor.setVideoEnabled (muxed resolveVideo for YouTube,
    direct file for device video, reapplied on track change,
    artwork fallback when uninitialized). Remaining: download
    queue+tagging polish, account.)*
-5. **Sync & Party** — LAN sync, party host (anchor+gate pattern).
+5. **Sync & Party**  -  LAN sync, party host (anchor+gate pattern).
    *(party mode done 2026-12-17: pure protocol/state engine
    (`domain/party.dart`: JSON `[type, rev, payload]`, replicated
    `PartyState` with rev sequencing + chunked queue snapshots,
@@ -233,7 +233,7 @@ convention, Android TV. Gaps by wave:
    party host and followed queue/seek/pause/play/next anchors with
    media-session playback in sync. Remaining: LAN library/playlist/
    listen sync (between Sonata devices).)*
-6. **Exceed** — cast queue-sync, agent playlist/repair tools,
+6. **Exceed**  -  cast queue-sync, agent playlist/repair tools,
    SNBK auto-backup, TV browse expansion, stats page.
    *(agent wave-1 done 2026-12-16: skills registry (DJ/Curator/
    Controller/Sound bundles scope advertised tools + append

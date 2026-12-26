@@ -2,7 +2,7 @@
 /// (`scrobble.view`, best-effort) submission.
 ///
 /// Design points:
-/// * Nothing is ever sent unless the user enabled it — both destination
+/// * Nothing is ever sent unless the user enabled it - both destination
 ///   flags live in SharedPreferences and default to off.
 /// * ListenBrainz listens are queued durably (JSON list in prefs) and
 ///   flushed in a single batch POST; a failed flush keeps the queue
@@ -12,7 +12,7 @@
 ///   that are NOT `server:jellyfin:` tracks are eligible (Jellyfin
 ///   tracks must never be reported to a Subsonic server).
 /// * Every network/store failure is swallowed to `false`/no-op by the
-///   submission paths — scrobbling must never break playback.
+///   submission paths - scrobbling must never break playback.
 library;
 
 import 'dart:async';
@@ -166,7 +166,7 @@ class ScrobbleEntry {
 
   @override
   String toString() =>
-      'ScrobbleEntry($trackId, "$title" — $artist, @$listenedAtMs)';
+      'ScrobbleEntry($trackId, "$title" - $artist, @$listenedAtMs)';
 }
 
 /// Durable FIFO of pending ListenBrainz listens, persisted as a JSON
